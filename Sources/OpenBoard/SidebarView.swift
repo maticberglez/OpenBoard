@@ -30,12 +30,10 @@ struct SidebarView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // The title bar row: traffic lights, then the sidebar button, on the lights' center line
-            // (a title bar is 28 pt tall and the lights sit in its middle). Drags the window.
+            // Keep the traffic lights on the left and the bare sidebar toggle at the trailing edge.
             HStack(spacing: 6) {
-                Color.clear.frame(width: Sidebar.trafficLightsWidth - 24)
+                Spacer(minLength: Sidebar.trafficLightsWidth)
                 SidebarToggle(model: model)
-                Spacer()
             }
             .frame(height: Sidebar.titleBarRowHeight)
             .contentShape(Rectangle())

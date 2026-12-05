@@ -275,8 +275,11 @@ struct SidebarToggle: View {
             model.toggleSidebar()
         } label: {
             Image(systemName: "sidebar.left")
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
-        .glassButton(circle: true)
+        .buttonStyle(.plain)
         .controlSize(.small)
         .focusEffectDisabled()
         .focusable(false)

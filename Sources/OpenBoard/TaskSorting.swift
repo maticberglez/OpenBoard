@@ -18,6 +18,17 @@ enum TaskSort: String, CaseIterable, Identifiable {
         }
     }
 
+    var symbol: String {
+        switch self {
+        case .manual: "hand.draw"
+        case .newest: "clock.arrow.circlepath"
+        case .oldest: "clock"
+        case .priority: "cellularbars"
+        case .dueDate: "calendar"
+        case .title: "textformat.abc"
+        }
+    }
+
     func sorted(_ tasks: [TaskItem]) -> [TaskItem] {
         guard self != .manual else { return tasks }
         // The original lane order breaks ties, so equal priorities/dates don't jump around.

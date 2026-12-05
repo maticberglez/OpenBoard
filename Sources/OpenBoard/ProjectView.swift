@@ -222,7 +222,7 @@ struct SortMenu: View {
     var body: some View {
         Menu {
             Picker("Sort within lanes", selection: $model.taskSort) {
-                ForEach(TaskSort.allCases) { Text($0.title).tag($0) }
+                ForEach(TaskSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
             .pickerStyle(.inline)
         } label: {
