@@ -49,8 +49,7 @@ struct NewTaskSheet: View {
                 placeholder: "Task title", text: $draft.title,
                 font: .systemFont(ofSize: 28, weight: .semibold), wraps: true,
                 focusesOnAppear: true, focusRequest: titleFocus,
-                onSubmit: finish,
-                onCancel: { NSApp.keyWindow?.makeFirstResponder(nil) }
+                onSubmit: finish
             )
             .frame(minHeight: 36, alignment: .topLeading)
 

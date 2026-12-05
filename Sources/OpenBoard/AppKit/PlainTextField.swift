@@ -125,11 +125,9 @@ struct PlainTextField: NSViewRepresentable {
                 onMove(1)
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
-                if let onCancel = parent.onCancel {
-                    onCancel()
-                } else {
-                    control.window?.makeFirstResponder(nil)
-                }
+                let window = control.window
+                parent.onCancel?()
+                window?.makeFirstResponder(nil)
                 return true
             default:
                 return false

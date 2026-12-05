@@ -102,7 +102,7 @@ struct TaskDetailView: View {
                             PlainTextField(
                                 placeholder: "Title", text: $draft.title, font: Self.titleFont, wraps: true,
                                 onSubmit: saveText,
-                                onCancel: { saveText(); NSApp.keyWindow?.makeFirstResponder(nil) },
+                                onCancel: saveText,
                                 onEndEditing: saveText
                             )
                             if isTitleUnsaved { SaveTextButton(action: saveText) }
