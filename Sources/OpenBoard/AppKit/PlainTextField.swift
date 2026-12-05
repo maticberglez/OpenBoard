@@ -13,6 +13,8 @@ struct PlainTextField: NSViewRepresentable {
     var wraps = false
     /// Takes the keyboard as soon as it is in the window.
     var focusesOnAppear = false
+    /// A new request returns focus to an existing field (for example after Create More).
+    var focusRequest: UUID?
     var onSubmit: () -> Void = {}
     var onMove: ((Int) -> Void)?
     var onCancel: (() -> Void)?
@@ -31,11 +33,16 @@ struct PlainTextField: NSViewRepresentable {
         field.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.focusesOnAppear = focusesOnAppear
+        field.focusRequest = focusRequest
         return field
     }
 
     func updateNSView(_ field: Field, context: Context) {
         context.coordinator.parent = self
+        if field.focusRequest != focusRequest {
+            field.focusRequest = focusRequest
+            field.requestFocus()
+        }
         field.font = font
         field.placeholderString = placeholder
         field.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
@@ -58,14 +65,34 @@ struct PlainTextField: NSViewRepresentable {
 
     final class Field: NSTextField {
         var focusesOnAppear = false
+        var focusRequest: UUID?
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard focusesOnAppear, window != nil else { return }
+        func requestFocus() {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let window = self.window else { return }
                 window.makeFirstResponder(self)
             }
+        }
+
+        @objc private func windowBecameKey(_ notification: Notification) {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+            requestFocus()
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard focusesOnAppear, let window else { return }
+            // Sheets may join the view tree before they become key; wait for that handoff as well.
+            if !window.isKeyWindow {
+                NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                                       name: NSWindow.didBecomeKeyNotification, object: window)
+            }
+            requestFocus()
         }
     }
 
@@ -98,8 +125,11 @@ struct PlainTextField: NSViewRepresentable {
                 onMove(1)
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
-                guard let onCancel = parent.onCancel else { return false }
-                onCancel()
+                if let onCancel = parent.onCancel {
+                    onCancel()
+                } else {
+                    control.window?.makeFirstResponder(nil)
+                }
                 return true
             default:
                 return false

@@ -51,6 +51,7 @@ final class SpacePager {
 
     /// A click or shortcut slides the whole width.
     static let clickDuration = 0.42
+    private static let commitFraction: CGFloat = 0.3
 
     static func slide(duration: Double) -> Animation {
         .timingCurve(0.3, 0.55, 0.25, 1, duration: duration)
@@ -197,7 +198,7 @@ final class SpacePager {
             offset = target
             updateLeading()
         }
-        if neighbor != nil, abs(target) > width * 0.3, !didGiveFeedback {
+        if neighbor != nil, abs(target) > width * Self.commitFraction, !didGiveFeedback {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             didGiveFeedback = true
         }
@@ -218,8 +219,12 @@ final class SpacePager {
 
     private func finish(cancelled: Bool, model: AppModel) {
         let flicked = abs(velocity) > 4 && (velocity < 0) == (offset < 0)
-        let passed = abs(offset) > width * 0.3
+        let passed = abs(offset) > width * Self.commitFraction
         if !cancelled, let target = neighborID, passed || flicked {
+            if !didGiveFeedback {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                didGiveFeedback = true
+            }
             slide(to: target, model: model, duration: Self.slideDuration(remaining: 1 - abs(offset) / max(1, width)))
         } else {
             snapBack()

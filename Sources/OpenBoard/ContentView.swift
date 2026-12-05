@@ -39,12 +39,7 @@ struct ContentView: View {
                         .zIndex(1)
                 }
                 PageCard(model: model, inset: inset, cornerRadius: cornerRadius)
-                if model.showsInspector, let task = model.selectedTask {
-                    TaskPanel(model: model, task: task)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
             }
-            .animation(.snappy(duration: 0.25), value: model.showsInspector)
             if !model.isSidebarVisible && autoHides {
                 if isPeeking {
                     PeekingSidebar(model: model, width: width, cornerRadius: cornerRadius) {
@@ -69,6 +64,29 @@ struct ContentView: View {
         .background(MainWindowSetup())
         .background { WindowBackground(model: model) }
         .ignoresSafeArea()
+        .overlay {
+            if model.showsInspector, let task = model.selectedTask {
+                GeometryReader { geometry in
+                    ZStack {
+                        Color.black.opacity(0.18)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.selectedTaskID = nil }
+                            .accessibilityLabel("Close task details")
+                        TaskPanel(model: model, task: task)
+                            .frame(width: min(760, max(320, geometry.size.width - 64)),
+                                   height: min(780, max(320, geometry.size.height - 64)))
+                            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 20))
+                            .clipShape(RoundedRectangle(cornerRadius: 20))
+                            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.separator.opacity(0.6)))
+                            .shadow(color: .black.opacity(0.2), radius: 24, y: 8)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .zIndex(3)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: model.showsInspector)
         .overlay {
             if model.isSearching {
                 SearchPalette(model: model)

@@ -7,9 +7,7 @@ struct NewTaskSheet: View {
     let model: AppModel
     @ViewState private var draft: TaskDraft
     @ViewState private var createsMore = false
-    @FocusState private var focused: Field?
-
-    enum Field { case title }
+    @ViewState private var titleFocus = UUID()
     @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, draft: TaskDraft) {
@@ -22,14 +20,14 @@ struct NewTaskSheet: View {
     private var modules: [Module] { model.modules(forProject: draft.projectID) }
 
     private var canCreate: Bool {
-        !draft.title.trimmingCharacters(in: .whitespaces).isEmpty
+        !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var isEditing: Bool { draft.editingTaskID != nil }
 
     private var heading: String {
-        guard let id = draft.editingTaskID, let task = model.tasks.first(where: { $0.id == id }) else { return "New work item" }
-        return model.identifier(of: task)
+        guard draft.editingTaskID != nil else { return "New work item" }
+        return "Edit work item"
     }
 
     var body: some View {
@@ -47,14 +45,29 @@ struct NewTaskSheet: View {
             }
             .font(.headline)
             // Return in the title creates the work item; the description takes new lines.
-            TextField("Title", text: $draft.title, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.title2.weight(.semibold))
-                .focused($focused, equals: .title)
-                .lineLimit(1...3)
-                .onSubmit(finish)
-            MarkdownEditor(text: $draft.notes, placeholder: "Add a description…")
-                .frame(minHeight: 220, maxHeight: 460)
+            PlainTextField(
+                placeholder: "Task title", text: $draft.title,
+                font: .systemFont(ofSize: 28, weight: .semibold), wraps: true,
+                focusesOnAppear: true, focusRequest: titleFocus,
+                onSubmit: finish,
+                onCancel: { NSApp.keyWindow?.makeFirstResponder(nil) }
+            )
+            .frame(minHeight: 36, alignment: .topLeading)
+
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Description").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("Type / for blocks")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                MarkdownEditor(text: $draft.notes, placeholder: "Add a description…")
+                    .frame(minHeight: 200, maxHeight: 360, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            Divider()
 
             FlowLayout(spacing: 6) {
                 PropertyMenu(symbol: lanes.first { $0.id == draft.laneID }?.status.symbol ?? "circle",
@@ -109,7 +122,7 @@ struct NewTaskSheet: View {
             }
 
             Divider()
-            HStack {
+            HStack(spacing: 12) {
                 if !isEditing {
                     Toggle("Create more", isOn: $createsMore)
                         .toggleStyle(.switch)
@@ -126,9 +139,9 @@ struct NewTaskSheet: View {
                     .help(isEditing ? "Save (⌘↩)" : "Create (⌘↩)")
             }
         }
-        .padding(20)
+        .padding(24)
         .frame(width: 820)
-        .onAppear { focused = .title }
+
     }
 
     private var labelSummary: String {
@@ -151,7 +164,7 @@ struct NewTaskSheet: View {
         if createsMore {
             draft.title = ""
             draft.notes = ""
-            focused = .title
+            titleFocus = UUID()
         } else {
             dismiss()
         }

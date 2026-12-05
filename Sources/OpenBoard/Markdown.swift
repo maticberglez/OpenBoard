@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// Notes and descriptions are Markdown, edited the way Obsidian's Live Preview does it: the line with
@@ -79,6 +80,7 @@ struct MarkdownEditor: NSViewRepresentable {
             let length = (text as NSString).length
             view.selectedRanges = selection.map { NSValue(range: NSRange(location: min($0.rangeValue.location, length), length: 0)) }
             context.coordinator.restyle()
+            view.updateBlockMenu()
         }
     }
 
@@ -94,11 +96,13 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let view else { return }
             parent.text = view.string
             restyle()
+            view.updateBlockMenu()
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let view else { return }
             if currentActiveRange(view) != activeRange { restyle() }
+            view.updateBlockMenu()
         }
 
         func focusChanged(_ isFocused: Bool) {
@@ -120,6 +124,7 @@ struct MarkdownEditor: NSViewRepresentable {
                 layout.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
                 layout.invalidateLayout(forCharacterRange: all, actualCharacterRange: nil)
             }
+            view.applyImagePreviews()
             view.typingAttributes = MarkdownStyler.baseAttributes
             view.needsDisplay = true
         }
@@ -176,11 +181,186 @@ final class MarkdownTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let accepted = super.resignFirstResponder()
         if accepted {
+            closeBlockMenu()
             isFocused = false
             coordinator?.focusChanged(false)
         }
         return accepted
     }
+
+    private var blockPopover: NSPopover?
+    private var blockRange: NSRange?
+    private var blockCommands: [MarkdownBlockCommand] = []
+    private var selectedBlock = 0
+    private var dismissedSlash: Int?
+
+    func updateBlockMenu() {
+        guard isFocused, let trigger = MarkdownBlockCommand.trigger(in: string, selection: selectedRange()) else {
+            dismissedSlash = nil
+            closeBlockMenu()
+            return
+        }
+        guard trigger.range.location != dismissedSlash else { return }
+        let commands = MarkdownBlockCommand.matching(trigger.query)
+        if blockRange != trigger.range || blockCommands.map(\.id) != commands.map(\.id) { selectedBlock = 0 }
+        blockRange = trigger.range
+        blockCommands = commands
+        showBlockMenu()
+    }
+
+    private func showBlockMenu() {
+        guard let window else { return }
+        let popover = blockPopover ?? NSPopover()
+        popover.behavior = .applicationDefined
+        popover.animates = false
+        let content = MarkdownBlockMenu(commands: blockCommands, selection: selectedBlock) { [weak self] command in
+            self?.insertBlock(command)
+        }
+        if let host = popover.contentViewController as? NSHostingController<MarkdownBlockMenu> {
+            host.rootView = content
+        } else {
+            popover.contentViewController = NSHostingController(rootView: content)
+        }
+        popover.contentSize = NSSize(width: 260, height: min(350, CGFloat(max(1, blockCommands.count)) * 34 + 64))
+        blockPopover = popover
+        guard !popover.isShown else { return }
+        var caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
+        caret = convert(window.convertFromScreen(caret), from: nil)
+        popover.show(relativeTo: caret, of: self, preferredEdge: .maxY)
+        // The text view keeps the keyboard while the list responds to arrows and Return.
+        window.makeFirstResponder(self)
+    }
+
+    private func insertBlock(_ command: MarkdownBlockCommand) {
+        guard let range = blockRange else { return }
+        closeBlockMenu()
+        insertText(command.insertion, replacementRange: range)
+        let selected = command.selection ?? NSRange(location: (command.insertion as NSString).length, length: 0)
+        setSelectedRange(NSRange(location: range.location + selected.location, length: selected.length))
+        window?.makeFirstResponder(self)
+    }
+
+    private func closeBlockMenu() {
+        blockPopover?.close()
+        blockRange = nil
+        blockCommands = []
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if blockPopover?.isShown == true {
+            switch event.keyCode {
+            case 125, 126:
+                if !blockCommands.isEmpty {
+                    selectedBlock = (selectedBlock + (event.keyCode == 125 ? 1 : blockCommands.count - 1)) % blockCommands.count
+                    showBlockMenu()
+                }
+                return
+            case 36, 48, 76:
+                if blockCommands.indices.contains(selectedBlock) { insertBlock(blockCommands[selectedBlock]) }
+                return
+            case 53:
+                dismissedSlash = blockRange?.location
+                closeBlockMenu()
+                return
+            default: break
+            }
+        }
+        if event.keyCode == 53 {
+            window?.makeFirstResponder(nil)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            closeBlockMenu()
+            imageTasks.values.forEach { $0.cancel() }
+            attemptedImages.subtract(imageTasks.keys)
+            imageTasks.removeAll()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private var imageTasks: [String: Task<Void, Never>] = [:]
+    private var imageCache: [String: NSImage] = [:]
+    private var attemptedImages = Set<String>()
+    private var imagePanels: [(rect: NSRect, image: NSImage)] = []
+    private static let imagePattern = try! NSRegularExpression(pattern: #"^[ \t]*!\[([^\]\n]*)\]\((https?://[^)\s]+)\)[ \t]*$"#, options: .anchorsMatchLines)
+
+    /// Standalone image blocks preview in place, while the Markdown URL remains editable and exportable.
+    func applyImagePreviews() {
+        guard let storage = textStorage else { return }
+        let source = string as NSString
+        let matches = Self.imagePattern.matches(in: string, range: NSRange(location: 0, length: source.length))
+        let wanted = Set(matches.map { source.substring(with: $0.range(at: 2)) })
+        for url in Array(imageTasks.keys) where !wanted.contains(url) {
+            imageTasks.removeValue(forKey: url)?.cancel()
+        }
+        imageCache = imageCache.filter { wanted.contains($0.key) }
+        attemptedImages.formIntersection(wanted)
+        for match in matches {
+            let address = source.substring(with: match.range(at: 2))
+            if let image = imageCache[address] {
+                let active = isFocused && NSIntersectionRange(source.paragraphRange(for: selectedRange()), match.range).length > 0
+                guard !active else { continue }
+                let width = max(1, min(bounds.width, image.size.width))
+                let height = min(320, width * image.size.height / max(1, image.size.width))
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.minimumLineHeight = height + 12
+                paragraph.maximumLineHeight = height + 12
+                storage.addAttributes([.markdownHidden: true, .paragraphStyle: paragraph,
+                                       .markdownImage: image], range: match.range)
+            } else if imageTasks.count < 2, imageCache.count < 6, !attemptedImages.contains(address), let url = URL(string: address) {
+                attemptedImages.insert(address)
+                imageTasks[address] = Task { [weak self] in
+                    let data = await Self.imageData(from: url)
+                    guard !Task.isCancelled, let self else { return }
+                    self.imageTasks.removeValue(forKey: address)
+                    if self.imageCache.count < 6, let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
+                       let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 800,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                       ] as CFDictionary) {
+                        self.imageCache[address] = NSImage(cgImage: thumbnail, size: .zero)
+                    }
+                    self.coordinator?.restyle()
+                }
+            }
+        }
+    }
+
+    /// Bound both network bytes and decoded image size; failed images keep their editable link.
+    nonisolated private static func imageData(from url: URL) async -> Data? {
+        do {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 15
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            defer { bytes.task.cancel() }
+            let limit = 6 * 1024 * 1024
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  response.expectedContentLength <= limit,
+                  response.mimeType?.hasPrefix("image/") == true else { return nil }
+            var data = Data()
+            for try await byte in bytes {
+                if Task.isCancelled || data.count >= limit { return nil }
+                data.append(byte)
+            }
+            return data
+        } catch { return nil }
+    }
+
+    #if TEST_TOOLS
+    func previewImageForTesting(_ image: NSImage, at url: String) {
+        imageCache[url] = image
+        coordinator?.restyle()
+        displayIfNeeded()
+    }
+
+    var imagePreviewCountForTesting: Int { imagePanels.count }
+    var blockMenuShownForTesting: Bool { blockPopover?.isShown == true }
+    #endif
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard isFocused, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
@@ -215,8 +395,25 @@ final class MarkdownTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         codeBlocks = []
+        imagePanels = []
         guard let layout = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else { return }
         let text = storage.string as NSString
+        storage.enumerateAttribute(.markdownImage, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let image = value as? NSImage else { return }
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let width = min(container.size.width, image.size.width)
+            let height = min(320, width * image.size.height / max(1, image.size.width))
+            let panel = NSRect(x: textContainerOrigin.x, y: line.minY + textContainerOrigin.y + 6,
+                               width: min(width, height * image.size.width / max(1, image.size.height)), height: height)
+            imagePanels.append((panel, image))
+        }
+        for panel in imagePanels {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: panel.rect, xRadius: 8, yRadius: 8).addClip()
+            panel.image.draw(in: panel.rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+        }
         // A block's lines are separate runs (the newlines between them carry no attribute): join them.
         var ranges: [(block: Int, range: NSRange)] = []
         storage.enumerateAttribute(.markdownCodeBlock, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
@@ -292,6 +489,49 @@ final class MarkdownTextView: NSTextView {
     }
 }
 
+private struct MarkdownBlockMenu: View {
+    let commands: [MarkdownBlockCommand]
+    let selection: Int
+    let choose: (MarkdownBlockCommand) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Insert block").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 2) {
+                        if commands.isEmpty {
+                            Text("No matching blocks").foregroundStyle(.secondary).padding(10)
+                        }
+                        ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
+                            HStack(spacing: 10) {
+                                Image(systemName: command.symbol).frame(width: 24)
+                                Text(command.title)
+                                Spacer()
+                            }
+                            .font(.system(size: 13))
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(index == selection ? Color.accentColor.opacity(0.15) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                            .onTapGesture { choose(command) }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { choose(command) }
+                            .id(index)
+                        }
+                    }
+                }
+                .onChange(of: selection) { proxy.scrollTo(selection) }
+            }
+            Text("↑↓ to choose · Return to insert · Esc to close")
+                .font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 10)
+        }
+        .padding(8)
+    }
+}
+
 extension NSAttributedString.Key {
     /// A Markdown character drawn with no width while its line isn't being edited.
     static let markdownHidden = NSAttributedString.Key("OAMarkdownHidden")
@@ -299,6 +539,7 @@ extension NSAttributedString.Key {
     static let markdownSymbol = NSAttributedString.Key("OAMarkdownSymbol")
     /// The number of the code block a line belongs to, its fence lines included.
     static let markdownCodeBlock = NSAttributedString.Key("OAMarkdownCodeBlock")
+    static let markdownImage = NSAttributedString.Key("OAMarkdownImage")
 }
 
 /// Sets the attributes Live Preview needs: styles everywhere, and hidden characters and symbols on

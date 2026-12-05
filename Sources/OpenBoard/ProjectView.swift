@@ -28,24 +28,27 @@ private struct ProjectHeader: View {
     let project: Project
 
     var body: some View {
-        HStack(spacing: 14) {
-            ProjectTitle(model: model, project: project)
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-            Label(model.projectTab.title, systemImage: model.projectTab.symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-            if model.projectTab == .workItems {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                ProjectTitle(model: model, project: project)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                Label(model.projectTab.title, systemImage: model.projectTab.symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TabActions(model: model, project: project)
+            }
+            if model.projectTab == .workItems && model.hasActiveFilters {
                 ActiveScopeChips(model: model)
             }
-            Spacer()
-            TabActions(model: model, project: project)
         }
         .controlSize(.regular)
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
     }
+
 }
 
 /// The open tab's actions, on the right of the header: the board's layout, filters, display, and Add
@@ -72,6 +75,7 @@ private struct TabActions: View {
                 }
                 .glassMenu()
                 .help("Layout")
+                SortMenu(model: model)
                 FilterMenu(model: model)
                 DisplayMenu()
                 Button("Add work item") { model.beginNewTask() }
@@ -101,31 +105,55 @@ struct WorkItemsView: View {
     }
 }
 
-/// Shows the module or label the work items are narrowed to, with a button to clear it.
+/// A single, horizontally scrolling line keeps every active filter visible without crowding actions.
 private struct ActiveScopeChips: View {
     let model: AppModel
 
     var body: some View {
-        if let id = model.moduleFilter, let module = model.modules.first(where: { $0.id == id }) {
-            scope("shippingbox", module.name) { model.moduleFilter = nil }
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                if model.dueFilter != .any {
+                    scope("calendar", model.dueFilter.title) { model.dueFilter = .any }
+                }
+                ForEach(Priority.all.filter { model.priorityFilter.contains($0) }, id: \.self) { priority in
+                    scope("cellularbars", priority.title) { model.priorityFilter.remove(priority) }
+                }
+                ForEach(TaskKind.all.filter { model.kindFilter.contains($0) }, id: \.self) { kind in
+                    scope(kind.symbol, kind.title) { model.kindFilter.remove(kind) }
+                }
+                ForEach(model.labels.filter { model.labelFilter.contains($0.id) }, id: \.id) { label in
+                    scope("tag", label.name) { model.labelFilter.remove(label.id) }
+                }
+                if let id = model.moduleFilter, let module = model.modules.first(where: { $0.id == id }) {
+                    scope("shippingbox", module.name) { model.moduleFilter = nil }
+                }
+                Button("Clear all") { model.clearFilters() }
+                    .glassButton()
+                    .controlSize(.mini)
+            }
         }
+        .scrollIndicators(.never)
+        .frame(height: 32)
     }
 
     private func scope(_ symbol: String, _ name: String, clear: @escaping () -> Void) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             Image(systemName: symbol)
             Text(name).lineLimit(1)
             Button(action: clear) {
-                Image(systemName: "xmark.circle.fill")
+                Image(systemName: "xmark")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Show all work items")
+            .glassButton(circle: true)
+            .controlSize(.mini)
+            .help("Remove filter: \(name)")
+            .accessibilityLabel("Remove filter: \(name)")
         }
         .font(.caption.weight(.medium))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(.quaternary.opacity(0.7)))
+        .foregroundStyle(.secondary)
+        .padding(.leading, 9)
+        .padding(.trailing, 3)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(.tint.opacity(0.08)))
     }
 }
 
@@ -134,18 +162,27 @@ struct FilterMenu: View {
 
     var body: some View {
         Menu {
-            Section("Type") {
-                ForEach(TaskKind.all, id: \.self) { kind in
-                    Toggle(kind.title, isOn: membership(\.kindFilter, kind))
+            Picker("Due date", selection: $model.dueFilter) {
+                ForEach(DueFilter.allCases) { filter in
+                    Text(filter.title).tag(filter)
                 }
             }
-            Section("Priority") {
+            Menu("Priority") {
                 ForEach(Priority.all, id: \.self) { priority in
-                    Toggle(priority.title, isOn: membership(\.priorityFilter, priority))
+                    Toggle(isOn: membership(\.priorityFilter, priority)) {
+                        Label(priority.title, systemImage: "cellularbars")
+                    }
+                }
+            }
+            Menu("Type") {
+                ForEach(TaskKind.all, id: \.self) { kind in
+                    Toggle(isOn: membership(\.kindFilter, kind)) {
+                        Label(kind.title, systemImage: kind.symbol)
+                    }
                 }
             }
             if !model.labels.isEmpty {
-                Section("Labels") {
+                Menu("Labels") {
                     ForEach(model.labels, id: \.id) { label in
                         Toggle(label.name, isOn: membership(\.labelFilter, label.id))
                     }
@@ -161,12 +198,12 @@ struct FilterMenu: View {
             Button("Clear Filters") { model.clearFilters() }
                 .disabled(!model.hasActiveFilters)
         } label: {
-            Image(systemName: model.hasActiveFilters
+            Label(model.hasActiveFilters ? "Filtered" : "Filter", systemImage: model.hasActiveFilters
                 ? "line.3.horizontal.decrease.circle.fill"
                 : "line.3.horizontal.decrease")
         }
-        .glassMenu(circle: true)
-        .help("Filters")
+        .glassMenu()
+        .help("Filter by due date, priority, type, labels, or module")
     }
 
     private func membership<Value: Hashable>(_ keyPath: ReferenceWritableKeyPath<AppModel, Set<Value>>, _ value: Value) -> Binding<Bool> {
@@ -179,28 +216,48 @@ struct FilterMenu: View {
     }
 }
 
+struct SortMenu: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Menu {
+            Picker("Sort within lanes", selection: $model.taskSort) {
+                ForEach(TaskSort.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label(model.taskSort == .manual ? "Sort" : model.taskSort.title, systemImage: "arrow.up.arrow.down")
+        }
+        .glassMenu()
+        .help("Sort within each lane. Dragging a task switches back to manual order.")
+    }
+}
+
 struct DisplayMenu: View {
     @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
+    @AppStorage(SettingKey.cardStyle) private var cardStyle: CardStyle = .glass
 
     var body: some View {
         Menu {
-            Section("Show on cards") {
-                CardPropertyToggles()
-            }
-            Toggle("Backlog column", isOn: $showsBacklog)
+            Menu("Card details") { CardPropertyToggles() }
             Picker("Density", selection: $density) {
                 ForEach(CardDensity.allCases) { Text($0.title).tag($0) }
             }
-            Picker("Done lanes show", selection: $doneWindow) {
+            Picker("Card appearance", selection: $cardStyle) {
+                ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
+            }
+            Divider()
+            Toggle("Backlog column", isOn: $showsBacklog)
+            Picker("Completed tasks", selection: $doneWindow) {
                 ForEach(DoneWindow.allCases) { Text($0.title).tag($0) }
             }
         } label: {
-            Image(systemName: "slider.horizontal.3")
+            Label("Display", systemImage: "slider.horizontal.3")
         }
-        .glassMenu(circle: true)
-        .help("Display options")
+        .glassMenu()
+        .help("Card details, density, and lane visibility")
     }
 }
 
@@ -208,15 +265,17 @@ struct DisplayMenu: View {
 struct ListLayoutView: View {
     @Bindable var model: AppModel
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
+    @ViewState private var selectedRowID: String?
 
     var body: some View {
-        List(selection: $model.selectedTaskID) {
+        List(selection: $selectedRowID) {
             ForEach(model.lanes, id: \.id) { lane in
                 let tasks = model.visibleTasks(in: lane, doneCutoff: doneWindow.cutoffMillis)
                 Section {
                     ForEach(tasks, id: \.id) { task in
-                        WorkItemRow(model: model, task: task)
+                        DraggableWorkItemRow(model: model, task: task, lane: lane)
                             .tag(task.id)
+                            .onTapGesture { model.selectedTaskID = task.id }
                             .contextMenu { TaskMenu(model: model, task: task) }
                     }
                 } header: {
@@ -239,13 +298,61 @@ struct ListLayoutView: View {
                         .help("Add a work item to \(lane.name)")
                     }
                     .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                    .dropDestination(for: String.self) { ids, _ in
+                        drop(ids, in: lane)
+                    }
+                    .help("Drop a task here to move it to the end of this lane")
                 }
             }
         }
         .listStyle(.inset)
-        .onDeleteCommand {
-            if let task = model.selectedTask { model.requestDelete(task) }
+        .onChange(of: model.selectedProject?.id) { selectedRowID = nil }
+        .onKeyPress(.return) {
+            guard let selectedRowID else { return .ignored }
+            model.selectedTaskID = selectedRowID
+            return .handled
         }
+        .onDeleteCommand {
+            if let task = model.tasks.first(where: { $0.id == selectedRowID }) { model.requestDelete(task) }
+        }
+    }
+
+    private func drop(_ ids: [String], in lane: Lane) -> Bool {
+        guard ids.count == 1, let id = ids.first else { return false }
+        return withAnimation(Board.motion) { model.moveTaskFromList(id, to: lane) }
+    }
+}
+
+/// Native dragging preserves List selection and scrolling; rows accept a drop on either half.
+private struct DraggableWorkItemRow: View {
+    let model: AppModel
+    let task: TaskItem
+    let lane: Lane
+    @ViewState private var isTargeted = false
+    @ViewState private var rowHeight: CGFloat = 32
+    @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
+
+    var body: some View {
+        WorkItemRow(model: model, task: task)
+            .padding(.vertical, density == .comfortable ? 4 : 0)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+            .draggable(task.id)
+            .dropDestination(for: String.self) { ids, location in
+                guard ids.count == 1, let id = ids.first else { return false }
+                return withAnimation(Board.motion) {
+                    model.moveTaskFromList(id, to: lane, relativeTo: task.id, after: location.y > rowHeight / 2)
+                }
+            } isTargeted: { isTargeted = $0 }
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(.tint, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -263,10 +370,6 @@ struct WorkItemRow: View {
     private var compact: some View {
         HStack(spacing: 10) {
             KindIcon(kind: task.kind)
-            Text(model.identifier(of: task))
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 56, alignment: .leading)
             Text(task.title)
                 .lineLimit(1)
                 .foregroundStyle(task.status == .done ? .secondary : .primary)
@@ -288,10 +391,6 @@ struct WorkItemRow: View {
     private var full: some View {
         HStack(spacing: 10) {
             KindIcon(kind: task.kind)
-            Text(model.identifier(of: task))
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 56, alignment: .leading)
             if model.renamingTaskID == task.id && !showsProject {
                 TitleField(title: task.title, font: .body) { title in
                     if let title { model.renameTask(task, to: title) } else { model.renamingTaskID = nil }

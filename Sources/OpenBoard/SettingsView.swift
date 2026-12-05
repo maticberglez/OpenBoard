@@ -2,7 +2,31 @@ import AppKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-    case general, appearance, sidebar, board, data, icon
+    case general, appearance, sidebar, board, layout, data, icon
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .appearance: "Appearance"
+        case .sidebar: "Sidebar"
+        case .board: "Cards"
+        case .layout: "Layout"
+        case .data: "Data & Backups"
+        case .icon: "App Icon"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .appearance: "paintpalette"
+        case .sidebar: "sidebar.left"
+        case .board: "rectangle.on.rectangle"
+        case .layout: "rectangle.split.3x1"
+        case .data: "externaldrive"
+        case .icon: "app.dashed"
+        }
+    }
 }
 
 struct SettingsView: View {
@@ -10,43 +34,46 @@ struct SettingsView: View {
     @AppStorage(SettingKey.settingsTab) private var tab: SettingsTab = .general
 
     var body: some View {
-        TabView(selection: $tab) {
-            GeneralSettings()
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag(SettingsTab.general)
-            AppearanceSettings()
-                .tabItem { Label("Appearance", systemImage: "paintpalette") }
-                .tag(SettingsTab.appearance)
-            SidebarSettings()
-                .tabItem { Label("Sidebar", systemImage: "sidebar.left") }
-                .tag(SettingsTab.sidebar)
-            BoardSettings()
-                .tabItem { Label("Board", systemImage: "rectangle.split.3x1") }
-                .tag(SettingsTab.board)
-            DataSettings(model: model)
-                .tabItem { Label("Data", systemImage: "externaldrive") }
-                .tag(SettingsTab.data)
-            IconSettings()
-                .tabItem { Label("Icon", systemImage: "app.dashed") }
-                .tag(SettingsTab.icon)
+        HStack(spacing: 0) {
+            List(SettingsTab.allCases, id: \.self, selection: $tab) { category in
+                Label(category.title, systemImage: category.symbol)
+                    .padding(.vertical, 5)
+                    .tag(category)
+            }
+            .listStyle(.sidebar)
+            .frame(width: 170)
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(tab.title)
+                    .font(.title2.weight(.semibold))
+                    .padding(.horizontal, 22)
+                    .padding(.top, 20)
+                Group {
+                    switch tab {
+                    case .general: GeneralSettings()
+                    case .appearance: AppearanceSettings()
+                    case .sidebar: SidebarSettings()
+                    case .board: BoardSettings()
+                    case .layout: LayoutSettings()
+                    case .data: DataSettings(model: model)
+                    case .icon: IconSettings()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 720, height: 560)
     }
 }
 
 private struct GeneralSettings: View {
     @AppStorage(SettingKey.launchPage) private var launchPage: LaunchPage = .lastProject
-    @AppStorage(SettingKey.newTaskPosition) private var newTaskPosition: NewTaskPosition = .bottom
     @AppStorage(SettingKey.confirmDeletes) private var confirmDeletes = true
 
     var body: some View {
         Form {
             Picker("Open at launch", selection: $launchPage) {
                 ForEach(LaunchPage.allCases) { Text($0.title).tag($0) }
-            }
-            Picker("Add new tasks to the", selection: $newTaskPosition) {
-                ForEach(NewTaskPosition.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Ask before deleting tasks", isOn: $confirmDeletes)
         }
@@ -84,7 +111,6 @@ private struct SidebarSettings: View {
 private struct AppearanceSettings: View {
     @AppStorage(SettingKey.appearance) private var appearance: AppAppearance = .system
     @AppStorage(SettingKey.accent) private var accent: AccentChoice = .blue
-    @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
 
     var body: some View {
         Form {
@@ -117,10 +143,6 @@ private struct AppearanceSettings: View {
                     }
                 }
             }
-            Picker("Card density", selection: $density) {
-                ForEach(CardDensity.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
             PageFrameSection()
         }
         .formStyle(.grouped)
@@ -236,14 +258,12 @@ private struct AppIconPicker: View {
 }
 
 struct CardPropertyToggles: View {
-    @AppStorage(SettingKey.showTaskID) private var showsID = true
     @AppStorage(SettingKey.showPriority) private var showsPriority = true
     @AppStorage(SettingKey.showLabels) private var showsLabels = true
     @AppStorage(SettingKey.showDueDate) private var showsDueDate = true
     @AppStorage(SettingKey.showModule) private var showsModule = true
 
     var body: some View {
-        Toggle("Type and ID", isOn: $showsID)
         Toggle("Priority", isOn: $showsPriority)
         Toggle("Labels", isOn: $showsLabels)
         Toggle("Due date", isOn: $showsDueDate)
@@ -252,9 +272,8 @@ struct CardPropertyToggles: View {
 }
 
 private struct BoardSettings: View {
-    @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
-    @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
     @AppStorage(SettingKey.cardStyle) private var cardStyle: CardStyle = .glass
+    @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
 
     var body: some View {
         Form {
@@ -270,18 +289,46 @@ private struct BoardSettings: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .foregroundStyle(.secondary)
             }
+            Section("Density") {
+                Picker("Spacing", selection: $density) {
+                    ForEach(CardDensity.allCases) { Text($0.title).tag($0) }
+                }
+            }
             Section("Show on cards") {
                 CardPropertyToggles()
             }
-            Section {
-                Toggle("Show the Backlog as the first Kanban column", isOn: $showsBacklog)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct LayoutSettings: View {
+    @AppStorage(SettingKey.workLayout) private var layout: WorkLayout = .kanban
+    @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
+    @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
+    @AppStorage(SettingKey.newTaskPosition) private var newTaskPosition: NewTaskPosition = .bottom
+
+    var body: some View {
+        Form {
+            Section("Work items") {
+                Picker("View", selection: $layout) {
+                    ForEach(WorkLayout.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Add new tasks to", selection: $newTaskPosition) {
+                    ForEach(NewTaskPosition.allCases) { Text($0.title).tag($0) }
+                }
+            }
+            Section("Kanban") {
+                Toggle("Show the Backlog column", isOn: $showsBacklog)
             }
             Section {
-                Picker("Done lanes show", selection: $doneWindow) {
+                Picker("Show completed tasks", selection: $doneWindow) {
                     ForEach(DoneWindow.allCases) { Text($0.title).tag($0) }
                 }
+            } header: {
+                Text("Completed tasks")
             } footer: {
-                Text("Older finished tasks stay in your data and in exports; they are only hidden from the board.")
+                Text("Older finished tasks remain saved and exported. This only changes their visibility in Done lanes.")
                     .foregroundStyle(.secondary)
             }
         }

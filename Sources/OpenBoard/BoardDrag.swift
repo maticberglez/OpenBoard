@@ -158,6 +158,7 @@ final class BoardDrag {
         withAnimation(Board.motion) {
             model.dragging?.target = nil
             model.dragging?.isLanding = true
+            model.taskSort = .manual
             model.moveTask(taskID, to: lane, at: index)
         }
     }
@@ -223,7 +224,6 @@ struct LiftedCard: View {
         if let task = pointer.task {
             TaskCard(
                 task: task,
-                identifier: model.identifier(of: task),
                 labels: model.labels(of: task),
                 module: model.module(of: task),
                 isSelected: false

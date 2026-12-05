@@ -140,6 +140,7 @@ private struct LaneColumn: View {
         LazyVStack(spacing: 0) {
             if isAdding && newTaskPosition == .top {
                 spaced(NewTaskField(model: model, lane: lane))
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
             ForEach(tasks, id: \.id) { task in
                 if let dropSlot, others.firstIndex(where: { $0.id == task.id }) == dropSlot {
@@ -154,6 +155,7 @@ private struct LaneColumn: View {
             }
             if isAdding && newTaskPosition == .bottom {
                 spaced(NewTaskField(model: model, lane: lane))
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
             if tasks.isEmpty && !isAdding && dropSlot == nil {
                 spaced(emptyHint)
@@ -169,6 +171,7 @@ private struct LaneColumn: View {
                     .padding(.horizontal, 4)
             }
         }
+        .animation(.smooth(duration: 0.22), value: isAdding)
     }
 
     private func spaced(_ item: some View) -> some View {
@@ -226,7 +229,6 @@ private struct BoardCard: View {
     var body: some View {
         TaskCard(
             task: task,
-            identifier: model.identifier(of: task),
             labels: model.labels(of: task),
             module: model.module(of: task),
             isSelected: model.selectedTaskID == task.id,

@@ -40,10 +40,9 @@ struct DueChip: View {
     }
 }
 
-/// A board card: id, title, then a row of property chips. Which properties show is a display setting.
+/// A board card: type, title, then a row of property chips. Which properties show is a display setting.
 struct TaskCard: View {
     let task: TaskItem
-    let identifier: String
     let labels: [TaskLabel]
     var module: Module?
     let isSelected: Bool
@@ -53,7 +52,6 @@ struct TaskCard: View {
     var onTitleClick: (() -> Void)?
     var onRename: ((String?) -> Void)?
     @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
-    @AppStorage(SettingKey.showTaskID) private var showsID = true
     @AppStorage(SettingKey.showPriority) private var showsPriority = true
     @AppStorage(SettingKey.showDueDate) private var showsDueDate = true
     @AppStorage(SettingKey.showLabels) private var showsLabels = true
@@ -78,18 +76,14 @@ struct TaskCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: density.spacing) {
-            if showsID {
-                HStack(spacing: 6) {
-                    KindIcon(kind: task.kind)
-                    Text(identifier)
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
             if isRenaming, let onRename {
                 TitleField(title: task.title, font: .system(size: 13, weight: .medium), commit: onRename)
             } else {
-                Text(task.title)
+                Label {
+                    Text(task.title)
+                } icon: {
+                    KindIcon(kind: task.kind)
+                }
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(isDone ? .secondary : .primary)
                     .lineLimit(3)
@@ -196,20 +190,18 @@ struct NewTaskField: View {
     let lane: Lane
     var cardStyle = true
     @ViewState private var title = ""
-    @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField("Task title", text: $title)
-            .textFieldStyle(.plain)
-            .font(.system(size: 13, weight: .medium))
-            .focused($isFocused)
-            .onSubmit {
+        PlainTextField(
+            placeholder: "Task title", text: $title,
+            font: .systemFont(ofSize: 13, weight: .medium),
+            focusesOnAppear: true,
+            onSubmit: {
                 if model.addTask(titled: title, in: lane) { title = "" }
-                isFocused = true
-            }
-            .onExitCommand { close() }
-            .onChange(of: isFocused) { if !isFocused && title.isEmpty { close() } }
-            .onAppear { isFocused = true }
+            },
+            onCancel: close,
+            onEndEditing: { if title.isEmpty { close() } }
+        )
             .padding(cardStyle ? 12 : 0)
             .background {
                 if cardStyle {

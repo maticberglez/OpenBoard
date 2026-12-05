@@ -7,7 +7,6 @@ enum SettingKey {
     static let appIcon = "appIcon"
     static let appIconLook = "appIconLook"
     static let density = "cardDensity"
-    static let showTaskID = "showTaskID"
     static let showPriority = "showPriority"
     static let showDueDate = "showDueDate"
     static let showLabels = "showLabels"
@@ -41,7 +40,6 @@ enum SettingKey {
             appIcon: AppIconStyle.standard.rawValue,
             appIconLook: AppIconLook.light.rawValue,
             density: CardDensity.comfortable.rawValue,
-            showTaskID: true,
             showPriority: true,
             showDueDate: true,
             showLabels: true,
@@ -85,6 +83,14 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .system: "System"
         case .light: "Light"
         case .dark: "Dark"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
         }
     }
 
@@ -259,6 +265,7 @@ struct Themed: ViewModifier {
     func body(content: Content) -> some View {
         content
             .tint(accent.color)
+            .preferredColorScheme(appearance.colorScheme)
             .onChange(of: appearance, initial: true) { NSApp.appearance = appearance.nsAppearance }
     }
 }

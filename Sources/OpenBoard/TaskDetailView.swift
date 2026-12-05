@@ -1,21 +1,16 @@
 import OpenBoardCore
 import SwiftUI
 
-/// The selected work item, in a panel on the right that sits on the window's themed background like the
-/// sidebar, with its parts on Liquid Glass. Details edits the task; History lists every change.
+/// The selected work item in a centered panel. Details autosaves; History lists every change.
 struct TaskPanel: View {
     let model: AppModel
     let task: TaskItem
     @ViewState private var tab = Tab.details
-    @AppStorage(SettingKey.themeTint) private var tint: ThemeTint = .window
-    @Environment(\.colorScheme) private var systemScheme
 
     enum Tab: String, CaseIterable {
         case details = "Details"
         case history = "History"
     }
-
-    static let width: CGFloat = 330
 
     var body: some View {
         VStack(spacing: 10) {
@@ -24,7 +19,7 @@ struct TaskPanel: View {
                 Button {
                     model.openInSheet(task)
                 } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    Image(systemName: "square.and.pencil")
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 26, height: 26)
                         .contentShape(Circle())
@@ -32,7 +27,7 @@ struct TaskPanel: View {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
-                .help("Open in a Larger Window (⌘O)")
+                .help("Edit Task (⌘O)")
                 Button {
                     model.selectedTaskID = nil
                 } label: {
@@ -57,9 +52,7 @@ struct TaskPanel: View {
                 TaskHistoryView(model: model, task: task)
             }
         }
-        .frame(width: Self.width)
         .frame(maxHeight: .infinity, alignment: .top)
-        .environment(\.colorScheme, model.spaceScheme(tint: tint) ?? systemScheme)
         .onExitCommand { model.selectedTaskID = nil }
     }
 }
@@ -96,7 +89,7 @@ struct TaskDetailView: View {
 
     private static let top = "top"
     private static let titleFont = NSFont.systemFont(
-        ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .semibold
+        ofSize: 28, weight: .semibold
     )
 
     private var details: some View {
@@ -108,7 +101,9 @@ struct TaskDetailView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             PlainTextField(
                                 placeholder: "Title", text: $draft.title, font: Self.titleFont, wraps: true,
-                                onSubmit: saveText, onEndEditing: saveText
+                                onSubmit: saveText,
+                                onCancel: { saveText(); NSApp.keyWindow?.makeFirstResponder(nil) },
+                                onEndEditing: saveText
                             )
                             if isTitleUnsaved { SaveTextButton(action: saveText) }
                         }
@@ -255,18 +250,8 @@ struct TaskDetailView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            Text(model.identifier(of: task))
-                .monospacedDigit()
+            Text("Task details")
             Spacer()
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(model.identifier(of: task), forType: .string)
-            } label: {
-                Image(systemName: "doc.on.doc")
-            }
-            .glassButton(circle: true)
-            .controlSize(.mini)
-            .help("Copy ID")
         }
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)

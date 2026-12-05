@@ -101,7 +101,10 @@ final class AppModel {
         }
     }
     var selectedTaskID: String? {
-        didSet { if renamingTaskID != nil && renamingTaskID != selectedTaskID { renamingTaskID = nil } }
+        didSet {
+            if renamingTaskID != nil && renamingTaskID != selectedTaskID { renamingTaskID = nil }
+            if selectedTaskID != nil && selectedTaskID != oldValue { opened(.taskDetails) }
+        }
     }
     /// The task whose title is being edited in place on its card or row.
     var renamingTaskID: String?
@@ -118,6 +121,8 @@ final class AppModel {
     var labelFilter: Set<String> = []
     var kindFilter: Set<TaskKind> = []
     var moduleFilter: String?
+    var dueFilter: DueFilter = .any
+    var taskSort: TaskSort = .manual
 
     var isSidebarVisible = true
 
@@ -232,10 +237,10 @@ final class AppModel {
         spaceID.flatMap(project(withID:))
     }
 
-    /// The task panel shows beside the page while a work item is selected on the Board tab.
+    /// Selected tasks open in a centered detail panel; in-place renaming stays on the board.
     var showsInspector: Bool {
         guard case .project = destination else { return false }
-        return projectTab == .workItems && selectedTask != nil
+        return projectTab == .workItems && selectedTask != nil && renamingTaskID == nil && !isSearching
     }
 
     func history(of task: TaskItem) -> [TaskChange] {
@@ -260,11 +265,11 @@ final class AppModel {
 
     /// The lane's tasks that pass the filters; Done lanes also hide tasks finished before `doneCutoff`.
     func visibleTasks(in lane: Lane, doneCutoff: Int64? = nil) -> [TaskItem] {
-        tasks(in: lane).filter { task in
+        taskSort.sorted(tasks(in: lane).filter { task in
             guard matchesFilters(task) else { return false }
             guard lane.status == .done, let doneCutoff, let completedAt = task.completedAt else { return true }
             return completedAt >= doneCutoff
-        }
+        })
     }
 
     func project(of task: TaskItem) -> Project? {
@@ -388,7 +393,7 @@ final class AppModel {
     // MARK: Filters
 
     var hasActiveFilters: Bool {
-        !priorityFilter.isEmpty || !labelFilter.isEmpty || !kindFilter.isEmpty || moduleFilter != nil
+        !priorityFilter.isEmpty || !labelFilter.isEmpty || !kindFilter.isEmpty || moduleFilter != nil || dueFilter != .any
     }
 
     func clearFilters() {
@@ -396,6 +401,7 @@ final class AppModel {
         labelFilter = []
         kindFilter = []
         moduleFilter = nil
+        dueFilter = .any
     }
 
     func matchesFilters(_ task: TaskItem) -> Bool {
@@ -403,7 +409,7 @@ final class AppModel {
         if !labelFilter.isEmpty, labelFilter.isDisjoint(with: task.labelIds) { return false }
         if !kindFilter.isEmpty, !kindFilter.contains(task.kind) { return false }
         if let moduleFilter, task.moduleId != moduleFilter { return false }
-        return true
+        return dueFilter.matches(task)
     }
 
     /// Shows the work items of one module or label.
@@ -449,7 +455,7 @@ final class AppModel {
     // MARK: One thing open at a time
 
     enum Presentation {
-        case search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
+        case taskDetails, search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
         case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
     }
 
@@ -461,6 +467,7 @@ final class AppModel {
         guard !isClosingPresentations else { return }
         isClosingPresentations = true
         defer { isClosingPresentations = false }
+        if kept != .taskDetails && kept != .search { selectedTaskID = nil }
         if kept != .search { isSearching = false }
         if kept != .newTask { taskDraft = nil }
         if kept != .themeEditor { themeEditorProjectID = nil }

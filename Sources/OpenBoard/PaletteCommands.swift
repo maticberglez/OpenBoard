@@ -84,7 +84,7 @@ struct PaletteCommand: Identifiable {
         }
 
         if let task = model.selectedTask {
-            let id = model.identifier(of: task)
+            let id = "“\(task.title)”"
             commands += [
                 PaletteCommand(id: "task-rename", title: "Rename \(id)", symbol: "pencil", shortcut: "⇧⌘R",
                                keywords: "title task") { $0.renamingTaskID = task.id },
