@@ -42,7 +42,7 @@ struct TaskPanel: View {
                 .help("Close (Escape)")
             }
             .padding(.horizontal, 12)
-            .padding(.top, 12)
+            .padding(.vertical, 16)
             switch tab {
             case .details:
                 // Kept across selections, not rebuilt per task: SwiftUI leaves a few observers behind
@@ -135,9 +135,11 @@ struct TaskDetailView: View {
                         }
                         PropertyRow("Priority", symbol: "cellularbars") {
                             GlassPicker("Priority", selection: $draft.priority) {
-                                ForEach(Priority.all, id: \.self) { Text($0.title).tag($0) }
+                                ForEach(Priority.all, id: \.self) { priority in
+                                    Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }.tag(priority)
+                                }
                             } current: {
-                                Text(draft.priority.title)
+                                HStack { PriorityIcon(priority: draft.priority); Text(draft.priority.title) }
                             }
                         }
                         PropertyRow("Labels", symbol: "tag") { labelEditor }
@@ -169,7 +171,7 @@ struct TaskDetailView: View {
                         MarkdownEditor(text: $draft.notes, placeholder: "Add notes…") { isFocused in
                             if !isFocused { saveText() }
                         }
-                        .frame(minHeight: 150)
+                        .frame(minHeight: 150, alignment: .topLeading)
                     }
                     .padding(12)
                 }
@@ -269,10 +271,10 @@ struct TaskDetailView: View {
             }
             Menu {
                 ForEach(labels, id: \.id) { label in
-                    Toggle(label.name, isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { task.labelIds.contains(label.id) },
                         set: { _ in model.toggle(label, on: task) }
-                    ))
+                    )) { LabelMenuItem(label: label) }
                 }
                 if !labels.isEmpty { Divider() }
                 Button("Manage Labels…") { model.projectBeingEdited = model.project(of: task) }
@@ -440,7 +442,7 @@ private struct GlassPicker<Value: Hashable, Options: View, Current: View>: View 
             }
         }
         .glassMenu()
-        .controlSize(.small)
+        .controlSize(.regular)
         .accessibilityLabel(title)
     }
 }
@@ -487,6 +489,7 @@ private struct PropertyRow<Control: View>: View {
                 .pickerStyle(.menu)
                 .fixedSize()
         }
+        .foregroundStyle(Color(nsColor: .labelColor))
         .padding(.horizontal, 12)
         .frame(minHeight: 38)
         .overlay(alignment: .bottom) {

@@ -82,9 +82,11 @@ struct NewTaskSheet: View {
                     }
                     .pickerStyle(.inline)
                 }
-                PropertyMenu(symbol: "cellularbars", title: draft.priority == .noPriority ? "Priority" : draft.priority.title) {
+                PropertyMenu(symbol: draft.priority.symbol, title: draft.priority == .noPriority ? "Priority" : draft.priority.title) {
                     Picker("Priority", selection: $draft.priority) {
-                        ForEach(Priority.all, id: \.self) { Text($0.title).tag($0) }
+                        ForEach(Priority.all, id: \.self) { priority in
+                            Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }.tag(priority)
+                        }
                     }
                     .pickerStyle(.inline)
                 }
@@ -93,10 +95,10 @@ struct NewTaskSheet: View {
                         Text("No labels in this project")
                     }
                     ForEach(labels, id: \.id) { label in
-                        Toggle(label.name, isOn: Binding(
+                        Toggle(isOn: Binding(
                             get: { draft.labelIDs.contains(label.id) },
                             set: { if $0 { draft.labelIDs.insert(label.id) } else { draft.labelIDs.remove(label.id) } }
-                        ))
+                        )) { LabelMenuItem(label: label) }
                     }
                 }
                 PropertyMenu(symbol: "calendar", title: draft.dueDate.map(Day.label(for:)) ?? "Due date") {
@@ -138,6 +140,7 @@ struct NewTaskSheet: View {
                     .help(isEditing ? "Save (⌘↩)" : "Create (⌘↩)")
             }
         }
+        .foregroundStyle(Color(nsColor: .labelColor))
         .padding(24)
         .frame(width: 820)
 
@@ -183,6 +186,6 @@ private struct PropertyMenu<Content: View>: View {
             Label(title, systemImage: symbol)
         }
         .glassMenu()
-        .controlSize(.small)
+        .controlSize(.regular)
     }
 }

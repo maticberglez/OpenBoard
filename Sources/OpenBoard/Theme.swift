@@ -142,6 +142,16 @@ struct KindIcon: View {
 extension Priority {
     static let all: [Priority] = [.urgent, .high, .medium, .low, .noPriority]
 
+    var symbol: String {
+        switch self {
+        case .urgent: "exclamationmark.triangle.fill"
+        case .high: "arrow.up.circle.fill"
+        case .medium: "equal.circle.fill"
+        case .low: "arrow.down.circle.fill"
+        case .noPriority: "minus.circle"
+        }
+    }
+
     var title: String {
         switch self {
         case .urgent: "Urgent"
@@ -201,6 +211,18 @@ struct LabelChip: View {
             Text(label.name)
                 .lineLimit(1)
                 .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A label's own color stays visible in menus, where SF Symbol coloring is otherwise lost.
+struct LabelMenuItem: View {
+    let label: TaskLabel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Palette.color(label.color)).frame(width: 9, height: 9)
+            Text(label.name)
         }
     }
 }
@@ -317,7 +339,7 @@ struct GlassCapsule<Label: View>: View {
         label()
             .font((controlSize == .large || controlSize == .extraLarge ? Font.body : .callout).weight(prominent ? .semibold : .medium))
             .lineLimit(1)
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(Color(nsColor: .labelColor))
             .padding(.horizontal, isCircle ? 0 : height * 0.42)
             .frame(minWidth: height, minHeight: height)
             // A circle is exactly as wide as it is tall, whatever the label measures.
@@ -356,7 +378,7 @@ struct GlassTabs<Value: Hashable>: View {
                 } label: {
                     Text(option.title)
                         .font(.callout.weight(.medium))
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .foregroundStyle(isSelected ? Color.white : Color(nsColor: .labelColor))
                         .frame(maxWidth: .infinity)
                         .frame(height: 22)
                         .background {
@@ -394,7 +416,8 @@ struct GlassDatePicker: View {
             }
         }
         .glassButton()
-        .controlSize(.small)
+        .controlSize(.regular)
+        .font(.callout)
         .accessibilityLabel("Due date")
         // To the left: the date sits at the panel's right edge, so below would run off the window.
         .appKitPopover(isPresented: $isPicking, arrowEdge: .leading) {
@@ -413,7 +436,7 @@ struct GlassDatePicker: View {
                 .controlSize(.small)
             }
             .padding(12)
-            .frame(width: 250)
+            .frame(width: 320)
         }
     }
 

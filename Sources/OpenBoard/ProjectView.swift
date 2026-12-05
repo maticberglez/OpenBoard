@@ -77,9 +77,8 @@ private struct TabActions: View {
                 .help("Layout")
                 SortMenu(model: model)
                 FilterMenu(model: model)
-                DisplayMenu()
-                Button("Add work item") { model.beginNewTask() }
-                    .glassButton(prominent: true)
+                Button { model.beginNewTask() } label: { Image(systemName: "plus") }
+                    .glassButton(prominent: true, circle: true)
                     .help("Add work item (⌘N)")
             }
         case .modules:
@@ -116,7 +115,7 @@ private struct ActiveScopeChips: View {
                     scope("calendar", model.dueFilter.title) { model.dueFilter = .any }
                 }
                 ForEach(Priority.all.filter { model.priorityFilter.contains($0) }, id: \.self) { priority in
-                    scope("cellularbars", priority.title) { model.priorityFilter.remove(priority) }
+                    scope(priority.symbol, priority.title) { model.priorityFilter.remove(priority) }
                 }
                 ForEach(TaskKind.all.filter { model.kindFilter.contains($0) }, id: \.self) { kind in
                     scope(kind.symbol, kind.title) { model.kindFilter.remove(kind) }
@@ -170,7 +169,7 @@ struct FilterMenu: View {
             Menu("Priority") {
                 ForEach(Priority.all, id: \.self) { priority in
                     Toggle(isOn: membership(\.priorityFilter, priority)) {
-                        Label(priority.title, systemImage: "cellularbars")
+                        Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }
                     }
                 }
             }
@@ -184,7 +183,7 @@ struct FilterMenu: View {
             if !model.labels.isEmpty {
                 Menu("Labels") {
                     ForEach(model.labels, id: \.id) { label in
-                        Toggle(label.name, isOn: membership(\.labelFilter, label.id))
+                        Toggle(isOn: membership(\.labelFilter, label.id)) { LabelMenuItem(label: label) }
                     }
                 }
             }

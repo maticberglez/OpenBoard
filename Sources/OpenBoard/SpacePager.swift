@@ -247,7 +247,7 @@ final class SpacePager {
         }
         after(duration * 0.78, generation: sliding) {
             guard self.pendingTarget == target, target != Self.draftID else { return }
-            self.withoutAnimation { model.destination = .project(target) }
+            withAnimation(.easeInOut(duration: 0.2)) { model.destination = .project(target) }
         }
         after(duration + 0.02, generation: sliding) {
             self.finishPending(model: model)

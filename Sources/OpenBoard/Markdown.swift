@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Notes and descriptions are Markdown, edited the way Obsidian's Live Preview does it: the line with
 /// the caret shows its Markdown characters, every other line (and every line once the editor loses
@@ -35,6 +36,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.textContainerInset = NSSize(width: 0, height: 2)
+        view.registerForDraggedTypes([.fileURL, .URL])
         view.textContainer?.lineFragmentPadding = 0
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
@@ -286,7 +288,7 @@ final class MarkdownTextView: NSTextView {
     private var imageCache: [String: NSImage] = [:]
     private var attemptedImages = Set<String>()
     private var imagePanels: [(rect: NSRect, image: NSImage)] = []
-    private static let imagePattern = try! NSRegularExpression(pattern: #"^[ \t]*!\[([^\]\n]*)\]\((https?://[^)\s]+)\)[ \t]*$"#, options: .anchorsMatchLines)
+    private static let imagePattern = try! NSRegularExpression(pattern: #"^[ \t]*!\[([^\]\n]*)\]\(((?:https?://|file://)[^)\s]+)\)[ \t]*$"#, options: .anchorsMatchLines)
 
     /// Standalone image blocks preview in place, while the Markdown URL remains editable and exportable.
     func applyImagePreviews() {
@@ -334,6 +336,10 @@ final class MarkdownTextView: NSTextView {
     /// Bound both network bytes and decoded image size; failed images keep their editable link.
     nonisolated private static func imageData(from url: URL) async -> Data? {
         do {
+            if url.isFileURL {
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                return data.count <= 6 * 1024 * 1024 ? data : nil
+            }
             var request = URLRequest(url: url)
             request.timeoutInterval = 15
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
@@ -349,6 +355,35 @@ final class MarkdownTextView: NSTextView {
             }
             return data
         } catch { return nil }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.droppedImageURL(from: sender.draggingPasteboard) == nil ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = Self.droppedImageURL(from: sender.draggingPasteboard) else { return false }
+        let label = url.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: "[", with: "")
+            .replacingOccurrences(of: "]", with: "")
+        let selection = selectedRange()
+        let source = string as NSString
+        let before = selection.location > 0 ? source.substring(with: NSRange(location: selection.location - 1, length: 1)) : "\n"
+        let afterLocation = NSMaxRange(selection)
+        let after = afterLocation < source.length ? source.substring(with: NSRange(location: afterLocation, length: 1)) : "\n"
+        let insertion = "\(before == "\n" ? "" : "\n")![\(label)](\(url.absoluteString))\(after == "\n" ? "" : "\n")"
+        let start = selection.location
+        insertText(insertion, replacementRange: selection)
+        setSelectedRange(NSRange(location: start + (insertion as NSString).length, length: 0))
+        return true
+    }
+
+    private static func droppedImageURL(from pasteboard: NSPasteboard) -> URL? {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: false]
+        guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+              let url = urls.first, let type = UTType(filenameExtension: url.pathExtension),
+              type.conforms(to: .image) else { return nil }
+        return url
     }
 
     #if TEST_TOOLS
@@ -414,6 +449,30 @@ final class MarkdownTextView: NSTextView {
             panel.image.draw(in: panel.rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         }
+        storage.enumerateAttribute(.markdownRule, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let line = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+            NSColor.separatorColor.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 1
+            path.move(to: NSPoint(x: textContainerOrigin.x, y: line.midY))
+            path.line(to: NSPoint(x: textContainerOrigin.x + container.size.width, y: line.midY))
+            path.stroke()
+        }
+        storage.enumerateAttribute(.markdownQuote, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let line = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+            NSColor.controlAccentColor.withAlphaComponent(0.65).setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 2
+            path.move(to: NSPoint(x: textContainerOrigin.x + 2, y: line.minY + 2))
+            path.line(to: NSPoint(x: textContainerOrigin.x + 2, y: line.maxY - 2))
+            path.stroke()
+        }
         // A block's lines are separate runs (the newlines between them carry no attribute): join them.
         var ranges: [(block: Int, range: NSRange)] = []
         storage.enumerateAttribute(.markdownCodeBlock, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
@@ -446,8 +505,52 @@ final class MarkdownTextView: NSTextView {
         window?.invalidateCursorRects(for: self)
     }
 
+    override func insertNewline(_ sender: Any?) {
+        let selection = selectedRange()
+        guard selection.length == 0 else { super.insertNewline(sender); return }
+        let source = string as NSString
+        let paragraph = source.paragraphRange(for: selection)
+        let prefix = source.substring(with: NSRange(location: paragraph.location, length: selection.location - paragraph.location))
+        let pattern = #"^(\s*)(?:([-*+])\s+(\[[ xX]\]\s+)?|(\d+)([.)])\s+)"#
+        let regex = try! NSRegularExpression(pattern: pattern)
+        guard let match = regex.firstMatch(in: prefix, range: NSRange(location: 0, length: (prefix as NSString).length)) else {
+            super.insertNewline(sender); return
+        }
+        let ns = prefix as NSString
+        if ns.substring(from: match.range.length).trimmingCharacters(in: .whitespaces).isEmpty {
+            insertText("", replacementRange: NSRange(location: paragraph.location, length: match.range.length))
+            return
+        }
+        let indent = ns.substring(with: match.range(at: 1))
+        let marker: String
+        if match.range(at: 4).location != NSNotFound {
+            marker = "\((Int(ns.substring(with: match.range(at: 4))) ?? 0) + 1)\(ns.substring(with: match.range(at: 5))) "
+        } else {
+            marker = ns.substring(with: match.range(at: 2)) + (match.range(at: 3).location != NSNotFound ? " [ ] " : " ")
+        }
+        insertText("\n" + indent + marker, replacementRange: selection)
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if let layout = layoutManager, let container = textContainer, !string.isEmpty {
+            let location = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+            let glyph = layout.glyphIndex(for: location, in: container)
+            let character = layout.characterIndexForGlyph(at: glyph)
+            let source = string as NSString
+            let line = source.paragraphRange(for: NSRange(location: min(character, source.length), length: 0))
+            let raw = source.substring(with: line)
+            let regex = try! NSRegularExpression(pattern: #"^\s*[-*+]\s+\[([ xX])\]"#)
+            if let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
+                let box = NSRange(location: line.location + match.range(at: 1).location, length: 1)
+                let start = layout.glyphRange(forCharacterRange: NSRange(location: line.location, length: match.range.length), actualCharacterRange: nil)
+                let rect = layout.boundingRect(forGlyphRange: start, in: container).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+                if rect.insetBy(dx: -3, dy: -2).contains(point) {
+                    insertText(source.substring(with: box) == " " ? "x" : " ", replacementRange: box)
+                    return
+                }
+            }
+        }
         if let index = codeBlocks.firstIndex(where: { copyButtonRect(for: $0.panel).insetBy(dx: -4, dy: -4).contains(point) }) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(codeBlocks[index].code, forType: .string)
@@ -540,6 +643,8 @@ extension NSAttributedString.Key {
     /// The number of the code block a line belongs to, its fence lines included.
     static let markdownCodeBlock = NSAttributedString.Key("OAMarkdownCodeBlock")
     static let markdownImage = NSAttributedString.Key("OAMarkdownImage")
+    static let markdownRule = NSAttributedString.Key("OAMarkdownRule")
+    static let markdownQuote = NSAttributedString.Key("OAMarkdownQuote")
 }
 
 /// Sets the attributes Live Preview needs: styles everywhere, and hidden characters and symbols on
@@ -707,18 +812,18 @@ enum MarkdownStyler {
         } else if let match = quote.firstMatch(in: raw, range: local) {
             dim(match.range)
             hide(match.range)
-            storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: absolute(NSRange(location: match.range.length, length: local.length - match.range.length)))
+            storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor, .markdownQuote: true], range: line)
             let style = NSMutableParagraphStyle()
             style.firstLineHeadIndent = 10
             style.headIndent = 10
             storage.addAttribute(.paragraphStyle, value: style, range: line)
             contentStart = match.range.length
         } else if rule.firstMatch(in: raw, range: local) != nil {
-            storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor], range: line)
-            if !isActive {
-                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: line)
-                storage.addAttribute(.strikethroughColor, value: NSColor.separatorColor, range: line)
-            }
+            let style = NSMutableParagraphStyle()
+            style.minimumLineHeight = 24
+            style.maximumLineHeight = 24
+            style.paragraphSpacingBefore = 4
+            storage.addAttributes([.foregroundColor: NSColor.clear, .paragraphStyle: style, .markdownRule: true], range: line)
             return
         }
 

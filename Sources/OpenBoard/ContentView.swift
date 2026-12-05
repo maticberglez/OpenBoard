@@ -6,12 +6,14 @@ import SwiftUI
 /// as one surface. The window has no title bar; the traffic lights sit over the sidebar.
 struct ContentView: View {
     @Bindable var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(SettingKey.sidebarWidth) private var sidebarWidth = Sidebar.defaultWidth
     @AppStorage(SettingKey.pageFrame) private var showsFrame = true
     @AppStorage(SettingKey.pageFrameWidth) private var frameWidth = PageFrame.defaultWidth
     @AppStorage(SettingKey.pageCornerRadius) private var cornerRadius = PageFrame.defaultCornerRadius
     @AppStorage(SettingKey.pageFrameInFullScreen) private var inFullScreen: FullScreenFrame = .keep
     @AppStorage(SettingKey.sidebarAutoHides) private var autoHides = true
+    @AppStorage(SettingKey.appearance) private var appearance: AppAppearance = .system
     @ViewState private var isFullScreen = false
     @ViewState private var isPeeking = false
 
@@ -84,12 +86,16 @@ struct ContentView: View {
                 if !shown { model.taskDraft = nil; model.selectedTaskID = nil }
             }
         )) {
-            if let draft = model.taskDraft {
-                NewTaskSheet(model: model, draft: draft)
-            } else if let task = model.selectedTask {
-                TaskPanel(model: model, task: task)
-                    .frame(width: 760, height: 700)
+            Group {
+                if let draft = model.taskDraft {
+                    NewTaskSheet(model: model, draft: draft)
+                } else if let task = model.selectedTask {
+                    TaskPanel(model: model, task: task)
+                        .frame(width: 760, height: 700)
+                }
             }
+            .preferredColorScheme(appearance.colorScheme)
+            .environment(\.colorScheme, appearance.colorScheme ?? colorScheme)
         }
         .sheet(item: Binding(
             get: { model.projectBeingEdited.map(EditedProject.init) },
@@ -199,6 +205,8 @@ private struct PageCard: View {
         case .project:
             if let project = model.selectedProject {
                 ProjectView(model: model, project: project)
+                    .id(project.id)
+                    .transition(.opacity.combined(with: .offset(x: 10)))
             }
         case .home, nil:
             HomeView(model: model)

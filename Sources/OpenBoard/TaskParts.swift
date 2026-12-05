@@ -154,7 +154,9 @@ struct TaskMenu: View {
             }
         }
         Picker("Priority", selection: Binding(get: { task.priority }, set: { model.setPriority($0, of: task) })) {
-            ForEach(Priority.all, id: \.self) { Text($0.title).tag($0) }
+            ForEach(Priority.all, id: \.self) { priority in
+                Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }.tag(priority)
+            }
         }
         Picker("Type", selection: Binding(get: { task.kind }, set: { kind in
             var edited = task
@@ -166,10 +168,10 @@ struct TaskMenu: View {
         if !labels.isEmpty {
             Menu("Labels") {
                 ForEach(labels, id: \.id) { label in
-                    Toggle(label.name, isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { task.labelIds.contains(label.id) },
                         set: { _ in model.toggle(label, on: task) }
-                    ))
+                    )) { LabelMenuItem(label: label) }
                 }
             }
         }
