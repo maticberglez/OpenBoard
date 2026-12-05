@@ -45,14 +45,15 @@ enum StressRunner {
             }
         },
         Action(name: "type", isEveryday: true) { context in
-            guard let editor = editors(in: context.window.contentView).first else { return }
-            context.window.makeFirstResponder(editor)
+            guard let editor = editors(in: context.window.attachedSheet?.contentView ?? context.window.contentView).first else { return }
+            let editorWindow = editor.window ?? context.window
+            editorWindow.makeFirstResponder(editor)
             editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
             for _ in 0..<5 {
                 editor.insertText("\nsome **bold** and `code`", replacementRange: editor.selectedRange())
                 await pause(60)
             }
-            context.window.makeFirstResponder(nil)
+            editorWindow.makeFirstResponder(nil)
             context.model.selectedTaskID = nil
         },
         Action(name: "search", isEveryday: true) { context in

@@ -65,29 +65,6 @@ struct ContentView: View {
         .background { WindowBackground(model: model) }
         .ignoresSafeArea()
         .overlay {
-            if model.showsInspector, let task = model.selectedTask {
-                GeometryReader { geometry in
-                    ZStack {
-                        Color.black.opacity(0.18)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.selectedTaskID = nil }
-                            .accessibilityLabel("Close task details")
-                        TaskPanel(model: model, task: task)
-                            .frame(width: min(760, max(320, geometry.size.width - 64)),
-                                   height: min(780, max(320, geometry.size.height - 64)))
-                            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 20))
-                            .clipShape(RoundedRectangle(cornerRadius: 20))
-                            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.separator.opacity(0.6)))
-                            .shadow(color: .black.opacity(0.2), radius: 24, y: 8)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                .zIndex(3)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: model.showsInspector)
-        .overlay {
             if model.isSearching {
                 SearchPalette(model: model)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -100,8 +77,19 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             isFullScreen = false
         }
-        .sheet(item: $model.taskDraft) { draft in
-            NewTaskSheet(model: model, draft: draft)
+        // One native sheet owns task details and the task draft, including switching between them.
+        .sheet(isPresented: Binding(
+            get: { model.taskDraft != nil || model.showsInspector },
+            set: { shown in
+                if !shown { model.taskDraft = nil; model.selectedTaskID = nil }
+            }
+        )) {
+            if let draft = model.taskDraft {
+                NewTaskSheet(model: model, draft: draft)
+            } else if let task = model.selectedTask {
+                TaskPanel(model: model, task: task)
+                    .frame(width: 760, height: 700)
+            }
         }
         .sheet(item: Binding(
             get: { model.projectBeingEdited.map(EditedProject.init) },

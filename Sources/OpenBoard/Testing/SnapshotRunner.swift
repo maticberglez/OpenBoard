@@ -204,13 +204,14 @@ enum SnapshotRunner {
             (view as? MarkdownTextView).map { [$0] } ?? view.subviews.flatMap(editors(in:))
         }
         // The panel's notes: the editor holding the task's notes.
-        guard let content = window.contentView,
+        guard let content = window.attachedSheet?.contentView ?? window.contentView,
               let notes = editors(in: content).first(where: { $0.string == task.notes }) ?? editors(in: content).first
         else {
             log("MARKDOWN no notes editor")
             return
         }
-        window.makeFirstResponder(notes)
+        let editorWindow = notes.window ?? window
+        editorWindow.makeFirstResponder(notes)
         let line = (notes.string as NSString).range(of: "Pick a photo")
         notes.setSelectedRange(NSRange(location: NSMaxRange(line), length: 0))
         try? await Task.sleep(for: .milliseconds(400))
@@ -239,49 +240,62 @@ enum SnapshotRunner {
         for (mode, appearance) in modes {
             setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(500))
-            capture(window, to: output.appending(path: "notes-editing-\(mode).png"))
+            capture(editorWindow, to: output.appending(path: "notes-editing-\(mode).png"))
         }
         setAppearance(.aqua, model: model)
-        let original = notes.string
-        notes.string = "/h2"
-        notes.setSelectedRange(NSRange(location: 3, length: 0))
-        notes.coordinator?.restyle()
-        notes.updateBlockMenu()
-        let menuOpened = notes.blockMenuShownForTesting
+        // A separate editor exercises the popup without changing the saved task fixture.
+        let slashStorage = NSTextStorage()
+        let slashLayout = NSLayoutManager()
+        let slashContainer = NSTextContainer(size: NSSize(width: 320, height: 1000))
+        slashStorage.addLayoutManager(slashLayout)
+        slashLayout.addTextContainer(slashContainer)
+        let slashView = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 180), textContainer: slashContainer)
+        let slashCoordinator = MarkdownEditor.Coordinator(MarkdownEditor(text: .constant("")))
+        slashView.coordinator = slashCoordinator
+        slashView.delegate = slashCoordinator
+        slashLayout.delegate = slashCoordinator
+        slashCoordinator.view = slashView
+        content.addSubview(slashView)
+        editorWindow.makeFirstResponder(slashView)
+        slashView.string = "/h2"
+        slashView.setSelectedRange(NSRange(location: 3, length: 0))
+        slashCoordinator.restyle()
+        slashView.updateBlockMenu()
+        let menuOpened = slashView.blockMenuShownForTesting
         if let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: editorWindow.windowNumber,
                                        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
-            notes.keyDown(with: enter)
+            slashView.keyDown(with: enter)
         }
-        log("MARKDOWN slash menu opened \(menuOpened), /h2 + Return inserted heading \(notes.string == "## ")")
-        precondition(menuOpened && notes.string == "## ")
-        // Preloaded image exercises layout without a network request.
+        log("MARKDOWN slash menu opened \(menuOpened), /h2 + Return inserted heading \(slashView.string == "## ")")
+        precondition(menuOpened && slashView.string == "## ")
+        editorWindow.makeFirstResponder(nil)
+        slashView.undoManager?.removeAllActions(withTarget: slashView)
+        slashView.removeFromSuperview()
+        // A separate TextKit view checks image layout without altering the task's bound notes.
         let previewURL = "https://example.com/openboard-test.png"
         let image = NSImage(size: NSSize(width: 320, height: 160), flipped: false) { rect in
             NSColor.controlAccentColor.setFill()
             NSBezierPath(rect: rect).fill()
             return true
         }
-        notes.string = "![Preview](\(previewURL))"
-        notes.previewImageForTesting(image, at: previewURL)
-        notes.coordinator?.textDidChange(Notification(name: NSText.didChangeNotification))
-        notes.setSelectedRange(NSRange(location: 0, length: 0))
-        window.makeFirstResponder(nil)
-        try? await Task.sleep(for: .milliseconds(300))
-        notes.display()
-        log("MARKDOWN image preview panels \(notes.imagePreviewCountForTesting)")
-        precondition(notes.imagePreviewCountForTesting == 1)
-        notes.string = original
-        notes.coordinator?.textDidChange(Notification(name: NSText.didChangeNotification))
-        notes.coordinator?.focusChanged(false)
-        // Let the binding update reach SwiftUI before unmounting this synthetic editor edit.
-        try? await Task.sleep(for: .milliseconds(150))
+        let storage = NSTextStorage(string: "![Preview](\(previewURL))")
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 320, height: 1000))
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let imageView = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 220), textContainer: container)
+        imageView.previewImageForTesting(image, at: previewURL)
+        imageView.applyImagePreviews()
+        layout.ensureLayout(for: container)
+        let canvas = NSImage(size: imageView.bounds.size)
+        canvas.lockFocus()
+        imageView.drawBackground(in: imageView.bounds)
+        canvas.unlockFocus()
+        log("MARKDOWN image preview panels \(imageView.imagePreviewCountForTesting)")
+        precondition(imageView.imagePreviewCountForTesting == 1)
         model.selectedTaskID = nil
-        try? await Task.sleep(for: .milliseconds(400))
-        if var restored = model.tasks.first(where: { $0.id == task.id }) {
-            restored.notes = task.notes
-            model.save(restored)
-        }
+        try? await Task.sleep(for: .milliseconds(900))
     }
 
     /// Opens a work item in the large sheet, adds to its title, and saves with Return. Logs an `EDIT`
