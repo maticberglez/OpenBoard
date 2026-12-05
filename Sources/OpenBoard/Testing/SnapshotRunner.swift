@@ -11,6 +11,7 @@ enum SnapshotRunner {
             log("SNAPSHOT refused: set APP_STORE to a path in /tmp")
             exit(1)
         }
+        TaskPresentationChecks.run(model: model)
         let output = URL(fileURLWithPath: folder, isDirectory: true)
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
@@ -27,6 +28,14 @@ enum SnapshotRunner {
 
         try? await Task.sleep(for: .milliseconds(300))
         logLights(window, "at launch")
+        if ProcessInfo.processInfo.environment["APP_SNAPSHOT_EDITOR_ONLY"] == "1" {
+            await checkReturnCreates(model: model, window: window)
+            await captureLivePreview(model: model, window: window, output: output)
+            await checkOpenInSheet(model: model, window: window, output: output)
+            log("SNAPSHOT editor checks passed")
+            exit(0)
+        }
+
         var pages = [SnapshotPage(name: "home", destination: .home)]
         if let project = model.projects.first {
             let destination = Destination.project(project.id)
@@ -45,7 +54,7 @@ enum SnapshotRunner {
 
         for page in pages {
             for (mode, appearance) in modes {
-                NSApp.appearance = NSAppearance(named: appearance)
+                setAppearance(appearance, model: model)
                 model.defaults.set(page.layout.rawValue, forKey: SettingKey.workLayout)
                 model.destination = page.destination
                 model.projectTab = page.tab
@@ -78,12 +87,12 @@ enum SnapshotRunner {
         if let project = model.projects.first {
             model.destination = .project(project.id)
             model.projectTab = .workItems
-            await captureSheets(window: window, output: output) {
+            await captureSheets(model: model, window: window, output: output) {
                 model.beginNewTask()
             } dismiss: {
                 model.taskDraft = nil
             } name: { "new-work-item-\($0)" }
-            await captureSheets(window: window, output: output) {
+            await captureSheets(model: model, window: window, output: output) {
                 model.projectBeingEdited = project
             } dismiss: {
                 model.projectBeingEdited = nil
@@ -97,7 +106,7 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(900))
         if let settings = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.canBecomeKey }) {
             for (mode, appearance) in modes {
-                NSApp.appearance = NSAppearance(named: appearance)
+                setAppearance(appearance, model: model)
                 for tab in SettingsTab.allCases {
                     model.defaults.set(tab.rawValue, forKey: SettingKey.settingsTab)
                     try? await Task.sleep(for: .milliseconds(600))
@@ -111,6 +120,12 @@ enum SnapshotRunner {
         exit(0)
     }
 
+    /// Follow the same path as Settings so SwiftUI and AppKit change appearance together.
+    private static func setAppearance(_ appearance: NSAppearance.Name, model: AppModel) {
+        model.defaults.set(appearance == .darkAqua ? AppAppearance.dark.rawValue : AppAppearance.light.rawValue,
+                           forKey: SettingKey.appearance)
+    }
+
     /// ⌘P opens the list of all projects; typing filters it and Return slides to the match. Logs
     /// `PROJECTLIST` lines and saves `project-list-light/dark.png`.
     private static func checkProjectList(model: AppModel, window: NSWindow, output: URL) async {
@@ -121,11 +136,11 @@ enum SnapshotRunner {
         log("PROJECTLIST ⌘P -> open \(model.isShowingProjectList), popover on screen \(popover != nil)")
         if let popover {
             for (mode, appearance) in modes {
-                NSApp.appearance = NSAppearance(named: appearance)
+                setAppearance(appearance, model: model)
                 try? await Task.sleep(for: .milliseconds(400))
                 capture(popover, to: output.appending(path: "project-list-\(mode).png"))
             }
-            NSApp.appearance = NSAppearance(named: .aqua)
+            setAppearance(.aqua, model: model)
             if let editor = popover.firstResponder as? NSTextView {
                 editor.insertText(last.name, replacementRange: editor.selectedRange())
                 try? await Task.sleep(for: .milliseconds(300))
@@ -203,6 +218,18 @@ enum SnapshotRunner {
             (0..<storage.length).filter { storage.attribute(.markdownHidden, at: $0, effectiveRange: nil) != nil }.count
         } ?? 0
         log("MARKDOWN caret on 'Pick a photo' -> focused \(notes.isFocused), \((notes.string as NSString).length) characters, hidden elsewhere \(hidden), editors \(editors(in: content).count)")
+        // Block menu parsing must not intercept URLs, selections, or ordinary inline slashes.
+        precondition(MarkdownBlockCommand.trigger(in: "/h2", selection: NSRange(location: 3, length: 0))?.query == "h2")
+        precondition(MarkdownBlockCommand.trigger(in: "  /bullet", selection: NSRange(location: 9, length: 0))?.range == NSRange(location: 2, length: 7))
+        precondition(MarkdownBlockCommand.trigger(in: "https://example.com", selection: NSRange(location: 19, length: 0)) == nil)
+        precondition(MarkdownBlockCommand.trigger(in: "hello /h1", selection: NSRange(location: 9, length: 0)) == nil)
+        precondition(MarkdownBlockCommand.trigger(in: "/h1", selection: NSRange(location: 0, length: 3)) == nil)
+        precondition(MarkdownBlockCommand.matching("h2").map(\.id) == ["h2"])
+        precondition(MarkdownBlockCommand.matching("ordered list").contains { $0.id == "number" })
+        for command in MarkdownBlockCommand.all {
+            if let range = command.selection { precondition(NSMaxRange(range) <= (command.insertion as NSString).length) }
+        }
+        log("MARKDOWN slash commands: trigger, filtering, insertion selections passed")
         // ```java``` on one line reads as inline code: backticks hidden, the word in code type.
         let sample = NSTextStorage(string: "```java```")
         MarkdownStyler.style(sample, active: nil)
@@ -210,14 +237,51 @@ enum SnapshotRunner {
         let wordFont = sample.attribute(.font, at: 3, effectiveRange: nil) as? NSFont
         log("MARKDOWN ```java``` -> hidden backticks \(hiddenTicks), word in code type \(wordFont?.isFixedPitch == true)")
         for (mode, appearance) in modes {
-            NSApp.appearance = NSAppearance(named: appearance)
+            setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, to: output.appending(path: "notes-editing-\(mode).png"))
         }
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
+        let original = notes.string
+        notes.string = "/h2"
+        notes.setSelectedRange(NSRange(location: 3, length: 0))
+        notes.coordinator?.restyle()
+        notes.updateBlockMenu()
+        let menuOpened = notes.blockMenuShownForTesting
+        if let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                       context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            notes.keyDown(with: enter)
+        }
+        log("MARKDOWN slash menu opened \(menuOpened), /h2 + Return inserted heading \(notes.string == "## ")")
+        precondition(menuOpened && notes.string == "## ")
+        // Preloaded image exercises layout without a network request.
+        let previewURL = "https://example.com/openboard-test.png"
+        let image = NSImage(size: NSSize(width: 320, height: 160), flipped: false) { rect in
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(rect: rect).fill()
+            return true
+        }
+        notes.string = "![Preview](\(previewURL))"
+        notes.previewImageForTesting(image, at: previewURL)
+        notes.coordinator?.textDidChange(Notification(name: NSText.didChangeNotification))
+        notes.setSelectedRange(NSRange(location: 0, length: 0))
         window.makeFirstResponder(nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        notes.display()
+        log("MARKDOWN image preview panels \(notes.imagePreviewCountForTesting)")
+        precondition(notes.imagePreviewCountForTesting == 1)
+        notes.string = original
+        notes.coordinator?.textDidChange(Notification(name: NSText.didChangeNotification))
+        notes.coordinator?.focusChanged(false)
+        // Let the binding update reach SwiftUI before unmounting this synthetic editor edit.
+        try? await Task.sleep(for: .milliseconds(150))
         model.selectedTaskID = nil
         try? await Task.sleep(for: .milliseconds(400))
+        if var restored = model.tasks.first(where: { $0.id == task.id }) {
+            restored.notes = task.notes
+            model.save(restored)
+        }
     }
 
     /// Opens a work item in the large sheet, adds to its title, and saves with Return. Logs an `EDIT`
@@ -237,11 +301,11 @@ enum SnapshotRunner {
             return
         }
         for (mode, appearance) in modes {
-            NSApp.appearance = NSAppearance(named: appearance)
+            setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(500))
             capture(sheet, to: output.appending(path: "edit-work-item-\(mode).png"))
         }
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         func key(_ characters: String, code: UInt16 = 0) {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 if let event = NSEvent.keyEvent(
@@ -258,6 +322,7 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(900))
         let saved = model.tasks.first { $0.id == task.id }?.title ?? ""
         log("EDIT ⌘O, typed, Return -> title '\(saved)', sheet open \(window.attachedSheet != nil)")
+        precondition(saved == task.title + " now" && window.attachedSheet == nil)
         model.selectedTaskID = nil
         try? await Task.sleep(for: .milliseconds(400))
     }
@@ -281,6 +346,16 @@ enum SnapshotRunner {
                 ) { sheet.sendEvent(event) }
             }
         }
+        let titleFocused = (sheet.firstResponder as? NSTextView)?.isFieldEditor == true
+        log("CREATE title auto-focused \(titleFocused)")
+        precondition(titleFocused)
+        let titleField = (sheet.firstResponder as? NSTextView)?.delegate as? NSTextField
+        key("\u{1b}", code: 53)
+        try? await Task.sleep(for: .milliseconds(150))
+        let exitedTitle = (sheet.firstResponder as? NSTextView)?.isFieldEditor != true
+        log("CREATE Escape exits title \(exitedTitle), sheet stays open \(window.attachedSheet != nil)")
+        precondition(exitedTitle && window.attachedSheet != nil)
+        if let titleField { sheet.makeFirstResponder(titleField) }
         for character in title { key(String(character)) }
         key("\r", code: 36)
         try? await Task.sleep(for: .milliseconds(900))
@@ -296,7 +371,7 @@ enum SnapshotRunner {
 
     /// Opens ⌘K the way the menu does, logs what holds the keyboard, then searches a few queries.
     private static func checkSearch(model: AppModel, window: NSWindow, output: URL) async {
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         model.destination = .home
         try? await Task.sleep(for: .milliseconds(400))
         press("k", [.command])
@@ -309,11 +384,11 @@ enum SnapshotRunner {
             log("SEARCH '\(query)': projects \(found.projects.map(\.name)), tasks \(found.tasks.map { "\(model.identifier(of: $0)) \($0.title)" }), modules \(found.modules.map(\.name))")
             capture(window, to: output.appending(path: "search-\(index)-light.png"))
         }
-        NSApp.appearance = NSAppearance(named: .darkAqua)
+        setAppearance(.darkAqua, model: model)
         model.searchQuery = "page"
         try? await Task.sleep(for: .milliseconds(500))
         capture(window, to: output.appending(path: "search-results-dark.png"))
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         model.isSearching = false
         try? await Task.sleep(for: .milliseconds(300))
     }
@@ -343,9 +418,11 @@ enum SnapshotRunner {
         let before = sidebarWidth(model)
         press("s", [.command])
         try? await Task.sleep(for: .milliseconds(800))
+        logLights(window, "sidebar hidden")
         log("SHORTCUT toggle sidebar -> sidebar width \(before) -> \(sidebarWidth(model))")
         press("s", [.command])
         try? await Task.sleep(for: .milliseconds(800))
+        logLights(window, "sidebar restored")
         log("SHORTCUT toggle sidebar again -> \(sidebarWidth(model))")
         model.destination = .home
         try? await Task.sleep(for: .milliseconds(500))
@@ -367,7 +444,7 @@ enum SnapshotRunner {
     /// Project menu's shortcuts.
     private static func checkProjectMenu(model: AppModel, window: NSWindow, output: URL) async {
         guard model.projects.count > 2 else { return }
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         let first = model.projects[0]
         model.destination = .project(first.id)
         try? await Task.sleep(for: .milliseconds(600))
@@ -407,12 +484,12 @@ enum SnapshotRunner {
         log("PINS \(first.name) -> \(model.pinnedItems(forProject: first.id).map { "\($0.pin.kind)" })")
         model.defaults.set("modules", forKey: SettingKey.foldedSidebarSections)
         for (mode, appearance) in modes {
-            NSApp.appearance = NSAppearance(named: appearance)
+            setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(600))
             capture(window, to: output.appending(path: "sidebar-pins-dots-\(mode).png"))
         }
         model.defaults.set("", forKey: SettingKey.foldedSidebarSections)
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         await checkArcLayout(model: model, window: window, output: output)
         await checkAgentEdits(model: model)
         if let json = model.exportProjectJSON(first) {
@@ -465,13 +542,13 @@ enum SnapshotRunner {
         model.updateProject(emoji)
         model.defaults.set(CardStyle.glass.rawValue, forKey: SettingKey.cardStyle)
         for (mode, appearance) in modes {
-            NSApp.appearance = NSAppearance(named: appearance)
+            setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(600))
             capture(window, to: output.appending(path: "glass-cards-\(mode).png"))
         }
         model.defaults.set(CardStyle.solid.rawValue, forKey: SettingKey.cardStyle)
         model.updateProject(first)
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         model.isSidebarVisible = false
         try? await Task.sleep(for: .milliseconds(500))
         capture(window, to: output.appending(path: "sidebar-hidden-light.png"))
@@ -560,12 +637,12 @@ enum SnapshotRunner {
         guard let last = model.projects.last else { return }
         let pager = model.pager
         for (mode, appearance) in modes {
-            NSApp.appearance = NSAppearance(named: appearance)
+            setAppearance(appearance, model: model)
             model.destination = .project(last.id)
             try? await Task.sleep(for: .milliseconds(500))
             pager.pose(neighbor: SpacePager.draftID, side: 1, offset: -pager.width * 0.55)
             try? await Task.sleep(for: .milliseconds(400))
-            capture(window, to: output.appending(path: "new-project-plus-\(mode).png"))
+            capture(window, to: output.appending(path: "new-project-swipe-\(mode).png"))
             pager.pose(neighbor: nil, side: 1, offset: 0)
             model.beginNewProject()
             try? await Task.sleep(for: .milliseconds(800))
@@ -590,7 +667,7 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .milliseconds(900))
             log("NEWPROJECT \(mode) cancel -> draft \(model.projectDraft != nil), page \(model.spaceProject?.name ?? "-")")
         }
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         let before = model.projects.count
         model.beginNewProject()
         try? await Task.sleep(for: .milliseconds(800))
@@ -611,7 +688,7 @@ enum SnapshotRunner {
         guard model.projects.count > 1 else { return }
         let pager = model.pager
         for (mode, appearance) in modes {
-            NSApp.appearance = NSAppearance(named: appearance)
+            setAppearance(appearance, model: model)
             model.destination = .project(model.projects[0].id)
             model.projectTab = .workItems
             try? await Task.sleep(for: .milliseconds(500))
@@ -648,7 +725,7 @@ enum SnapshotRunner {
     /// where the lifted card settled. More than a point shows as a jump on release.
     private static func checkDrops(model: AppModel, window: NSWindow, output: URL) async {
         guard let project = model.projects.first else { return }
-        NSApp.appearance = NSAppearance(named: .aqua)
+        setAppearance(.aqua, model: model)
         model.destination = .project(project.id)
         model.projectTab = .workItems
         try? await Task.sleep(for: .milliseconds(800))
@@ -720,6 +797,7 @@ enum SnapshotRunner {
     }
 
     private static func captureSheets(
+        model: AppModel,
         window: NSWindow,
         output: URL,
         present: () -> Void,
@@ -727,7 +805,7 @@ enum SnapshotRunner {
         name: (String) -> String
     ) async {
         for (mode, appearance) in modes {
-            NSApp.appearance = NSAppearance(named: appearance)
+            setAppearance(appearance, model: model)
             present()
             try? await Task.sleep(for: .milliseconds(900))
             if let sheet = window.attachedSheet {
@@ -769,6 +847,16 @@ enum SnapshotRunner {
         guard let close = window.standardWindowButton(.closeButton), let superview = close.superview else { return }
         let frame = superview.convert(close.frame, to: nil)
         let height = window.frame.height
+        if !window.styleMask.contains(.fullScreen) {
+            for (index, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+                guard let button = window.standardWindowButton(kind), let parent = button.superview else { continue }
+                let frame = parent.convert(button.frame, to: nil)
+                let expectedX = TrafficLights.center.x + TrafficLights.spacing * Double(index)
+                precondition(abs(frame.midX - expectedX) < 1 && abs(height - frame.midY - TrafficLights.center.y) < 1,
+                       "Window button \(kind) misplaced after \(step): \(frame)")
+                log("WINDOW \(step) button \(index): center \(Int(frame.midX)),\(Int(height - frame.midY)) hidden \(button.isHidden)")
+            }
+        }
         var chain: [String] = []
         var view: NSView? = close
         while let current = view { chain.append("\(type(of: current)) \(Int(current.frame.minY)),\(Int(current.frame.height))\(current.isFlipped ? "f" : "")"); view = current.superview }

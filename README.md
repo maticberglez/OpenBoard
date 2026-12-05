@@ -20,7 +20,7 @@ JSON whenever you like.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
-| 3.6 MB | 0.03% | 45 MB | 0 |
+| 3.8 MB | 0.03% | 45 MB | 0 |
 
 Measured on a MacBook Air (M1, 16 GB) with sample data: the installed app (agent command included),
 then CPU and memory a minute after launch with the window open.
@@ -28,10 +28,11 @@ then CPU and memory a minute after launch with the window open.
 ## Features
 
 - **Kanban or List.** Backlog as the first column, your own lanes after it. Drag a card and the
-  lane makes room; ⌘] and ⌘[ move it a lane, ⌘↩ marks it done.
-- **Work items** with ids like `WEB-12`, four types, five priorities, colored labels, due dates,
-  modules, and notes. Click a title to rename it in place (⇧⌘R).
-- **Task panel** beside the board with Details and **History**: every change to a work item, one
+  lane makes room; reorder list rows within or between lanes. ⌘] and ⌘[ move a task a lane,
+  ⌘↩ marks it done. Sort by creation date, priority, due date, or title; filter by due date and properties.
+- **Work items** with four types, five priorities, colored labels, due dates, modules, and notes.
+  Rename in place with ⇧⌘R. Stable IDs remain available to agents and exports.
+- **Task details** open in the center with Details and **History**: every change to a work item, one
   entry per change, what it was and what it became, with the time.
 - **Projects as spaces.** The sidebar shows one project at a time: Overview, Work items, Modules,
   and Labels, then pins and folding sections. Swipe two fingers to the next project (⌥⌘→, ⌃1–⌃9)
@@ -48,8 +49,10 @@ then CPU and memory a minute after launch with the window open.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: one SQLite file, export everything or one project as JSON (⇧⌘E, ⌥⌘E), import
   merged or replacing (⇧⌘I), and a daily JSON backup.
-- **Settings**: light, dark, or system; accent color; card density and what cards show; ten app
-  icons in black and white.
+- **Markdown editor**: live formatting, slash commands for headings, lists, checklists, quotes,
+  code, dividers, links, and remote image previews. New task titles take focus immediately.
+- **Settings**: a category sidebar for general preferences, appearance, sidebar, cards, layout,
+  data, and app icons.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list,
   add, edit, move, and archive work items. The app shows each change within a second. See
   [AGENTS.md](AGENTS.md).
