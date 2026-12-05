@@ -163,7 +163,7 @@ struct FilterMenu: View {
         Menu {
             Picker("Due date", selection: $model.dueFilter) {
                 ForEach(DueFilter.allCases) { filter in
-                    Text(filter.title).tag(filter)
+                    Label(filter.title, systemImage: filter.symbol).tag(filter)
                 }
             }
             Menu("Priority") {
@@ -190,7 +190,7 @@ struct FilterMenu: View {
             if !model.modules.isEmpty {
                 Picker("Module", selection: $model.moduleFilter) {
                     Text("Any").tag(String?.none)
-                    ForEach(model.modules, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                    ForEach(model.modules, id: \.id) { Label($0.name, systemImage: "shippingbox").tag(Optional($0.id)) }
                 }
             }
             Divider()

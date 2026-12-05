@@ -49,7 +49,8 @@ struct NewTaskSheet: View {
                 placeholder: "Task title", text: $draft.title,
                 font: .systemFont(ofSize: 28, weight: .semibold), wraps: true,
                 focusesOnAppear: true, focusRequest: titleFocus,
-                onSubmit: finish
+                onSubmit: finish,
+                onCancel: { dismiss() }
             )
             .frame(minHeight: 36, alignment: .topLeading)
 
@@ -62,7 +63,7 @@ struct NewTaskSheet: View {
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
-                MarkdownEditor(text: $draft.notes, placeholder: "Add a description…")
+                MarkdownEditor(text: $draft.notes, placeholder: "Add a description…", onEscape: { dismiss() })
                     .frame(minHeight: 200, maxHeight: 360, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -143,6 +144,7 @@ struct NewTaskSheet: View {
         .foregroundStyle(Color(nsColor: .labelColor))
         .padding(24)
         .frame(width: 820)
+        .onExitCommand { dismiss() }
 
     }
 

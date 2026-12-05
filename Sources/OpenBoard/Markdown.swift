@@ -15,6 +15,8 @@ struct MarkdownEditor: NSViewRepresentable {
     var placeholder = ""
     /// Called when the editor gains (true) or loses (false) the keyboard.
     var onFocusChange: (Bool) -> Void = { _ in }
+    /// Escape closes the containing task editor; the slash menu consumes its own first Escape.
+    var onEscape: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -44,6 +46,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.minSize = NSSize(width: 0, height: 0)
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.placeholder = placeholder
+        view.onEscape = onEscape
         view.string = text
         view.typingAttributes = MarkdownStyler.baseAttributes
 
@@ -73,6 +76,7 @@ struct MarkdownEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? MarkdownTextView else { return }
         view.placeholder = placeholder
+        view.onEscape = onEscape
         if view.string != text {
             let selection = view.selectedRanges
             // New text from outside (another work item, an agent): the old undo steps no longer fit it.
@@ -169,6 +173,7 @@ struct MarkdownEditor: NSViewRepresentable {
 final class MarkdownTextView: NSTextView {
     weak var coordinator: MarkdownEditor.Coordinator?
     var placeholder = "" { didSet { needsDisplay = true } }
+    var onEscape: () -> Void = {}
     private(set) var isFocused = false
 
     override func becomeFirstResponder() -> Bool {
@@ -268,7 +273,7 @@ final class MarkdownTextView: NSTextView {
             }
         }
         if event.keyCode == 53 {
-            window?.makeFirstResponder(nil)
+            onEscape()
             return
         }
         super.keyDown(with: event)

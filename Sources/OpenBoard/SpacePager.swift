@@ -52,6 +52,7 @@ final class SpacePager {
     /// A click or shortcut slides the whole width.
     static let clickDuration = 0.42
     private static let commitFraction: CGFloat = 0.3
+    private static let newProjectCommitFraction: CGFloat = 0.42
 
     static func slide(duration: Double) -> Animation {
         .timingCurve(0.3, 0.55, 0.25, 1, duration: duration)
@@ -190,7 +191,9 @@ final class SpacePager {
         let neighbor = fingers == 0 ? nil : adjacentID(Int(side), model: model, allowsNew: true)
         let target = neighbor == nil
             ? (fingers < 0 ? -rubberBand(-fingers) : rubberBand(fingers))
-            : (fingers < 0 ? -resisted(-fingers) : resisted(fingers))
+            : (fingers < 0
+                ? -resisted(-fingers, towardNewProject: neighbor == Self.draftID)
+                : resisted(fingers, towardNewProject: neighbor == Self.draftID))
         withoutAnimation {
             setNeighbor(neighbor, side: side)
         }
@@ -198,7 +201,8 @@ final class SpacePager {
             offset = target
             updateLeading()
         }
-        if neighbor != nil, abs(target) > width * Self.commitFraction, !didGiveFeedback {
+        let threshold = neighbor == Self.draftID ? Self.newProjectCommitFraction : Self.commitFraction
+        if neighbor != nil, abs(target) > width * threshold, !didGiveFeedback {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             didGiveFeedback = true
         }
@@ -206,7 +210,11 @@ final class SpacePager {
 
     /// The page follows the fingers one to one for the first part of the way, then gives way, so the
     /// release always has a good part of the slide left to show. Tops out near two thirds.
-    private func resisted(_ distance: CGFloat) -> CGFloat {
+    private func resisted(_ distance: CGFloat, towardNewProject: Bool) -> CGFloat {
+        if towardNewProject {
+            let free = width * 0.28
+            return min(width * 0.49, distance <= free ? distance : free + (distance - free) * 0.28)
+        }
         let free = width * 0.45
         let distance = min(distance, width)
         return distance <= free ? distance : free + (distance - free) * 0.4
@@ -218,8 +226,10 @@ final class SpacePager {
     }
 
     private func finish(cancelled: Bool, model: AppModel) {
-        let flicked = abs(velocity) > 4 && (velocity < 0) == (offset < 0)
-        let passed = abs(offset) > width * Self.commitFraction
+        let threshold = neighborID == Self.draftID ? Self.newProjectCommitFraction : Self.commitFraction
+        let flickThreshold = neighborID == Self.draftID ? threshold * 0.8 : threshold
+        let flicked = abs(velocity) > 4 && abs(offset) > width * flickThreshold && (velocity < 0) == (offset < 0)
+        let passed = abs(offset) > width * threshold
         if !cancelled, let target = neighborID, passed || flicked {
             if !didGiveFeedback {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -247,7 +257,7 @@ final class SpacePager {
         }
         after(duration * 0.78, generation: sliding) {
             guard self.pendingTarget == target, target != Self.draftID else { return }
-            withAnimation(.easeInOut(duration: 0.2)) { model.destination = .project(target) }
+            withAnimation(.smooth(duration: 0.24)) { model.destination = .project(target) }
         }
         after(duration + 0.02, generation: sliding) {
             self.finishPending(model: model)

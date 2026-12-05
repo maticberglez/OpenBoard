@@ -35,6 +35,7 @@ struct BoardView: View {
             .padding(16)
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .scrollIndicators(.never)
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in scrollGeometry = geometry }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
@@ -42,6 +43,11 @@ struct BoardView: View {
             viewportWidth = $0
         }
         .coordinateSpace(.named(Board.space))
+        .overlay(alignment: .bottom) {
+            if let geometry = scrollGeometry, geometry.contentSize.width > geometry.containerSize.width + 1 {
+                BoardScrollIndicator(geometry: geometry)
+            }
+        }
         .overlay(alignment: .topLeading) { LiftedCard(model: model, pointer: drag.pointer) }
         .onAppear { drag.scrollBy = scrollHorizontally(by:) }
         .contentShape(Rectangle())
@@ -59,6 +65,33 @@ struct BoardView: View {
         let limit = max(scrollGeometry.contentSize.width - scrollGeometry.containerSize.width, 0)
         let x = min(max(scrollGeometry.contentOffset.x + step, 0), limit)
         if x != scrollGeometry.contentOffset.x { scrollPosition.scrollTo(x: x) }
+    }
+}
+
+/// A quiet two-point track replaces the full-size horizontal scroller while keeping the board's
+/// current position visible at a glance.
+private struct BoardScrollIndicator: View {
+    let geometry: ScrollGeometry
+
+    var body: some View {
+        GeometryReader { proxy in
+            let content = geometry.contentSize.width
+            let viewport = geometry.containerSize.width
+            let width = min(proxy.size.width, max(24, proxy.size.width * viewport / max(content, 1)))
+            let range = max(content - viewport, 1)
+            let progress = geometry.contentOffset.x.clamped(to: 0...range) / range
+            ZStack(alignment: .leading) {
+                Capsule().fill(.secondary.opacity(0.12))
+                Capsule().fill(.secondary.opacity(0.58))
+                    .frame(width: width)
+                    .offset(x: (proxy.size.width - width) * progress)
+            }
+        }
+        .frame(height: 2)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 5)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -378,7 +411,12 @@ private struct AddLaneColumn: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .semibold))
                 .focused($isFocused)
-                .onAppear { isFocused = true }
+                .task(id: isEditing) {
+                    guard isEditing else { return }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard !Task.isCancelled, isEditing else { return }
+                    isFocused = true
+                }
                 .onSubmit {
                     model.createLane(named: name)
                     close()

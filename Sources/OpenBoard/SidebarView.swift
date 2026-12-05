@@ -103,7 +103,11 @@ private struct PagerPages: View {
                     ForEach(visiblePages, id: \.id) { page in
                         Group {
                             if page.id == SpacePager.draftID {
-                                NewProjectPage(model: model)
+                                if model.projectDraft == nil {
+                                    NewProjectPrompt()
+                                } else {
+                                    NewProjectPage(model: model)
+                                }
                             } else if let project = model.project(withID: page.id) {
                                 SpacePage(model: model, project: project, isCurrent: page.isCurrent)
                             }
@@ -140,6 +144,28 @@ private struct PagerPages: View {
             pages.append((id, false))
         }
         return pages
+    }
+}
+
+/// A lightweight preview at the end of the project strip. The form only appears after a committed
+/// swipe or when the user clicks New Project.
+private struct NewProjectPrompt: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "plus")
+                .font(.system(size: 19, weight: .medium))
+                .frame(width: 44, height: 44)
+                .liquidGlass(in: Circle())
+            Text("New Project")
+                .font(.headline)
+            Text("Swipe farther to create a space.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(20)
+        .accessibilityElement(children: .combine)
     }
 }
 

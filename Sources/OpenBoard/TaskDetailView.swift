@@ -102,7 +102,7 @@ struct TaskDetailView: View {
                             PlainTextField(
                                 placeholder: "Title", text: $draft.title, font: Self.titleFont, wraps: true,
                                 onSubmit: saveText,
-                                onCancel: saveText,
+                                onCancel: { saveText(); model.selectedTaskID = nil },
                                 onEndEditing: saveText
                             )
                             if isTitleUnsaved { SaveTextButton(action: saveText) }
@@ -168,9 +168,11 @@ struct TaskDetailView: View {
                         }
                         .frame(minHeight: 24)
                         // Live Preview: the line being edited shows its Markdown, the rest shows formatted.
-                        MarkdownEditor(text: $draft.notes, placeholder: "Add notes…") { isFocused in
-                            if !isFocused { saveText() }
-                        }
+                        MarkdownEditor(
+                            text: $draft.notes, placeholder: "Add notes…",
+                            onFocusChange: { isFocused in if !isFocused { saveText() } },
+                            onEscape: { saveText(); model.selectedTaskID = nil }
+                        )
                         .frame(minHeight: 150, alignment: .topLeading)
                     }
                     .padding(12)

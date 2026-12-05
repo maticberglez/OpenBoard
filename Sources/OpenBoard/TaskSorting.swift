@@ -67,6 +67,16 @@ enum DueFilter: String, CaseIterable, Identifiable {
         }
     }
 
+    var symbol: String {
+        switch self {
+        case .any: "calendar"
+        case .overdue: "exclamationmark.triangle"
+        case .today: "sun.max"
+        case .week: "calendar.badge.clock"
+        case .none: "calendar.badge.minus"
+        }
+    }
+
     func matches(_ task: TaskItem) -> Bool {
         switch self {
         case .any: true

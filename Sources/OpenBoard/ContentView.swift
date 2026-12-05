@@ -206,7 +206,7 @@ private struct PageCard: View {
             if let project = model.selectedProject {
                 ProjectView(model: model, project: project)
                     .id(project.id)
-                    .transition(.opacity.combined(with: .offset(x: 10)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.99)))
             }
         case .home, nil:
             HomeView(model: model)

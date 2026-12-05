@@ -294,8 +294,15 @@ enum SnapshotRunner {
         canvas.unlockFocus()
         log("MARKDOWN image preview panels \(imageView.imagePreviewCountForTesting)")
         precondition(imageView.imagePreviewCountForTesting == 1)
-        model.selectedTaskID = nil
-        try? await Task.sleep(for: .milliseconds(900))
+        if let escape = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: editorWindow.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+        ) { notes.keyDown(with: escape) }
+        try? await Task.sleep(for: .milliseconds(400))
+        let closed = model.selectedTaskID == nil && window.attachedSheet == nil
+        log("MARKDOWN Escape closes task editor \(closed)")
+        precondition(closed)
     }
 
     /// Opens a work item in the large sheet, adds to its title, and saves with Return. Logs an `EDIT`
@@ -346,12 +353,12 @@ enum SnapshotRunner {
     private static func checkReturnCreates(model: AppModel, window: NSWindow) async {
         model.beginNewTask()
         try? await Task.sleep(for: .milliseconds(900))
-        guard let sheet = window.attachedSheet else {
+        guard let firstSheet = window.attachedSheet else {
             log("CREATE no sheet")
             return
         }
         let title = "Typed in the sheet"
-        func key(_ characters: String, code: UInt16 = 0) {
+        func key(_ sheet: NSWindow, _ characters: String, code: UInt16 = 0) {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 if let event = NSEvent.keyEvent(
                     with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -360,18 +367,22 @@ enum SnapshotRunner {
                 ) { sheet.sendEvent(event) }
             }
         }
-        let titleFocused = (sheet.firstResponder as? NSTextView)?.isFieldEditor == true
+        let titleFocused = (firstSheet.firstResponder as? NSTextView)?.isFieldEditor == true
         log("CREATE title auto-focused \(titleFocused)")
         precondition(titleFocused)
-        let titleField = (sheet.firstResponder as? NSTextView)?.delegate as? NSTextField
-        key("\u{1b}", code: 53)
+        key(firstSheet, "\u{1b}", code: 53)
         try? await Task.sleep(for: .milliseconds(150))
-        let exitedTitle = (sheet.firstResponder as? NSTextView)?.isFieldEditor != true
-        log("CREATE Escape exits title \(exitedTitle), sheet stays open \(window.attachedSheet != nil)")
-        precondition(exitedTitle && window.attachedSheet != nil)
-        if let titleField { sheet.makeFirstResponder(titleField) }
-        for character in title { key(String(character)) }
-        key("\r", code: 36)
+        let dismissed = window.attachedSheet == nil && model.taskDraft == nil
+        log("CREATE Escape closes new item \(dismissed)")
+        precondition(dismissed)
+
+        model.beginNewTask()
+        try? await Task.sleep(for: .milliseconds(900))
+        guard let sheet = window.attachedSheet else { preconditionFailure("New item sheet did not reopen") }
+        let focusedAfterReopen = (sheet.firstResponder as? NSTextView)?.isFieldEditor == true
+        precondition(focusedAfterReopen)
+        for character in title { key(sheet, String(character)) }
+        key(sheet, "\r", code: 36)
         try? await Task.sleep(for: .milliseconds(900))
         let created = model.tasks.contains { $0.title == title }
         log("CREATE Return in the title -> created \(created), sheet open \(window.attachedSheet != nil)")
