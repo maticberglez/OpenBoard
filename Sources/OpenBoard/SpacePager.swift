@@ -62,6 +62,7 @@ final class SpacePager {
     @ObservationIgnored private var fingers: CGFloat = 0
     @ObservationIgnored private var velocity: CGFloat = 0
     @ObservationIgnored private var swallowsMomentum = false
+    @ObservationIgnored private var didGiveFeedback = false
     @ObservationIgnored private var generation = 0
     /// The project a running slide will switch to when it comes to rest.
     @ObservationIgnored private var pendingTarget: String?
@@ -178,6 +179,7 @@ final class SpacePager {
         }
         fingers = 0
         velocity = 0
+        didGiveFeedback = false
     }
 
     /// Follows the fingers. Past the first or last project the page gives way with resistance.
@@ -194,6 +196,10 @@ final class SpacePager {
         withAnimation(Self.follow) {
             offset = target
             updateLeading()
+        }
+        if neighbor != nil, abs(target) > width * 0.3, !didGiveFeedback {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            didGiveFeedback = true
         }
     }
 

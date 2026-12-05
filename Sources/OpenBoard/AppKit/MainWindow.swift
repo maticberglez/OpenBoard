@@ -14,9 +14,12 @@ struct WindowControls: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         let hidden = isHidden
         DispatchQueue.main.async {
+            guard let window = view.window else { return }
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                view.window?.standardWindowButton(kind)?.isHidden = hidden
+                window.standardWindowButton(kind)?.isHidden = hidden
             }
+            // Showing the buttons makes AppKit lay them out again, including the zoom button.
+            NotificationCenter.default.post(name: TrafficLights.visibilityChanged, object: window)
         }
     }
 }
@@ -55,6 +58,7 @@ final class TrafficLights {
     static let center = CGPoint(x: 22, y: 24)
     /// From one button's center to the next.
     static let spacing = 22.0
+    static let visibilityChanged = Notification.Name("OpenBoardWindowControlsVisibilityChanged")
 
     private weak var window: NSWindow?
     // Read in deinit to remove them; only touched on the main thread.
@@ -65,11 +69,15 @@ final class TrafficLights {
     init(window: NSWindow) {
         self.window = window
         let center = NotificationCenter.default
-        for name in [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification,
+        for name in [Self.visibilityChanged, NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification,
                      NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                      NSWindow.didBecomeMainNotification, NSWindow.didChangeScreenNotification] {
             observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.place() }
+                MainActor.assumeIsolated {
+                    self?.place()
+                    // AppKit may finish its title bar layout on the next run-loop turn.
+                    DispatchQueue.main.async { self?.place() }
+                }
             })
         }
         // The buttons, and the title bar views around them: a change of light and dark mode (or an
@@ -112,11 +120,14 @@ final class TrafficLights {
         }
         for (index, kind) in Self.kinds.enumerated() {
             guard let button = window.standardWindowButton(kind) else { continue }
+            guard let parent = button.superview else { continue }
             let size = button.frame.size
-            let origin = CGPoint(
-                x: Self.center.x + Self.spacing * Double(index) - size.width / 2,
-                y: bar.isFlipped ? Self.center.y - size.height / 2 : bar.bounds.height - Self.center.y - size.height / 2
-            )
+            // Use each button's own coordinate system: AppKit can reparent zoom during relayout.
+            let center = parent.convert(CGPoint(
+                x: Self.center.x + Self.spacing * Double(index),
+                y: window.frame.height - Self.center.y
+            ), from: nil)
+            let origin = CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2)
             if button.frame.origin != origin { button.setFrameOrigin(origin) }
         }
     }

@@ -83,7 +83,9 @@ struct PagerBackground: View {
         let pager = model.pager
         ThemeBackground(
             theme: SpaceTheme(pager.currentID(model: model).flatMap(model.project(withID:))),
-            other: pager.neighborID.flatMap(model.project(withID:)).map(SpaceTheme.init),
+            other: pager.neighborID.map { id in
+                SpaceTheme(id == SpacePager.draftID ? model.projectDraft ?? model.emptyProjectDraft : model.project(withID: id))
+            },
             progress: pager.progress,
             isWash: isWash
         )
@@ -103,11 +105,7 @@ private struct PagerPages: View {
                     ForEach(visiblePages, id: \.id) { page in
                         Group {
                             if page.id == SpacePager.draftID {
-                                if model.projectDraft != nil {
-                                    NewProjectPage(model: model)
-                                } else {
-                                    PlusPage(model: model)
-                                }
+                                NewProjectPage(model: model)
                             } else if let project = model.project(withID: page.id) {
                                 SpacePage(model: model, project: project, isCurrent: page.isCurrent)
                             }

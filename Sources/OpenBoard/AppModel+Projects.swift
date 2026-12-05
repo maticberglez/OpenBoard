@@ -20,12 +20,17 @@ extension AppModel {
     }
 
     private func startProjectDraft() {
-        projectDraft = Project(
+        projectDraft = emptyProjectDraft
+        draftKeyEdited = false
+    }
+
+    /// Also used by the adjacent page, so swiping reveals the form before the slide lands.
+    var emptyProjectDraft: Project {
+        Project(
             id: SpacePager.draftID, name: "", notes: "", archived: false, sortOrder: 0, createdAt: 0,
             key: "", icon: "folder", color: Palette.tokens[projects.count % Palette.tokens.count],
             themeColors: [], themeMode: .auto, themeIntensity: 50, themeGrain: 0
         )
-        draftKeyEdited = false
     }
 
     /// Called when a slide comes to rest on a page: opens that project, or the New Project form.

@@ -79,9 +79,6 @@ struct ManageProjectsView: View {
             ProjectTile(icon: project.icon, size: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(project.name)
-                Text(project.key)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
             }
             Spacer()
             actions()

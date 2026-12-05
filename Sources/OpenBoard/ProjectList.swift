@@ -99,9 +99,6 @@ struct ProjectList: View {
                     .monospacedDigit()
                     .help("\(count) open work items")
             }
-            Text(project.key)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 8)
         .frame(height: 30)

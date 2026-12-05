@@ -90,7 +90,6 @@ private struct ProjectProgressTile: View {
                     ProjectTile(icon: project.icon, size: 24)
                     Text(project.name).font(.callout.weight(.semibold)).lineLimit(1)
                     Spacer()
-                    Text(project.key).font(.caption2.weight(.semibold).monospaced()).foregroundStyle(.tertiary)
                 }
                 ProgressBar(fraction: progress.fraction, tint: Palette.color(project.color))
                 HStack {

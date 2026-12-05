@@ -1,7 +1,7 @@
 import OpenBoardCore
 import SwiftUI
 
-/// Project name, key, look, and labels, as a sheet over the main window.
+/// Project name, look, and labels, as a sheet over the main window.
 struct ProjectSettingsView: View {
     let model: AppModel
     @ViewState private var draft: Project
@@ -29,13 +29,8 @@ struct ProjectSettingsView: View {
                                 .labelsHidden()
                                 .textFieldStyle(.plain)
                                 .font(.title3.weight(.semibold))
-                            Text("Tasks show as \(draft.key.uppercased())-12")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                         }
                     }
-                    TextField("Key", text: $draft.key)
-                        .help("1 to 5 letters or digits, starting with a letter")
                     TextField("Description", text: $draft.notes, prompt: Text("What this project is for"), axis: .vertical)
                         .lineLimit(2...4)
                 }
@@ -80,7 +75,7 @@ struct ProjectSettingsView: View {
             }
             .formStyle(.grouped)
 
-            HStack {
+            HStack(spacing: 12) {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)

@@ -114,7 +114,6 @@ private struct PinnedRow: View {
             SidebarRow(
                 title: task.title,
                 symbol: task.kind.symbol,
-                detail: model.identifier(of: task),
                 isSelected: isOpen && model.selectedTaskID == task.id
             ) {
                 model.open(task)

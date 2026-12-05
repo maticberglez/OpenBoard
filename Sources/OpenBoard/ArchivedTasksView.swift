@@ -26,9 +26,6 @@ struct ArchivedTasksView: View {
                 List(tasks, id: \.id) { task in
                     HStack(spacing: 10) {
                         KindIcon(kind: task.kind)
-                        Text(model.identifier(of: task))
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
                         Text(task.title).lineLimit(1)
                         Spacer(minLength: 8)
                         if let archivedAt = task.archivedAt {
