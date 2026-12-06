@@ -33,6 +33,7 @@ struct TaskPanel: View {
                     }
                     .padding(.top, 12)
                     .frame(width: 350, height: 325)
+                    .onExitCommand { showsHistory = false }
                 }
                 Button { model.openInSheet(task) } label: {
                     Image(systemName: "square.and.pencil")
@@ -53,7 +54,10 @@ struct TaskPanel: View {
 
             TaskDetailView(model: model, task: task)
         }
-        .onExitCommand { model.selectedTaskID = nil }
+        .onExitCommand {
+            if showsHistory { showsHistory = false }
+            else { model.selectedTaskID = nil }
+        }
     }
 }
 
@@ -75,7 +79,6 @@ struct TaskDetailView: View {
                         .font(.system(size: 28, weight: .semibold))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Divider()
 
                     FlowLayout(spacing: 8) {
                         if let lane = lanes.first(where: { $0.id == task.laneId }) {
@@ -128,13 +131,13 @@ struct TaskDetailView: View {
                     }
                     Divider()
 
-                    VStack(spacing: 6) {
-                        LabeledContent("Created", value: Self.timestamp(task.createdAt))
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                        timestampRow("Created", task.createdAt)
                         if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
-                            LabeledContent("Updated", value: Self.timestamp(updated))
+                            timestampRow("Updated", updated)
                         }
                         if let completedAt = task.completedAt {
-                            LabeledContent("Completed", value: Self.timestamp(completedAt))
+                            timestampRow("Completed", completedAt)
                         }
                     }
                     .font(.body)
@@ -160,6 +163,13 @@ struct TaskDetailView: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(property)
             .help(property)
+    }
+
+    private func timestampRow(_ title: String, _ millis: Int64) -> some View {
+        GridRow {
+            Text(title)
+            Text(Self.timestamp(millis))
+        }
     }
 
     static func timestamp(_ millis: Int64) -> String {

@@ -479,7 +479,8 @@ final class AppModel {
         guard !isClosingPresentations else { return }
         isClosingPresentations = true
         defer { isClosingPresentations = false }
-        if kept != .taskDetails && kept != .search { selectedTaskID = nil }
+        if kept != .taskDetails && kept != .search &&
+            !(kept == .newTask && taskDraft?.editingTaskID == selectedTaskID) { selectedTaskID = nil }
         if kept != .search { isSearching = false }
         if kept != .newTask { taskDraft = nil }
         if kept != .themeEditor { themeEditorProjectID = nil }

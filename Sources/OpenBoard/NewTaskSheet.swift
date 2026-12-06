@@ -8,7 +8,7 @@ struct NewTaskSheet: View {
     @ViewState private var draft: TaskDraft
     @ViewState private var createsMore = false
     @ViewState private var titleFocus = UUID()
-    @Environment(\.dismiss) private var dismiss
+    private func dismiss() { model.taskDraft = nil }
 
     init(model: AppModel, draft: TaskDraft) {
         self.model = model
@@ -117,6 +117,7 @@ struct NewTaskSheet: View {
                     }
                 )
                     .frame(minHeight: 290, maxHeight: 490, alignment: .topLeading)
+                    .clipped()
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             Divider()
@@ -165,7 +166,10 @@ struct NewTaskSheet: View {
     private func finish() {
         guard canCreate else { return }
         if isEditing {
-            if model.apply(draft) { dismiss() }
+            if model.apply(draft) {
+                model.selectedTaskID = nil
+                dismiss()
+            }
             return
         }
         guard model.create(draft) else { return }

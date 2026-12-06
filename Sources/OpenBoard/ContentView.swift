@@ -96,7 +96,7 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.22), value: model.taskDraft != nil)
+            .animation(.easeInOut(duration: 0.28), value: model.taskDraft != nil)
             .preferredColorScheme(appearance.colorScheme)
             .environment(\.colorScheme, appearance.colorScheme ?? colorScheme)
         }

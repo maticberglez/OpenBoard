@@ -336,6 +336,14 @@ enum SnapshotRunner {
                 ) { sheet.sendEvent(event) }
             }
         }
+        key("\u{1b}", code: 53)
+        try? await Task.sleep(for: .milliseconds(500))
+        let returnedToTask = model.taskDraft == nil && model.selectedTaskID == task.id && window.attachedSheet === sheet
+        log("EDIT Escape returns to task preview \(returnedToTask)")
+        precondition(returnedToTask)
+        press("o", [.command])
+        try? await Task.sleep(for: .milliseconds(500))
+
         // The title is focused with its text selected: move to the end, then type.
         key(String(UnicodeScalar(NSDownArrowFunctionKey)!), code: 125)
         for character in " now" { key(String(character)) }

@@ -433,8 +433,7 @@ struct GlassDatePicker: View {
         .controlSize(.regular)
         .font(.body)
         .accessibilityLabel("Due date")
-        // Open above the chip, keeping the calendar clear of a sheet's bottom action row.
-        .appKitPopover(isPresented: $isPicking, arrowEdge: .top) {
+        .appKitPopover(isPresented: $isPicking, arrowEdge: .bottom) {
             VStack(spacing: 14) {
                 MonthCalendar(selection: date) { pick(Day.string(from: $0)) }
                 HStack {

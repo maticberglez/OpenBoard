@@ -61,6 +61,8 @@ struct MarkdownEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
+        scroll.clipsToBounds = true
+        scroll.contentView.clipsToBounds = true
         scroll.hasVerticalScroller = isEditable
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
@@ -255,17 +257,22 @@ final class MarkdownTextView: NSTextView {
         popover.contentSize = NSSize(width: 260, height: min(350, CGFloat(max(1, blockCommands.count)) * 34 + 64))
         blockPopover = popover
         guard !popover.isShown else { return }
-        guard let range = blockRange, let layout = layoutManager, let container = textContainer else { return }
-        layout.ensureLayout(for: container)
-        let slash = layout.glyphRange(forCharacterRange: NSRange(location: range.location, length: 1), actualCharacterRange: nil)
-        guard slash.length > 0 else { return }
-        let glyph = layout.boundingRect(forGlyphRange: slash, in: container)
-        let row = layout.lineFragmentRect(forGlyphAt: slash.location, effectiveRange: nil)
-        let anchor = NSRect(x: textContainerOrigin.x + glyph.minX, y: textContainerOrigin.y + row.maxY,
-                            width: max(glyph.width, 1), height: 1)
+        guard let range = blockRange, let anchor = blockAnchor(at: range.location) else { return }
         popover.show(relativeTo: anchor, of: self, preferredEdge: isFlipped ? .maxY : .minY)
         // The text view keeps the keyboard while the list responds to arrows and Return.
         window.makeFirstResponder(self)
+    }
+
+    private func blockAnchor(at character: Int) -> NSRect? {
+        guard let layout = layoutManager, let container = textContainer,
+              character < (string as NSString).length else { return nil }
+        layout.ensureLayout(for: container)
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: character, length: 1), actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+        let glyph = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        let row = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        return NSRect(x: textContainerOrigin.x + glyph.minX, y: textContainerOrigin.y + row.maxY,
+                      width: max(glyph.width, 1), height: 1)
     }
 
     private func insertBlock(_ command: MarkdownBlockCommand) {
@@ -275,9 +282,8 @@ final class MarkdownTextView: NSTextView {
             showImagePicker(replacing: range)
             return
         }
-        if command.id == "link", let window {
-            let caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
-            showLinkPopover(range: range, label: "", url: "", anchor: convert(window.convertFromScreen(caret), from: nil), inserting: true)
+        if command.id == "link", let anchor = blockAnchor(at: range.location) {
+            showLinkPopover(range: range, label: "", url: "", anchor: anchor, inserting: true)
             return
         }
         insertText(command.insertion, replacementRange: range)
@@ -645,6 +651,27 @@ final class MarkdownTextView: NSTextView {
             panel.image.draw(in: panel.rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         }
+        storage.enumerateAttribute(.markdownChecklist, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let checked = value as? Bool else { return }
+            let rect = checklistRect(at: range.location, layout: layout, container: container)
+            let circle = NSBezierPath(ovalIn: rect)
+            if checked {
+                NSColor.controlAccentColor.setFill()
+                circle.fill()
+                NSColor.white.setStroke()
+                let check = NSBezierPath()
+                check.lineWidth = 1.6
+                check.lineCapStyle = .round
+                check.move(to: NSPoint(x: rect.minX + 4, y: rect.midY))
+                check.line(to: NSPoint(x: rect.midX - 1, y: rect.midY + 3))
+                check.line(to: NSPoint(x: rect.maxX - 4, y: rect.midY - 3))
+                check.stroke()
+            } else {
+                NSColor.secondaryLabelColor.setStroke()
+                circle.lineWidth = 1.4
+                circle.stroke()
+            }
+        }
         storage.enumerateAttribute(.markdownLink, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard value != nil else { return }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -724,8 +751,7 @@ final class MarkdownTextView: NSTextView {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let headings: [String: CGFloat] = ["#": 22, "##": 18, "###": 16]
         let headingSize = headings[line]
-        let emptyBlock = line.range(of: #"^(?:[-*+] ?(?:\[[ xX]\])?|>|[0-9]+[.)])$"#, options: .regularExpression) != nil
-        guard line.isEmpty || headingSize != nil || emptyBlock else { return }
+        guard line.isEmpty || headingSize != nil || line == ">" else { return }
         guard let layout = layoutManager, let container = textContainer else { return }
         layout.ensureLayout(for: container)
         let paragraph = source.paragraphRange(for: caret)
@@ -736,28 +762,16 @@ final class MarkdownTextView: NSTextView {
         } else {
             fragment = layout.extraLineFragmentRect
         }
-        let prefix = source.substring(with: paragraph).trimmingCharacters(in: .newlines)
-        var x = fragment.minX
-        if !line.isEmpty {
-            let marker = NSRange(location: paragraph.location, length: (prefix as NSString).length)
-            let glyphs = layout.glyphRange(forCharacterRange: marker, actualCharacterRange: nil)
-            x = max(x, layout.boundingRect(forGlyphRange: glyphs, in: container).maxX) + 3
-        }
         let font = headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont
-        let glyphY: CGFloat
-        if paragraph.location < source.length {
-            let last = max(paragraph.location, paragraph.location + (prefix as NSString).length - 1)
-            let glyph = layout.glyphIndexForCharacter(at: last)
-            glyphY = max(fragment.minY, fragment.minY + layout.location(forGlyphAt: glyph).y - font.ascender)
-        } else {
-            glyphY = fragment.minY
-        }
+        let isQuote = line == ">"
+        let x = fragment.minX + (isQuote ? 12 : 0)
+        let glyphY = fragment.minY + layout.defaultBaselineOffset(for: font) - font.ascender
         let origin = NSPoint(x: textContainerOrigin.x + x, y: textContainerOrigin.y + glyphY)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.placeholderTextColor,
         ]
-        ((headingSize == nil ? placeholder : "Heading") as NSString).draw(at: origin, withAttributes: attributes)
+        ((headingSize != nil ? "Heading" : (isQuote ? "Quote" : placeholder)) as NSString).draw(at: origin, withAttributes: attributes)
 
     }
 
@@ -785,6 +799,14 @@ final class MarkdownTextView: NSTextView {
             marker = ns.substring(with: match.range(at: 2)) + (match.range(at: 3).location != NSNotFound ? " [ ] " : " ")
         }
         insertText("\n" + indent + marker, replacementRange: selection)
+    }
+
+    private func checklistRect(at character: Int, layout: NSLayoutManager, container: NSTextContainer) -> NSRect {
+        let glyph = layout.glyphIndexForCharacter(at: character)
+        let row = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        let location = layout.location(forGlyphAt: glyph)
+        return NSRect(x: row.minX + location.x + textContainerOrigin.x,
+                      y: row.midY + textContainerOrigin.y - 8, width: 16, height: 16)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -816,8 +838,7 @@ final class MarkdownTextView: NSTextView {
             if isEditable || onChecklistToggle != nil, let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
                 let box = NSRange(location: line.location + match.range(at: 2).location, length: 1)
                 let marker = line.location + match.range(at: 1).location
-                let start = layout.glyphRange(forCharacterRange: NSRange(location: marker, length: 1), actualCharacterRange: nil)
-                let rect = layout.boundingRect(forGlyphRange: start, in: container).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+                let rect = checklistRect(at: marker, layout: layout, container: container)
                 if rect.insetBy(dx: -5, dy: -4).contains(point) {
                     let replacement = source.substring(with: box) == " " ? "x" : " "
                     if isEditable {
@@ -910,7 +931,7 @@ final class MarkdownTextView: NSTextView {
         linkPopover = popover
         linkRange = range
         window.makeFirstResponder(self)
-        popover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
+        popover.show(relativeTo: anchor, of: self, preferredEdge: isFlipped ? .maxY : .minY)
     }
 
     private func showZoom(for image: NSImage) {
@@ -1088,6 +1109,7 @@ extension NSAttributedString.Key {
     /// A Markdown character drawn with no width while its line isn't being edited.
     static let markdownHidden = NSAttributedString.Key("OAMarkdownHidden")
     /// A list marker drawn as this symbol (a bullet, a box) while its line isn't being edited.
+    static let markdownChecklist = NSAttributedString.Key("OAMarkdownChecklist")
     static let markdownSymbol = NSAttributedString.Key("OAMarkdownSymbol")
     /// The number of the code block a line belongs to, its fence lines included.
     static let markdownCodeBlock = NSAttributedString.Key("OAMarkdownCodeBlock")
@@ -1100,7 +1122,7 @@ extension NSAttributedString.Key {
 /// Sets the attributes Live Preview needs: styles everywhere, and hidden characters and symbols on
 /// lines outside `active`.
 enum MarkdownStyler {
-    static let quotePadding: CGFloat = 6
+    static let quotePadding: CGFloat = 8
 
     static let bodyFont = NSFont.systemFont(ofSize: NSFont.systemFontSize + 1)
     static let codeFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -1116,7 +1138,7 @@ enum MarkdownStyler {
         try! NSRegularExpression(pattern: pattern)
     }
 
-    private static let heading = regex(#"^(#{1,6})\s+"#)
+    private static let heading = regex(#"^(#{1,6})[ \t]+"#)
     private static let check = regex(#"^([ \t]*)([-*+])[ \t]+\[([ xX])\](?:[ \t]+|(?=\r?$))"#)
     private static let bullet = regex(#"^(\s*)([-*+])\s+"#)
     private static let numbered = regex(#"^(\s*)\d+[.)]\s+"#)
@@ -1201,8 +1223,9 @@ enum MarkdownStyler {
     /// An empty fence line, away from the caret: a sliver, so the panel hugs its code.
     private static let fenceGap: [NSAttributedString.Key: Any] = {
         let style = NSMutableParagraphStyle()
-        style.maximumLineHeight = 6
-        style.minimumLineHeight = 6
+        style.maximumLineHeight = 12
+        style.minimumLineHeight = 12
+        style.paragraphSpacing = 4
         return [.font: NSFont.systemFont(ofSize: 4), .paragraphStyle: style]
     }()
 
@@ -1246,8 +1269,7 @@ enum MarkdownStyler {
             // The marker remains formatted on the active line so it stays a visible click target.
             let marker = absolute(NSRange(location: box.location, length: 1))
             storage.addAttribute(.font, value: NSFont.systemFont(ofSize: 17), range: marker)
-            storage.addAttribute(.markdownSymbol, value: isDone ? "◉" : "◯", range: marker)
-            storage.addAttribute(.foregroundColor, value: isDone ? NSColor.controlAccentColor : NSColor.secondaryLabelColor, range: marker)
+            storage.addAttributes([.markdownChecklist: isDone, .foregroundColor: NSColor.clear, .kern: 12], range: marker)
             let delimiterEnd = NSMaxRange(match.range(at: 3)) + 1
             storage.addAttribute(.markdownHidden, value: true, range: absolute(NSRange(
                 location: box.location + 1, length: delimiterEnd - box.location - 1
