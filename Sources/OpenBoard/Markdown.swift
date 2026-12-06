@@ -132,13 +132,25 @@ struct MarkdownEditor: NSViewRepresentable {
 
         func textView(_ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange,
                       toCharacterRange new: NSRange) -> NSRange {
-            guard textView.isEditable, new.length == 0, let storage = textView.textStorage,
-                  new.location < storage.length,
-                  storage.attribute(.markdownFence, at: new.location, effectiveRange: nil) != nil
-            else { return new }
+            guard textView.isEditable, let storage = textView.textStorage else { return new }
             let source = storage.string as NSString
+            func visibleInsertion(at position: Int) -> Int {
+                guard position < source.length else { return position }
+                let line = source.paragraphRange(for: NSRange(location: position, length: 0))
+                guard storage.attribute(.markdownCodeBlock, at: line.location, effectiveRange: nil) == nil,
+                      let marker = MarkdownTextView.blockPrefix(in: source.substring(with: line)) else { return position }
+                return max(position, line.location + marker.length)
+            }
+            if new.length > 0 {
+                if new.location == 0, new.length == source.length { return new }
+                let start = visibleInsertion(at: new.location)
+                let end = visibleInsertion(at: NSMaxRange(new))
+                return NSRange(location: start, length: max(0, end - start))
+            }
+            guard new.location < storage.length,
+                  let opening = storage.attribute(.markdownFence, at: new.location, effectiveRange: nil) as? Bool
+            else { return NSRange(location: visibleInsertion(at: new.location), length: 0) }
             let line = source.paragraphRange(for: new)
-            let opening = storage.attribute(.markdownFence, at: new.location, effectiveRange: nil) as? Bool == true
             let next = NSMaxRange(line)
             let previous = max(0, line.location - 1)
             if opening { return NSRange(location: next, length: 0) }
@@ -823,7 +835,9 @@ final class MarkdownTextView: NSTextView {
             fragment = layout.extraLineFragmentRect
         }
         let x: CGFloat
-        if let window {
+        if headingSize != nil {
+            x = textContainerOrigin.x + fragment.minX
+        } else if let window {
             let caretRect = firstRect(forCharacterRange: caret, actualRange: nil)
             let localCaret = convert(window.convertFromScreen(caretRect), from: nil)
             x = max(textContainerOrigin.x + fragment.minX, localCaret.maxX) + 3
@@ -843,28 +857,56 @@ final class MarkdownTextView: NSTextView {
 
     }
 
+    fileprivate static func blockPrefix(in line: String) -> NSRange? {
+        guard let marker = line.range(of: #"^(?:#{1,6}[ \t]+|>+[ \t]*)"#, options: .regularExpression)
+        else { return nil }
+        return NSRange(marker, in: line)
+    }
+
     override func deleteBackward(_ sender: Any?) {
         let selection = selectedRange()
-        if selection.length == 0 {
-            let source = string as NSString
-            let paragraph = source.paragraphRange(for: selection)
-            let raw = source.substring(with: paragraph)
-            if let marker = raw.range(of: #"^#{1,6}[ \t]+"#, options: .regularExpression),
-               selection.location <= paragraph.location + NSRange(marker, in: raw).length,
-               textStorage?.attribute(.markdownCodeBlock, at: paragraph.location, effectiveRange: nil) == nil {
-                // Delete a preceding blank paragraph without touching the hidden heading prefix.
-                if paragraph.location > 0 {
-                    let previous = source.paragraphRange(for: NSRange(location: paragraph.location - 1, length: 0))
-                    if source.substring(with: previous).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        let offset = selection.location - paragraph.location
-                        insertText("", replacementRange: previous)
-                        setSelectedRange(NSRange(location: previous.location + offset, length: 0))
-                    }
+        let source = string as NSString
+        let paragraph = source.paragraphRange(for: selection)
+        let raw = source.substring(with: paragraph)
+        guard selection.length == 0, let marker = Self.blockPrefix(in: raw),
+              selection.location <= paragraph.location + marker.length,
+              textStorage?.attribute(.markdownCodeBlock, at: paragraph.location, effectiveRange: nil) == nil
+        else { super.deleteBackward(sender); return }
+
+        guard paragraph.location > 0 else { return }
+        let previous = source.paragraphRange(for: NSRange(location: paragraph.location - 1, length: 0))
+        let previousText = source.substring(with: previous)
+        if previousText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            insertText("", replacementRange: previous)
+            setSelectedRange(NSRange(location: previous.location + marker.length, length: 0))
+        } else if raw.hasPrefix(">"), previousText.hasPrefix(">") {
+            let previousContent = previousText.trimmingCharacters(in: .newlines)
+            let join = previous.location + (previousContent as NSString).length
+            insertText("", replacementRange: NSRange(location: join, length: paragraph.location + marker.length - join))
+            setSelectedRange(NSRange(location: join, length: 0))
+        }
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        let selection = selectedRange()
+        let source = string as NSString
+        let line = source.paragraphRange(for: selection)
+        let nextStart = NSMaxRange(line)
+        if selection.length == 0, nextStart < source.length {
+            let next = source.paragraphRange(for: NSRange(location: nextStart, length: 0))
+            let raw = source.substring(with: next)
+            let current = source.substring(with: line).trimmingCharacters(in: .newlines)
+            if selection.location == line.location + (current as NSString).length,
+               let marker = Self.blockPrefix(in: raw),
+               textStorage?.attribute(.markdownCodeBlock, at: nextStart, effectiveRange: nil) == nil {
+                if current.hasPrefix(">"), raw.hasPrefix(">") {
+                    insertText("", replacementRange: NSRange(location: selection.location,
+                                                           length: nextStart + marker.length - selection.location))
                 }
                 return
             }
         }
-        super.deleteBackward(sender)
+        super.deleteForward(sender)
     }
 
     override func insertNewline(_ sender: Any?) {
@@ -874,8 +916,8 @@ final class MarkdownTextView: NSTextView {
         let paragraph = source.paragraphRange(for: selection)
         let prefix = source.substring(with: NSRange(location: paragraph.location, length: selection.location - paragraph.location))
         let currentLine = source.substring(with: paragraph).trimmingCharacters(in: .newlines)
-        if currentLine.hasPrefix(">") {
-            if currentLine.dropFirst().trimmingCharacters(in: .whitespaces).isEmpty {
+        if currentLine.hasPrefix(">"), let marker = Self.blockPrefix(in: currentLine) {
+            if (currentLine as NSString).substring(from: marker.length).isEmpty {
                 insertText("", replacementRange: NSRange(location: paragraph.location, length: (currentLine as NSString).length))
             } else {
                 insertText("\n> ", replacementRange: selection)
@@ -996,13 +1038,13 @@ final class MarkdownTextView: NSTextView {
 
     private func updatePointer(at point: NSPoint) {
         if actionRects().contains(where: { $0.contains(point) }) { NSCursor.pointingHand.set() }
-        else if imagePanels.contains(where: { $0.rect.contains(point) }) { NSCursor.openHand.set() }
+        else if imagePanels.contains(where: { $0.rect.contains(point) }) { NSCursor.pointingHand.set() }
         else { (isEditable ? NSCursor.iBeam : NSCursor.arrow).set() }
     }
 
     override func resetCursorRects() {
         addCursorRect(visibleRect, cursor: isEditable ? .iBeam : .arrow)
-        for panel in imagePanels { addCursorRect(panel.rect, cursor: .openHand) }
+        for panel in imagePanels { addCursorRect(panel.rect, cursor: .pointingHand) }
         for rect in actionRects() { addCursorRect(rect, cursor: .pointingHand) }
     }
 
@@ -1355,7 +1397,7 @@ enum MarkdownStyler {
     private static let check = regex(#"^([ \t]*)([-*+])[ \t]+\[([ xX])\](?:[ \t]+|(?=\r?$))"#)
     private static let bullet = regex(#"^(\s*)([-*+])\s+"#)
     private static let numbered = regex(#"^(\s*)\d+[.)]\s+"#)
-    private static let quote = regex(#"^>[ \t]?"#)
+    private static let quote = regex(#"^>+[ \t]?"#)
     private static let rule = regex(#"^\s*(-{3,}|\*{3,}|_{3,})\s*$"#)
     private static let code = regex(#"`([^`\n]+)`"#)
     private static let fence = regex(#"^\s*(```)"#)
@@ -1459,8 +1501,10 @@ enum MarkdownStyler {
             // Keep a glyph for TextKit's insertion line only while the heading is empty.
             hide(NSRange(location: match.range.location, length: match.range.length - (hasText ? 0 : 1)))
             if !hasText {
-                storage.addAttribute(.foregroundColor, value: NSColor.clear,
-                                     range: absolute(NSRange(location: NSMaxRange(match.range) - 1, length: 1)))
+                let spacer = absolute(NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+                let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+                let width = (" " as NSString).size(withAttributes: [.font: font]).width
+                storage.addAttributes([.foregroundColor: NSColor.clear, .kern: -width], range: spacer)
             }
             contentStart = match.range.length
         } else if let match = check.firstMatch(in: raw, range: local) {
