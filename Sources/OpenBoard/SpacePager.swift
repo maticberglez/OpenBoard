@@ -71,9 +71,14 @@ final class SpacePager {
 
     // MARK: Clicks and commands
 
-    /// Slides to `targetID`, from the right when it comes later in the sidebar order.
+    /// Switches projects immediately. The New Project prompt still slides into view.
     func show(_ targetID: String, model: AppModel) {
         finishPending(model: model)
+        if targetID != Self.draftID {
+            pendingTarget = targetID
+            finishPending(model: model)
+            return
+        }
         guard let currentID = currentID(model: model), targetID != currentID else {
             model.landPager(on: targetID)
             return
@@ -241,8 +246,13 @@ final class SpacePager {
         }
     }
 
-    /// Starts the sidebar slide before handing off to the next board.
+    /// Commits a project swipe immediately. Only the New Project prompt animates into place.
     private func slide(to target: String, model: AppModel, duration: Double = SpacePager.clickDuration) {
+        if target != Self.draftID {
+            pendingTarget = target
+            finishPending(model: model)
+            return
+        }
         if anchorID == nil {
             let current = currentID(model: model)
             withoutAnimation { anchorID = current }
@@ -253,11 +263,6 @@ final class SpacePager {
         withAnimation(Self.slide(duration: duration)) {
             offset = -neighborSide * width
             leadingID = target
-        }
-        // Let the sidebar start drawing before loading the destination's lanes and cards.
-        after(min(0.10, duration * 0.25), generation: sliding) {
-            guard self.pendingTarget == target, target != Self.draftID else { return }
-            model.destination = .project(target)
         }
         after(duration + 0.02, generation: sliding) {
             self.finishPending(model: model)

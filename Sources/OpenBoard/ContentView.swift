@@ -183,7 +183,6 @@ private struct WindowBackground: View {
 /// The page: Home or a project, on a rounded card inset by the frame width. With the sidebar hidden the
 /// card fills the window; the sidebar peeks in from the left edge.
 private struct PageCard: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: AppModel
     let inset: CGFloat
     let cornerRadius: Double
@@ -193,8 +192,8 @@ private struct PageCard: View {
     var body: some View {
         let card = RoundedRectangle(cornerRadius: inset > 0 ? cornerRadius.clamped(to: PageFrame.cornerRadii) : 0, style: .continuous)
         ZStack { page }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.destination)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showsNewProjectPage)
+            .animation(nil, value: model.destination)
+            .animation(nil, value: showsNewProjectPage)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { cardFill }
             .clipShape(card)
@@ -219,7 +218,7 @@ private struct PageCard: View {
     @ViewBuilder
     private var page: some View {
         if showsNewProjectPage {
-            Color.clear.transition(.opacity)
+            Color.clear
         } else {
             destinationPage
         }
@@ -232,11 +231,9 @@ private struct PageCard: View {
             if let project = model.selectedProject {
                 ProjectView(model: model, project: project)
                     .id(project.id)
-                    .transition(.opacity)
             }
         case .home, nil:
             HomeView(model: model)
-                .transition(.opacity)
         }
     }
 

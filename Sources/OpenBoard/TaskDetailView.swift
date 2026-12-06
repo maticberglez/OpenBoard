@@ -9,16 +9,19 @@ struct TaskPanel: View {
     @ViewState private var confirmsDeletion = false
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                if let project = model.project(of: task) {
-                    ProjectTile(icon: project.icon, size: 16)
-                    Text(project.name)
-                        .font(.body)
-                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                        .lineLimit(1)
+        VStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let project = model.project(of: task) {
+                        Text(project.name)
+                            .font(.body)
+                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            .lineLimit(1)
+                    }
+                    Text(task.title)
+                        .font(.system(size: 28, weight: .semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer()
                 Button { showsHistory.toggle() } label: {
                     Image(systemName: "clock.arrow.circlepath")
                 }
@@ -34,8 +37,7 @@ struct TaskPanel: View {
                     }
                     .padding(.top, 12)
                     .frame(width: 350, height: 325)
-                    .onDeleteCommand { confirmsDeletion = true }
-        .onExitCommand { showsHistory = false }
+                    .onExitCommand { showsHistory = false }
                 }
                 Button { model.openInSheet(task) } label: {
                     Image(systemName: "square.and.pencil")
@@ -62,11 +64,12 @@ struct TaskPanel: View {
                 .help("Close (Escape)")
             }
             .controlSize(.large)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
             .padding(.top, 14)
 
             TaskDetailView(model: model, task: task)
         }
+        .onDeleteCommand { confirmsDeletion = true }
         .onExitCommand {
             if showsHistory { showsHistory = false }
             else { model.selectedTaskID = nil }
@@ -87,10 +90,6 @@ struct TaskDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(task.title)
-                    .font(.system(size: 28, weight: .semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
                 FlowLayout(spacing: 8) {
                     if let lane = lanes.first(where: { $0.id == task.laneId }) {
                         detailChip("Status") { Label(lane.name, systemImage: lane.status.symbol) }
@@ -156,9 +155,8 @@ struct TaskDetailView: View {
                 .font(.body)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
-            .padding(16)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .frame(height: min(550, max(370, contentHeight)))
