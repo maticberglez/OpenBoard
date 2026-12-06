@@ -183,6 +183,7 @@ private struct WindowBackground: View {
 /// The page: Home or a project, on a rounded card inset by the frame width. With the sidebar hidden the
 /// card fills the window; the sidebar peeks in from the left edge.
 private struct PageCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: AppModel
     let inset: CGFloat
     let cornerRadius: Double
@@ -192,8 +193,8 @@ private struct PageCard: View {
     var body: some View {
         let card = RoundedRectangle(cornerRadius: inset > 0 ? cornerRadius.clamped(to: PageFrame.cornerRadii) : 0, style: .continuous)
         ZStack { page }
-            .animation(nil, value: model.destination)
-            .animation(nil, value: showsNewProjectPage)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.destination)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showsNewProjectPage)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { cardFill }
             .clipShape(card)
@@ -407,16 +408,22 @@ private struct LanePrompts: ViewModifier {
 private struct TaskAndErrorPrompts: ViewModifier {
     let model: AppModel
 
+    private var deletionTitle: String {
+        let tasks = model.taskPendingDeletion ?? []
+        if tasks.count == 1, let task = tasks.first { return "Delete “\(task.title)”?" }
+        return "Delete \(tasks.count) tasks?"
+    }
+
     func body(content: Content) -> some View {
         content
             .confirmationDialog(
-                "Delete “\(model.taskPendingDeletion?.title ?? "")”?",
+                deletionTitle,
                 isPresented: isPresent(model, \.taskPendingDeletion),
                 presenting: model.taskPendingDeletion
-            ) { task in
-                Button("Delete Task", role: .destructive) { model.deleteTask(task) }
+            ) { tasks in
+                Button(tasks.count == 1 ? "Delete Task" : "Delete Tasks", role: .destructive) { model.deleteTasks(tasks) }
             } message: { _ in
-                Text("You can’t undo this. Turn off this question in Settings > General.")
+                Text("You can’t undo this.")
             }
             .alert("Something Went Wrong", isPresented: isPresent(model, \.errorMessage), presenting: model.errorMessage) { _ in
                 Button("OK") {}

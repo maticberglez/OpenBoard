@@ -195,13 +195,42 @@ extension AppModel {
         dragging = nil
     }
 
-    /// Deletes at once, or asks first when "Ask before deleting tasks" is on.
-    func requestDelete(_ task: TaskItem) {
-        if defaults.bool(forKey: SettingKey.confirmDeletes) {
-            taskPendingDeletion = task
+    func selectTaskOnBoard(_ task: TaskItem, extending: Bool, visibleOrder: [String]) {
+        if extending {
+            let anchor = boardSelectionAnchor ?? task.id
+            if let first = visibleOrder.firstIndex(of: anchor), let last = visibleOrder.firstIndex(of: task.id) {
+                boardSelection = Set(visibleOrder[min(first, last)...max(first, last)])
+            } else {
+                boardSelection = [task.id]
+            }
+            boardSelectionAnchor = visibleOrder.contains(anchor) ? anchor : task.id
         } else {
-            deleteTask(task)
+            boardSelection = [task.id]
+            boardSelectionAnchor = task.id
+            selectedTaskID = task.id
         }
+    }
+
+    func requestDelete(_ task: TaskItem) {
+        requestDelete([task])
+    }
+
+    func requestDelete(_ items: [TaskItem]) {
+        guard !items.isEmpty else { return }
+        taskPendingDeletion = items
+    }
+
+    func requestDeleteSelection() {
+        requestDelete(tasks.filter { boardSelection.contains($0.id) })
+    }
+
+    func deleteTasks(_ items: [TaskItem]) {
+        for task in items {
+            attempt { try store.deleteTask(id: task.id) }
+            boardSelection.remove(task.id)
+        }
+        reloadTasks()
+        reloadPins()
     }
 
     /// Hides the task from the board; it waits in the project's archive until restored.

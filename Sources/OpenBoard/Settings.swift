@@ -17,7 +17,6 @@ enum SettingKey {
     static let launchPage = "launchPage"
     static let lastProjectID = "lastProjectID"
     static let newTaskPosition = "newTaskPosition"
-    static let confirmDeletes = "confirmDeletes"
     static let automaticBackups = "automaticBackups"
     static let lastBackupAt = "lastBackupAt"
     static let settingsTab = "settingsTab"
@@ -49,7 +48,6 @@ enum SettingKey {
             doneWindow: DoneWindow.month.rawValue,
             launchPage: LaunchPage.lastProject.rawValue,
             newTaskPosition: NewTaskPosition.bottom.rawValue,
-            confirmDeletes: true,
             automaticBackups: true,
             swipeBetweenProjects: true,
             themeTint: ThemeTint.window.rawValue,

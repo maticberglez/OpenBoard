@@ -766,34 +766,39 @@ final class MarkdownTextView: NSTextView {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let headings: [String: CGFloat] = ["#": 22, "##": 18, "###": 16]
         let headingSize = headings[line]
-        guard line.isEmpty || headingSize != nil || line == ">" else { return }
+        guard line.isEmpty || headingSize != nil else { return }
+        if headingSize != nil {
+            let raw = source.substring(with: paragraph).trimmingCharacters(in: .newlines)
+            guard raw.last?.isWhitespace == true, caret.location == paragraph.location + (raw as NSString).length else { return }
+        }
         guard let layout = layoutManager, let container = textContainer else { return }
         layout.ensureLayout(for: container)
+        let font = headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont
         let fragment: NSRect
-        if paragraph.location < source.length {
+        var baseline = layout.defaultBaselineOffset(for: font)
+        if headingSize != nil {
+            let glyph = layout.glyphIndexForCharacter(at: caret.location - 1)
+            var glyphRange = NSRange()
+            fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &glyphRange)
+            let characters = layout.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            guard characters.location >= paragraph.location else { return }
+            baseline = layout.location(forGlyphAt: glyph).y
+        } else if paragraph.location < source.length {
             let glyph = layout.glyphIndexForCharacter(at: paragraph.location)
             fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         } else {
             fragment = layout.extraLineFragmentRect
         }
-        let font = headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont
-        let isQuote = line == ">"
-        let x = fragment.minX + (isQuote ? 12 : 0)
-        let fontBaseline = layout.defaultBaselineOffset(for: font)
-        let baseline: CGFloat
-        if let position = (paragraph.location..<min(caret.location, source.length)).last, headingSize != nil {
-            let glyph = layout.glyphIndexForCharacter(at: position)
-            baseline = layout.location(forGlyphAt: glyph).y
-        } else {
-            baseline = fontBaseline
-        }
-        let glyphY = fragment.minY + baseline - font.ascender
-        let origin = NSPoint(x: textContainerOrigin.x + x, y: textContainerOrigin.y + glyphY)
+        let origin = NSPoint(x: textContainerOrigin.x + fragment.minX,
+                             y: textContainerOrigin.y + fragment.minY + baseline - font.ascender)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.placeholderTextColor,
         ]
-        ((headingSize != nil ? "Heading" : (isQuote ? "Quote" : placeholder)) as NSString).draw(at: origin, withAttributes: attributes)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: fragment.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)).addClip()
+        ((headingSize != nil ? "Heading" : placeholder) as NSString).draw(at: origin, withAttributes: attributes)
+        NSGraphicsContext.restoreGraphicsState()
 
     }
 
@@ -1329,8 +1334,11 @@ enum MarkdownStyler {
             style.paragraphSpacing = 3
             storage.addAttribute(.paragraphStyle, value: style, range: line)
         } else if let match = quote.firstMatch(in: raw, range: local) {
-            dim(match.range)
-            hide(match.range)
+            let marker = NSRange(location: match.range.location, length: 1)
+            storage.addAttribute(.foregroundColor, value: NSColor.clear, range: absolute(marker))
+            if match.range.length > 1 {
+                hide(NSRange(location: match.range.location + 1, length: match.range.length - 1))
+            }
             storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor, .markdownQuote: true],
                                   range: absolute(NSRange(location: 0, length: (raw.trimmingCharacters(in: .newlines) as NSString).length)))
             let style = NSMutableParagraphStyle()
@@ -1341,6 +1349,7 @@ enum MarkdownStyler {
             style.paragraphSpacingBefore = quotePadding
             style.paragraphSpacing = quotePadding + 4
             storage.addAttribute(.paragraphStyle, value: style, range: line)
+            storage.addAttribute(.foregroundColor, value: NSColor.clear, range: absolute(marker))
             contentStart = match.range.length
         } else if rule.firstMatch(in: raw, range: local) != nil {
             let style = NSMutableParagraphStyle()

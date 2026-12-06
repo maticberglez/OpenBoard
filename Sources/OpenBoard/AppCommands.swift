@@ -149,9 +149,11 @@ struct AppCommands: Commands {
             }
             .disabled(selectedTask == nil)
             Button("Delete Task…") {
-                if let model, let selectedTask { model.requestDelete(selectedTask) }
+                guard let model else { return }
+                if let selectedTask { model.requestDelete(selectedTask) }
+                else { model.requestDeleteSelection() }
             }
-            .disabled(selectedTask == nil)
+            .disabled(selectedTask == nil && model?.boardSelection.isEmpty != false)
         }
     }
 

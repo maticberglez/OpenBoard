@@ -94,6 +94,8 @@ final class AppModel {
             guard destination != oldValue else { return }
             selectedTaskID = nil
             addingTaskInLaneID = nil
+            boardSelection = []
+            boardSelectionAnchor = nil
             clearFilters()
             if case .project(let id) = destination {
                 defaults.set(id, forKey: SettingKey.lastProjectID)
@@ -109,6 +111,8 @@ final class AppModel {
             addingTaskInLaneID = nil
         }
     }
+    var boardSelection: Set<String> = []
+    var boardSelectionAnchor: String?
     var selectedTaskID: String? {
         didSet {
             if renamingTaskID != nil && renamingTaskID != selectedTaskID { renamingTaskID = nil }
@@ -188,7 +192,7 @@ final class AppModel {
     var lanePendingDeletion: Lane? {
         didSet { if lanePendingDeletion != nil { opened(.laneDeletion) } }
     }
-    var taskPendingDeletion: TaskItem? {
+    var taskPendingDeletion: [TaskItem]? {
         didSet { if taskPendingDeletion != nil { opened(.taskDeletion) } }
     }
     var moduleBeingEdited: Module? {

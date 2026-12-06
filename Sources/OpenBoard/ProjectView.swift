@@ -382,7 +382,14 @@ struct ListLayoutView: View {
                     ForEach(tasks, id: \.id) { task in
                         DraggableWorkItemRow(model: model, task: task, lane: lane)
                             .tag(task.id)
-                            .onTapGesture { model.selectedTaskID = task.id }
+                            .listRowBackground(model.boardSelection.contains(task.id) ? Color.accentColor.opacity(0.17) : Color.clear)
+                            .onTapGesture {
+                                let extending = NSEvent.modifierFlags.contains(.shift)
+                                let order = extending ? model.lanes.flatMap {
+                                    model.visibleTasks(in: $0, doneCutoff: doneWindow.cutoffMillis).map(\.id)
+                                } : []
+                                model.selectTaskOnBoard(task, extending: extending, visibleOrder: order)
+                            }
                             .contextMenu { TaskMenu(model: model, task: task) }
                     }
                 } header: {
@@ -421,7 +428,8 @@ struct ListLayoutView: View {
             return .handled
         }
         .onDeleteCommand {
-            if let task = model.tasks.first(where: { $0.id == selectedRowID }) { model.requestDelete(task) }
+            if !model.boardSelection.isEmpty { model.requestDeleteSelection() }
+            else if let task = model.tasks.first(where: { $0.id == selectedRowID }) { model.requestDelete(task) }
         }
     }
 

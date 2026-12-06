@@ -68,14 +68,12 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @AppStorage(SettingKey.launchPage) private var launchPage: LaunchPage = .lastProject
-    @AppStorage(SettingKey.confirmDeletes) private var confirmDeletes = true
 
     var body: some View {
         Form {
             Picker("Open at launch", selection: $launchPage) {
                 ForEach(LaunchPage.allCases) { Text($0.title).tag($0) }
             }
-            Toggle("Ask before deleting tasks", isOn: $confirmDeletes)
         }
         .formStyle(.grouped)
     }

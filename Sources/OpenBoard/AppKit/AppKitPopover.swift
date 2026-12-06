@@ -51,6 +51,7 @@ private struct PopoverAnchor<Content: View>: NSViewRepresentable {
 private final class PopoverCoordinator: NSObject, NSPopoverDelegate {
     var popover: NSPopover?
     var close: () -> Void = {}
+    private var escapeMonitor: Any?
 
     func show(_ root: AnyView, from view: NSView, edge: NSRectEdge) {
         guard popover == nil, view.window != nil else { return }
@@ -63,9 +64,18 @@ private final class PopoverCoordinator: NSObject, NSPopoverDelegate {
         popover.contentViewController = hosting
         self.popover = popover
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: edge)
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak popover, weak view] event in
+            guard event.keyCode == 53, let popover, popover.isShown,
+                  event.window === view?.window || event.window === popover.contentViewController?.view.window
+            else { return event }
+            popover.close()
+            return nil
+        }
     }
 
     func popoverDidClose(_ notification: Notification) {
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
         popover?.contentViewController = nil
         popover?.delegate = nil
         popover = nil

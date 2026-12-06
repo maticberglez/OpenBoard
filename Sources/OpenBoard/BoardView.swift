@@ -7,6 +7,7 @@ struct BoardView: View {
     @ViewState private var scrollPosition = ScrollPosition(edge: .leading)
     @ViewState private var scrollGeometry: ScrollGeometry?
     @ViewState private var viewportWidth: CGFloat = 0
+    @FocusState private var boardHasFocus: Bool
 
     private var drag: BoardDrag {
         model.boardDrag
@@ -51,11 +52,19 @@ struct BoardView: View {
         .overlay(alignment: .topLeading) { LiftedCard(model: model, pointer: drag.pointer) }
         .onAppear { drag.scrollBy = scrollHorizontally(by:) }
         .contentShape(Rectangle())
-        .onTapGesture { model.selectedTaskID = nil }
+        .onTapGesture {
+            model.selectedTaskID = nil
+            model.boardSelection = []
+            model.boardSelectionAnchor = nil
+        }
         .focusable()
+        .focused($boardHasFocus)
+        .onChange(of: model.boardSelection) { _, selection in
+            if !selection.isEmpty { boardHasFocus = true }
+        }
         .focusEffectDisabled()
         .onDeleteCommand {
-            if let task = model.selectedTask { model.requestDelete(task) }
+            if model.renamingTaskID == nil { model.requestDeleteSelection() }
         }
         .onExitCommand { model.selectedTaskID = nil }
     }
@@ -255,6 +264,16 @@ private struct BoardCard: View {
     let isCollapsed: Bool
     @GestureState private var isPressed = false
 
+    @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
+    @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
+
+    private func select() {
+        let extending = NSEvent.modifierFlags.contains(.shift)
+        let lanes = showsBacklog ? model.lanes : model.boardLanes
+        let order = extending ? lanes.flatMap { model.visibleTasks(in: $0, doneCutoff: doneWindow.cutoffMillis).map(\.id) } : []
+        model.selectTaskOnBoard(task, extending: extending, visibleOrder: order)
+    }
+
     private var isDragged: Bool {
         model.dragging?.taskID == task.id
     }
@@ -264,9 +283,9 @@ private struct BoardCard: View {
             task: task,
             labels: model.labels(of: task),
             module: model.module(of: task),
-            isSelected: model.selectedTaskID == task.id,
+            isSelected: model.selectedTaskID == task.id || model.boardSelection.contains(task.id),
             isRenaming: model.renamingTaskID == task.id,
-            onTitleClick: { model.clickTitle(of: task) },
+            onTitleClick: select,
             onRename: { title in
                 if let title { model.renameTask(task, to: title) } else { model.renamingTaskID = nil }
             }
@@ -282,7 +301,7 @@ private struct BoardCard: View {
         }
         .frame(height: isCollapsed ? 0 : nil, alignment: .top)
         .clipped()
-        .onTapGesture { model.selectedTaskID = task.id }
+        .onTapGesture(perform: select)
         .gesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))
                 .updating($isPressed) { _, isPressed, _ in isPressed = true }

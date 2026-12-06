@@ -6,6 +6,7 @@ struct TaskPanel: View {
     let model: AppModel
     let task: TaskItem
     @ViewState private var showsHistory = false
+    @ViewState private var confirmsDeletion = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -33,7 +34,8 @@ struct TaskPanel: View {
                     }
                     .padding(.top, 12)
                     .frame(width: 350, height: 325)
-                    .onExitCommand { showsHistory = false }
+                    .onDeleteCommand { confirmsDeletion = true }
+        .onExitCommand { showsHistory = false }
                 }
                 Button { model.openInSheet(task) } label: {
                     Image(systemName: "square.and.pencil")
@@ -41,6 +43,16 @@ struct TaskPanel: View {
                 .glassButton(prominent: true, circle: true)
                 .accessibilityLabel("Edit task")
                 .help("Edit Task (⌘O)")
+                Button(role: .destructive) { confirmsDeletion = true } label: {
+                    Image(systemName: "trash")
+                }
+                .glassButton(circle: true)
+                .accessibilityLabel("Delete task")
+                .help("Delete task")
+                .confirmationDialog("Delete “\(task.title)”?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+                    Button("Delete Task", role: .destructive) { model.deleteTasks([task]) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { Text("You can’t undo this.") }
                 Button { model.selectedTaskID = nil } label: {
                     Image(systemName: "xmark")
                 }
