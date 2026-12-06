@@ -152,6 +152,7 @@ private struct ActiveScopeChips: View {
 struct FilterMenu: View {
     @Bindable var model: AppModel
     @ViewState private var isPresented = false
+    @ViewState private var contentHeight: CGFloat = 240
 
     var body: some View {
         Button { isPresented.toggle() } label: {
@@ -164,37 +165,37 @@ struct FilterMenu: View {
         .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    DisclosureGroup {
+                    FilterSection(title: "Due date", symbol: "calendar") {
                         ForEach(DueFilter.allCases) { filter in
                             Toggle(isOn: choice($model.dueFilter, filter)) {
                                 Label(filter.title, systemImage: filter.symbol)
                             }
                         }
-                    } label: { Label("Due date", systemImage: "calendar") }
-                    DisclosureGroup {
+                    }
+                    FilterSection(title: "Priority", symbol: "cellularbars") {
                         ForEach(Priority.all, id: \.self) { priority in
                             Toggle(isOn: membership(\.priorityFilter, priority)) {
                                 Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }
                             }
                         }
-                    } label: { Label("Priority", systemImage: "cellularbars") }
-                    DisclosureGroup {
+                    }
+                    FilterSection(title: "Type", symbol: "square.grid.2x2") {
                         ForEach(TaskKind.all, id: \.self) { kind in
                             Toggle(isOn: membership(\.kindFilter, kind)) {
                                 Label(kind.title, systemImage: kind.symbol)
                             }
                         }
-                    } label: { Label("Type", systemImage: "square.grid.2x2") }
+                    }
                     if let project = model.selectedProject {
-                        DisclosureGroup {
+                        FilterSection(title: "Labels", symbol: "tag") {
                             ForEach(model.labels, id: \.id) { label in
                                 Toggle(isOn: membership(\.labelFilter, label.id)) { LabelMenuItem(label: label) }
                             }
                             CreateLabelMenuItem(model: model, project: project).glassButton()
-                        } label: { Label("Labels", systemImage: "tag") }
+                        }
                     }
                     if !model.modules.isEmpty {
-                        DisclosureGroup {
+                        FilterSection(title: "Module", symbol: "shippingbox") {
                             Toggle(isOn: choice($model.moduleFilter, nil)) {
                                 Label("Any", systemImage: "line.3.horizontal.decrease")
                             }
@@ -203,7 +204,7 @@ struct FilterMenu: View {
                                     Label(module.name, systemImage: "shippingbox")
                                 }
                             }
-                        } label: { Label("Module", systemImage: "shippingbox") }
+                        }
                     }
                     Divider()
                     Button { model.clearFilters() } label: {
@@ -216,8 +217,9 @@ struct FilterMenu: View {
                 .font(.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
-            .frame(width: 260, height: 310)
+            .frame(width: 260, height: min(360, contentHeight))
         }
     }
 
@@ -232,6 +234,35 @@ struct FilterMenu: View {
                 if isOn { model[keyPath: keyPath].insert(value) } else { model[keyPath: keyPath].remove(value) }
             }
         )
+    }
+}
+
+private struct FilterSection<Content: View>: View {
+    let title: String
+    let symbol: String
+    @ViewBuilder let content: Content
+    @ViewState private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { isExpanded.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 12)
+                        .accessibilityHidden(true)
+                    Label(title, systemImage: symbol)
+                }
+                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) { content }
+                    .padding(.leading, 18)
+            }
+        }
     }
 }
 
