@@ -38,6 +38,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.coordinator = context.coordinator
         view.isRichText = false
         view.isEditable = isEditable
+        view.isSelectable = isEditable
         view.allowsUndo = true
         view.drawsBackground = false
         view.isAutomaticQuoteSubstitutionEnabled = false
@@ -94,6 +95,7 @@ struct MarkdownEditor: NSViewRepresentable {
         guard let view = scroll.documentView as? MarkdownTextView else { return }
         view.placeholder = placeholder
         view.isEditable = isEditable
+        view.isSelectable = isEditable
         view.onEscape = onEscape
         view.attachmentData = attachmentData
         view.onDropImage = onDropImage
@@ -821,9 +823,7 @@ final class MarkdownTextView: NSTextView {
             fragment = layout.extraLineFragmentRect
         }
         let x: CGFloat
-        if headingSize != nil {
-            x = textContainerOrigin.x + fragment.minX
-        } else if let window {
+        if let window {
             let caretRect = firstRect(forCharacterRange: caret, actualRange: nil)
             let localCaret = convert(window.convertFromScreen(caretRect), from: nil)
             x = max(textContainerOrigin.x + fragment.minX, localCaret.maxX) + 3
@@ -852,7 +852,15 @@ final class MarkdownTextView: NSTextView {
             if let marker = raw.range(of: #"^#{1,6}[ \t]+"#, options: .regularExpression),
                selection.location <= paragraph.location + NSRange(marker, in: raw).length,
                textStorage?.attribute(.markdownCodeBlock, at: paragraph.location, effectiveRange: nil) == nil {
-                // Backspace at the start of the visible text leaves the heading marker intact.
+                // Delete a preceding blank paragraph without touching the hidden heading prefix.
+                if paragraph.location > 0 {
+                    let previous = source.paragraphRange(for: NSRange(location: paragraph.location - 1, length: 0))
+                    if source.substring(with: previous).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let offset = selection.location - paragraph.location
+                        insertText("", replacementRange: previous)
+                        setSelectedRange(NSRange(location: previous.location + offset, length: 0))
+                    }
+                }
                 return
             }
         }
@@ -959,20 +967,57 @@ final class MarkdownTextView: NSTextView {
             }
             return
         }
-        super.mouseDown(with: event)
+        if isEditable { super.mouseDown(with: event) }
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        guard isEditable else { return }
+        super.drawInsertionPoint(in: rect, color: color, turnedOn: flag)
+    }
+
+    private var pointerTracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerTracking { removeTrackingArea(pointerTracking) }
+        let tracking = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .cursorUpdate, .mouseMoved],
+                                      owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        pointerTracking = tracking
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updatePointer(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updatePointer(at: convert(event.locationInWindow, from: nil))
+    }
+
+    private func updatePointer(at point: NSPoint) {
+        if actionRects().contains(where: { $0.contains(point) }) { NSCursor.pointingHand.set() }
+        else if imagePanels.contains(where: { $0.rect.contains(point) }) { NSCursor.openHand.set() }
+        else { (isEditable ? NSCursor.iBeam : NSCursor.arrow).set() }
     }
 
     override func resetCursorRects() {
         addCursorRect(visibleRect, cursor: isEditable ? .iBeam : .arrow)
-        for block in codeBlocks { addCursorRect(copyButtonRect(for: block.panel), cursor: .pointingHand) }
         for panel in imagePanels { addCursorRect(panel.rect, cursor: .openHand) }
-        guard let storage = textStorage, let layout = layoutManager, let container = textContainer, storage.length > 0 else { return }
+        for rect in actionRects() { addCursorRect(rect, cursor: .pointingHand) }
+    }
+
+    private func actionRects() -> [NSRect] {
+        var rects = codeBlocks.map { copyButtonRect(for: $0.panel).insetBy(dx: -4, dy: -4) }
+        guard let storage = textStorage, let layout = layoutManager, let container = textContainer,
+              storage.length > 0 else { return rects }
         storage.enumerateAttribute(.markdownLink, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard value != nil else { return }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-            self.addCursorRect(rect.insetBy(dx: -4, dy: -2), cursor: .pointingHand)
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+            rects.append(rect.insetBy(dx: -5, dy: -3))
         }
+        return rects
     }
 
     private func indentSelection(outdent: Bool) {

@@ -61,7 +61,7 @@ struct TaskPanel: View {
                 .accessibilityLabel("Close task")
                 .help("Close (Escape)")
             }
-            .controlSize(.regular)
+            .controlSize(.large)
             .padding(.horizontal, 16)
             .padding(.top, 14)
 
@@ -89,7 +89,6 @@ struct TaskDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(task.title)
                     .font(.system(size: 28, weight: .semibold))
-                    .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 FlowLayout(spacing: 8) {
