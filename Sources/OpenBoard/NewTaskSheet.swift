@@ -64,7 +64,14 @@ struct NewTaskSheet: View {
                                 symbol: draft.priority.symbol, selection: $draft.priority,
                                 options: Priority.all.map { ($0, $0.title, $0.symbol) },
                                 icon: { AnyView(PriorityIcon(priority: $0)) })
-                PropertyMenu(symbol: "tag", title: labelSummary) {
+                GlassDatePicker(day: $draft.dueDate)
+                if !modules.isEmpty {
+                    BoardChoiceMenu(title: modules.first { $0.id == draft.moduleID }?.name ?? "Module",
+                                    symbol: "shippingbox", selection: $draft.moduleID,
+                                    options: [(nil, "No module", "minus")] +
+                                        modules.map { (Optional($0.id), $0.name, "shippingbox") })
+                }
+                PropertyMenu(title: labelSummary, colors: labels.filter { draft.labelIDs.contains($0.id) }.map { Palette.color($0.color) }) {
                     if let project = model.project(withID: draft.projectID) {
                         CreateLabelMenuItem(model: model, project: project) { draft.labelIDs.insert($0.id) }
                             .glassButton()
@@ -76,13 +83,6 @@ struct NewTaskSheet: View {
                             set: { if $0 { draft.labelIDs.insert(label.id) } else { draft.labelIDs.remove(label.id) } }
                         )) { LabelMenuItem(label: label) }
                     }
-                }
-                GlassDatePicker(day: $draft.dueDate)
-                if !modules.isEmpty {
-                    BoardChoiceMenu(title: modules.first { $0.id == draft.moduleID }?.name ?? "Module",
-                                    symbol: "shippingbox", selection: $draft.moduleID,
-                                    options: [(nil, "No module", "minus")] +
-                                        modules.map { (Optional($0.id), $0.name, "shippingbox") })
                 }
             }
             .padding(.top, 2)
@@ -114,7 +114,8 @@ struct NewTaskSheet: View {
                             guard let data = model.attachmentData(id: image.id) else { return nil }
                             return PendingTaskAttachment(id: image.id, name: image.name, mimeType: image.mimeType, data: data)
                         }
-                    }
+                    },
+                    checklistColor: NSColor(Palette.color(model.project(withID: draft.projectID)?.color ?? "gray"))
                 )
                     .frame(minHeight: 290, maxHeight: 490, alignment: .topLeading)
                     .clipped()
@@ -186,13 +187,27 @@ struct NewTaskSheet: View {
 
 /// A glass chip that opens a menu of one property's values.
 private struct PropertyMenu<Content: View>: View {
-    let symbol: String
     let title: String
+    let colors: [Color]
     @ViewBuilder let content: Content
     @ViewState private var isPresented = false
 
     var body: some View {
-        Button { isPresented.toggle() } label: { Label(title, systemImage: symbol) }
+        Button { isPresented.toggle() } label: {
+            Label {
+                Text(title)
+            } icon: {
+                if colors.isEmpty {
+                    Image(systemName: "tag")
+                } else {
+                    HStack(spacing: 3) {
+                        ForEach(Array(colors.prefix(3).enumerated()), id: \.offset) { _, color in
+                            Circle().fill(color).frame(width: 8, height: 8)
+                        }
+                    }
+                }
+            }
+        }
             .glassButton()
             .font(.body)
             .controlSize(.regular)

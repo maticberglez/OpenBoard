@@ -245,7 +245,7 @@ private struct FilterSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { isExpanded.toggle() } label: {
+            Button { withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption.weight(.semibold))
@@ -261,6 +261,7 @@ private struct FilterSection<Content: View>: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: 6) { content }
                     .padding(.leading, 18)
+                    .transition(.opacity.combined(with: .offset(y: -3)))
             }
         }
     }
@@ -296,7 +297,14 @@ struct BoardChoiceMenu<Value: Hashable>: View {
     @ViewState private var isPresented = false
 
     var body: some View {
-        Button { isPresented.toggle() } label: { Label(title, systemImage: symbol) }
+        Button { isPresented.toggle() } label: {
+            Label {
+                Text(title)
+            } icon: {
+                if let icon { icon(selection) }
+                else { Image(systemName: symbol) }
+            }
+        }
             .glassButton()
             .font(.body)
             .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {

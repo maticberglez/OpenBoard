@@ -241,8 +241,7 @@ final class SpacePager {
         }
     }
 
-    /// Glides the neighbor into place. The content area switches when the page is almost there; the
-    /// pages hand over once the spring has settled.
+    /// Switches the board immediately while the sidebar glides to its next page.
     private func slide(to target: String, model: AppModel, duration: Double = SpacePager.clickDuration) {
         if anchorID == nil {
             let current = currentID(model: model)
@@ -251,13 +250,10 @@ final class SpacePager {
         pendingTarget = target
         generation += 1
         let sliding = generation
+        if target != Self.draftID { model.destination = .project(target) }
         withAnimation(Self.slide(duration: duration)) {
             offset = -neighborSide * width
             leadingID = target
-        }
-        after(duration * 0.78, generation: sliding) {
-            guard self.pendingTarget == target, target != Self.draftID else { return }
-            model.destination = .project(target)
         }
         after(duration + 0.02, generation: sliding) {
             self.finishPending(model: model)

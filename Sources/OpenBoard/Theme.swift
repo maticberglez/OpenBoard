@@ -466,6 +466,7 @@ private struct MonthCalendar: View {
     @Binding var selection: Date
     let choose: (Date) -> Void
     @ViewState private var displayedMonth = Date()
+    @ViewState private var isChoosingYear = false
     private let calendar = Calendar.current
 
     var body: some View {
@@ -474,45 +475,51 @@ private struct MonthCalendar: View {
         let offset = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
         VStack(spacing: 8) {
             HStack {
-                Menu {
-                    let year = calendar.component(.year, from: start)
-                    ForEach((year - 12)...(year + 12), id: \.self) { choice in
-                        Button(choice.formatted(.number.grouping(.never))) {
-                            displayedMonth = calendar.date(byAdding: .year, value: choice - year, to: start) ?? start
-                        }
-                    }
-                } label: {
+                Button { isChoosingYear.toggle() } label: {
                     Label(start.formatted(.dateTime.month(.wide).year()), systemImage: "chevron.down")
                         .font(.headline)
                 }
-                .glassMenu()
+                .glassButton()
                 .accessibilityLabel("Choose year")
                 Spacer()
                 monthButton(-1, symbol: "chevron.left", title: "Previous month")
                 monthButton(1, symbol: "chevron.right", title: "Next month")
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
-                ForEach(0..<7, id: \.self) { index in
-                    Text(calendar.shortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + index) % 7])
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(0..<(offset + days.count), id: \.self) { index in
-                    if index < offset {
-                        Color.clear.frame(height: 40).accessibilityHidden(true)
-                    } else if let date = calendar.date(byAdding: .day, value: index - offset, to: start) {
-                        let selected = calendar.isDate(date, inSameDayAs: selection)
-                        Button { choose(date) } label: {
-                            Text(date.formatted(.dateTime.day()))
-                                .font(.title3)
-                                .foregroundStyle(selected || calendar.isDateInToday(date) ? Color.accentColor : Color.primary)
-                                .frame(width: 40, height: 40)
-                                .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: Circle())
-                                .contentShape(Circle())
+            if isChoosingYear {
+                let year = calendar.component(.year, from: start)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5)) {
+                    ForEach((year - 12)...(year + 12), id: \.self) { choice in
+                        Button(choice.formatted(.number.grouping(.never))) {
+                            displayedMonth = calendar.date(byAdding: .year, value: choice - year, to: start) ?? start
+                            isChoosingYear = false
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .glassButton()
+                    }
+                }
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                    ForEach(0..<7, id: \.self) { index in
+                        Text(calendar.shortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + index) % 7])
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(0..<(offset + days.count), id: \.self) { index in
+                        if index < offset {
+                            Color.clear.frame(height: 40).accessibilityHidden(true)
+                        } else if let date = calendar.date(byAdding: .day, value: index - offset, to: start) {
+                            let selected = calendar.isDate(date, inSameDayAs: selection)
+                            Button { choose(date) } label: {
+                                Text(date.formatted(.dateTime.day()))
+                                    .font(.title3)
+                                    .foregroundStyle(selected || calendar.isDateInToday(date) ? Color.accentColor : Color.primary)
+                                    .frame(width: 40, height: 40)
+                                    .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
                 }
             }

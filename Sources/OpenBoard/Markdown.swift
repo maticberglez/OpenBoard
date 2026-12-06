@@ -18,6 +18,7 @@ struct MarkdownEditor: NSViewRepresentable {
     var attachmentData: (String) -> Data? = { _ in nil }
     var onDropImage: ((Data, String, String) -> String?)?
     var recentImages: () -> [PendingTaskAttachment] = { [] }
+    var checklistColor: NSColor = .controlAccentColor
     var isEditable = true
     var onChecklistToggle: ((String) -> Void)?
 
@@ -55,6 +56,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.onDropImage = onDropImage
         view.recentImages = recentImages
         view.onChecklistToggle = onChecklistToggle
+        view.checklistColor = checklistColor
         view.string = text
         view.typingAttributes = MarkdownStyler.baseAttributes
 
@@ -79,7 +81,7 @@ struct MarkdownEditor: NSViewRepresentable {
         container.size = NSSize(width: width - view.textContainerInset.width * 2, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let height = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
-        if abs(view.frame.height - ceil(height)) > 1 {
+        if !isEditable, abs(view.frame.height - ceil(height)) > 1 {
             view.setFrameSize(NSSize(width: width, height: ceil(height)))
         }
         return CGSize(width: width, height: isEditable ? max(290, min(490, ceil(height))) : ceil(height))
@@ -95,6 +97,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.onDropImage = onDropImage
         view.recentImages = recentImages
         view.onChecklistToggle = onChecklistToggle
+        view.checklistColor = checklistColor
         if view.string != text {
             let selection = view.selectedRanges
             // New text from outside (another work item, an agent): the old undo steps no longer fit it.
@@ -142,6 +145,8 @@ struct MarkdownEditor: NSViewRepresentable {
 
         func restyle() {
             guard let view, let storage = view.textStorage else { return }
+            let scroll = view.enclosingScrollView
+            let previousOrigin = scroll?.contentView.bounds.origin
             activeRange = currentActiveRange(view)
             MarkdownStyler.style(storage, active: nil)
             if let layout = view.layoutManager {
@@ -150,6 +155,12 @@ struct MarkdownEditor: NSViewRepresentable {
                 layout.invalidateLayout(forCharacterRange: all, actualCharacterRange: nil)
             }
             view.applyImagePreviews()
+            if let scroll, let previousOrigin, let layout = view.layoutManager, let container = view.textContainer,
+               view.isEditable, previousOrigin.y > 0 {
+                layout.ensureLayout(for: container)
+                scroll.contentView.scroll(to: previousOrigin)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
             view.typingAttributes = MarkdownStyler.baseAttributes
             view.needsDisplay = true
         }
@@ -196,6 +207,7 @@ final class MarkdownTextView: NSTextView {
     var attachmentData: (String) -> Data? = { _ in nil }
     var onDropImage: ((Data, String, String) -> String?)?
     var onChecklistToggle: ((String) -> Void)?
+    var checklistColor: NSColor = .controlAccentColor
     private(set) var isFocused = false
 
     override func becomeFirstResponder() -> Bool {
@@ -656,7 +668,7 @@ final class MarkdownTextView: NSTextView {
             let rect = checklistRect(at: range.location, layout: layout, container: container)
             let circle = NSBezierPath(ovalIn: rect)
             if checked {
-                NSColor.controlAccentColor.setFill()
+                checklistColor.setFill()
                 circle.fill()
                 NSColor.white.setStroke()
                 let check = NSBezierPath()
@@ -765,7 +777,15 @@ final class MarkdownTextView: NSTextView {
         let font = headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont
         let isQuote = line == ">"
         let x = fragment.minX + (isQuote ? 12 : 0)
-        let glyphY = fragment.minY + layout.defaultBaselineOffset(for: font) - font.ascender
+        let fontBaseline = layout.defaultBaselineOffset(for: font)
+        let baseline: CGFloat
+        if let position = (paragraph.location..<min(caret.location, source.length)).last, headingSize != nil {
+            let glyph = layout.glyphIndexForCharacter(at: position)
+            baseline = layout.location(forGlyphAt: glyph).y
+        } else {
+            baseline = fontBaseline
+        }
+        let glyphY = fragment.minY + baseline - font.ascender
         let origin = NSPoint(x: textContainerOrigin.x + x, y: textContainerOrigin.y + glyphY)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,

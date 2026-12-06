@@ -188,13 +188,12 @@ private struct PageCard: View {
     let cornerRadius: Double
     @AppStorage(SettingKey.themeTint) private var tint: ThemeTint = .window
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let card = RoundedRectangle(cornerRadius: inset > 0 ? cornerRadius.clamped(to: PageFrame.cornerRadii) : 0, style: .continuous)
         ZStack { page }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.30), value: model.destination)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showsNewProjectPage)
+            .animation(nil, value: model.destination)
+            .animation(nil, value: showsNewProjectPage)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { cardFill }
             .clipShape(card)
