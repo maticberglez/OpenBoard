@@ -306,11 +306,11 @@ private struct BoardCard: View {
         }
         .frame(height: isCollapsed ? 0 : nil, alignment: .top)
         .clipped()
-        .onTapGesture(count: 2) {
-            select()
-            if !NSEvent.modifierFlags.contains(.shift) { model.selectedTaskID = task.id }
-        }
         .onTapGesture(perform: select)
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            guard !NSEvent.modifierFlags.contains(.shift) else { return }
+            model.selectedTaskID = task.id
+        })
         .gesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))
                 .updating($isPressed) { _, isPressed, _ in isPressed = true }

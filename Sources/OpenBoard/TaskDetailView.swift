@@ -86,40 +86,39 @@ struct TaskDetailView: View {
 
     var body: some View {
         ScrollView {
-            GlassGroup {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(task.title)
-                        .font(.system(size: 28, weight: .semibold))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 14) {
+                Text(task.title)
+                    .font(.system(size: 28, weight: .semibold))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    FlowLayout(spacing: 8) {
-                        if let lane = lanes.first(where: { $0.id == task.laneId }) {
-                            detailChip("Status") { Label(lane.name, systemImage: lane.status.symbol) }
+                FlowLayout(spacing: 8) {
+                    if let lane = lanes.first(where: { $0.id == task.laneId }) {
+                        detailChip("Status") { Label(lane.name, systemImage: lane.status.symbol) }
+                    }
+                    detailChip("Type") { Label(task.kind.title, systemImage: task.kind.symbol) }
+                    detailChip("Priority") {
+                        PriorityIcon(priority: task.priority)
+                        Text(task.priority.title)
+                    }
+                    if let dueDate = task.dueDate {
+                        detailChip("Due date") {
+                            Label(Day.label(for: dueDate), systemImage: "calendar")
                         }
-                        detailChip("Type") { Label(task.kind.title, systemImage: task.kind.symbol) }
-                        detailChip("Priority") {
-                            PriorityIcon(priority: task.priority)
-                            Text(task.priority.title)
-                        }
-                        if let dueDate = task.dueDate {
-                            detailChip("Due date") {
-                                Label(Day.label(for: dueDate), systemImage: "calendar")
-                            }
-                            .foregroundStyle(task.status != .done && Day.isOverdue(dueDate) ? Color.red : Color.primary)
-                        }
-                        if let module = modules.first(where: { $0.id == task.moduleId }) {
-                            detailChip("Module") { Label(module.name, systemImage: "shippingbox") }
-                        }
-                        ForEach(labels, id: \.id) { label in
-                            detailChip("Label") {
-                                Circle().fill(Palette.color(label.color)).frame(width: 8, height: 8)
-                                Text(label.name)
-                            }
+                        .foregroundStyle(task.status != .done && Day.isOverdue(dueDate) ? Color.red : Color.primary)
+                    }
+                    if let module = modules.first(where: { $0.id == task.moduleId }) {
+                        detailChip("Module") { Label(module.name, systemImage: "shippingbox") }
+                    }
+                    ForEach(labels, id: \.id) { label in
+                        detailChip("Label") {
+                            Circle().fill(Palette.color(label.color)).frame(width: 8, height: 8)
+                            Text(label.name)
                         }
                     }
-                    Divider()
+                }
 
+                GlassGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Notes")
                             .font(.subheadline.weight(.semibold))
@@ -143,22 +142,22 @@ struct TaskDetailView: View {
                             )
                         }
                     }
-                    Divider()
-
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                        timestampRow("Created", task.createdAt)
-                        if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
-                            timestampRow("Updated", updated)
-                        }
-                        if let completedAt = task.completedAt {
-                            timestampRow("Completed", completedAt)
-                        }
-                    }
-                    .font(.body)
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .padding(14)
                 }
-                .padding(16)
+
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    timestampRow("Created", task.createdAt)
+                    if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
+                        timestampRow("Updated", updated)
+                    }
+                    if let completedAt = task.completedAt {
+                        timestampRow("Completed", completedAt)
+                    }
+                }
+                .font(.body)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
+            .padding(16)
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }

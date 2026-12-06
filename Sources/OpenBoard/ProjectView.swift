@@ -383,11 +383,6 @@ struct ListLayoutView: View {
                         DraggableWorkItemRow(model: model, task: task, lane: lane)
                             .tag(task.id)
                             .listRowBackground(model.boardSelection.contains(task.id) ? Color.accentColor.opacity(0.17) : Color.clear)
-                            .onTapGesture(count: 2) {
-                                guard !NSEvent.modifierFlags.contains(.shift) else { return }
-                                model.selectTaskOnBoard(task, extending: false, visibleOrder: [])
-                                model.selectedTaskID = task.id
-                            }
                             .onTapGesture {
                                 selectedRowID = task.id
                                 let extending = NSEvent.modifierFlags.contains(.shift)
@@ -396,6 +391,10 @@ struct ListLayoutView: View {
                                 } : []
                                 model.selectTaskOnBoard(task, extending: extending, visibleOrder: order)
                             }
+                            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                                guard !NSEvent.modifierFlags.contains(.shift) else { return }
+                                model.selectedTaskID = task.id
+                            })
                             .contextMenu { TaskMenu(model: model, task: task) }
                     }
                 } header: {

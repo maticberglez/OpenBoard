@@ -168,7 +168,7 @@ struct NewTaskSheet: View {
         guard canCreate else { return }
         if isEditing {
             if model.apply(draft) {
-                model.selectedTaskID = nil
+                model.selectedTaskID = draft.editingTaskID
                 dismiss()
             }
             return

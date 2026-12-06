@@ -875,6 +875,11 @@ final class MarkdownTextView: NSTextView {
                     .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
                 if rect.insetBy(dx: -5, dy: -3).contains(point) {
                     let link = (raw as NSString).substring(with: match.range(at: 2))
+                    if event.modifierFlags.contains(.command),
+                       let url = URL(string: Self.normalizedLinkURL(link)) {
+                        NSWorkspace.shared.open(url)
+                        return
+                    }
                     showLinkPopover(range: NSRange(location: line.location + match.range.location, length: match.range.length),
                                     label: (raw as NSString).substring(with: match.range(at: 1)), url: link, anchor: rect)
                     return
@@ -1315,7 +1320,13 @@ enum MarkdownStyler {
             style.paragraphSpacing = level == 1 ? 8 : 6
             storage.addAttributes([.font: NSFont.systemFont(ofSize: size, weight: .semibold), .paragraphStyle: style], range: line)
             dim(match.range)
-            hide(NSRange(location: match.range.location, length: match.range.length - 1))
+            let hasText = NSMaxRange(match.range) < local.length
+            // Keep a glyph for TextKit's insertion line only while the heading is empty.
+            hide(NSRange(location: match.range.location, length: match.range.length - (hasText ? 0 : 1)))
+            if !hasText {
+                storage.addAttribute(.foregroundColor, value: NSColor.clear,
+                                     range: absolute(NSRange(location: NSMaxRange(match.range) - 1, length: 1)))
+            }
             contentStart = match.range.length
         } else if let match = check.firstMatch(in: raw, range: local) {
             let isDone = (raw as NSString).substring(with: match.range(at: 3)) != " "
@@ -1362,20 +1373,29 @@ enum MarkdownStyler {
             storage.addAttribute(.paragraphStyle, value: style, range: line)
         } else if let match = quote.firstMatch(in: raw, range: local) {
             let marker = NSRange(location: match.range.location, length: 1)
-            storage.addAttribute(.foregroundColor, value: NSColor.clear, range: absolute(marker))
             if match.range.length > 1 {
                 hide(NSRange(location: match.range.location + 1, length: match.range.length - 1))
             }
+            let source = storage.string as NSString
+            let paragraph = source.paragraphRange(for: line)
+            func isQuote(at position: Int) -> Bool {
+                guard position >= 0, position < source.length else { return false }
+                let adjacent = source.paragraphRange(for: NSRange(location: position, length: 0))
+                return source.substring(with: adjacent).hasPrefix(">")
+            }
+            let continuesFromPrevious = isQuote(at: paragraph.location - 1)
+            let continuesOnNext = isQuote(at: NSMaxRange(paragraph))
+            // Mark the newline only between quote lines so TextKit draws one continuous panel.
             storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor, .markdownQuote: true],
-                                  range: absolute(NSRange(location: 0, length: (raw.trimmingCharacters(in: .newlines) as NSString).length)))
+                                  range: continuesOnNext ? paragraph : line)
             let style = NSMutableParagraphStyle()
             style.firstLineHeadIndent = 12
             style.headIndent = 12
             style.tailIndent = -12
             style.lineSpacing = 5
-            style.paragraphSpacingBefore = quotePadding + 5
-            style.paragraphSpacing = quotePadding + 7
-            storage.addAttribute(.paragraphStyle, value: style, range: line)
+            style.paragraphSpacingBefore = continuesFromPrevious ? 0 : quotePadding + 5
+            style.paragraphSpacing = continuesOnNext ? 0 : quotePadding + 7
+            storage.addAttribute(.paragraphStyle, value: style, range: paragraph)
             storage.addAttribute(.foregroundColor, value: NSColor.clear, range: absolute(marker))
             contentStart = match.range.length
         } else if rule.firstMatch(in: raw, range: local) != nil {
