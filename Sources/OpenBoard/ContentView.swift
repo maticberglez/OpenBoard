@@ -179,9 +179,12 @@ private struct PageCard: View {
     let cornerRadius: Double
     @AppStorage(SettingKey.themeTint) private var tint: ThemeTint = .window
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let card = RoundedRectangle(cornerRadius: inset > 0 ? cornerRadius.clamped(to: PageFrame.cornerRadii) : 0, style: .continuous)
-        page
+        ZStack { page }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.30), value: model.destination)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { cardFill }
             .clipShape(card)
@@ -206,10 +209,11 @@ private struct PageCard: View {
             if let project = model.selectedProject {
                 ProjectView(model: model, project: project)
                     .id(project.id)
-                    .transition(.opacity.combined(with: .scale(scale: 0.99)))
+                    .transition(.opacity)
             }
         case .home, nil:
             HomeView(model: model)
+                .transition(.opacity)
         }
     }
 
