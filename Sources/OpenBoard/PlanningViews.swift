@@ -73,35 +73,22 @@ struct OverviewView: View {
 
     private var statusBreakdown: some View {
         Card(title: "Progress", symbol: "chart.bar") {
-            let total = max(model.tasks.count, 1)
+            let progress = TaskProgress(model.tasks)
             let statuses: [TaskStatus] = [.done, .doing, .todo, .backlog]
-            VStack(alignment: .leading, spacing: 10) {
-                GeometryReader { geometry in
-                    HStack(spacing: 2) {
-                        ForEach(statuses, id: \.self) { status in
-                            let count = model.tasks.filter { $0.status == status }.count
-                            if count > 0 {
-                                Rectangle()
-                                    .fill(status.barColor.gradient)
-                                    .frame(width: geometry.size.width * CGFloat(count) / CGFloat(total))
-                            }
-                        }
-                    }
-                    .clipShape(Capsule())
-                }
-                .frame(height: 10)
+            VStack(alignment: .leading, spacing: 12) {
+                ProgressBar(fraction: progress.fraction, tint: .green, height: 8)
                 HStack(spacing: 16) {
                     ForEach(statuses, id: \.self) { status in
                         HStack(spacing: 6) {
                             Circle().fill(status.barColor).frame(width: 8, height: 8)
                             Text("\(status.title) \(model.tasks.filter { $0.status == status }.count)")
-                                .font(.caption)
+                                .font(.body)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
-                    Text("\(TaskProgress(model.tasks).percent) done")
-                        .font(.caption.weight(.semibold))
+                    Text("\(progress.percent) done")
+                        .font(.body.weight(.semibold))
                 }
             }
         }
@@ -121,9 +108,9 @@ struct OverviewView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Circle().fill(Palette.color(label.color)).frame(width: 8, height: 8)
-                                    Text(label.name).font(.callout.weight(.medium))
+                                    Text(label.name).font(.body.weight(.medium))
                                     Spacer()
-                                    Text("\(progress.done)/\(progress.total)").font(.caption).foregroundStyle(.secondary)
+                                    Text("\(progress.done)/\(progress.total)").font(.body).foregroundStyle(.secondary)
                                 }
                                 ProgressBar(fraction: progress.fraction)
                             }
@@ -149,9 +136,9 @@ struct OverviewView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text(module.name).font(.callout.weight(.medium))
+                                    Text(module.name).font(.body.weight(.medium))
                                     Spacer()
-                                    Text("\(progress.done)/\(progress.total)").font(.caption).foregroundStyle(.secondary)
+                                    Text("\(progress.done)/\(progress.total)").font(.body).foregroundStyle(.secondary)
                                 }
                                 ProgressBar(fraction: progress.fraction)
                             }
@@ -185,7 +172,7 @@ private struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: symbol)
-                .font(.caption.weight(.medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(tint)
             Text("\(value)")
                 .font(.system(size: 26, weight: .semibold).monospacedDigit())
@@ -315,7 +302,7 @@ private struct LabelCard: View {
                 Text(label.name).font(.headline).lineLimit(1)
                 Spacer()
                 Text("\(tasks.count) \(tasks.count == 1 ? "item" : "items")")
-                    .font(.caption)
+                    .font(.body)
                     .foregroundStyle(.secondary)
             }
             ProgressBar(fraction: progress.fraction)
@@ -324,7 +311,7 @@ private struct LabelCard: View {
                 Spacer()
                 Text(progress.percent).fontWeight(.semibold)
             }
-            .font(.caption)
+            .font(.body)
             .foregroundStyle(.secondary)
             Button("View on Board") { model.showWorkItems(label: label) }
                 .glassButton()
@@ -388,7 +375,7 @@ private struct ModuleCard: View {
                 .controlSize(.small)
             }
             Text(module.description.isEmpty ? "No description." : module.description)
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.secondary)
                 .lineLimit(2, reservesSpace: true)
             ProgressBar(fraction: progress.fraction)
@@ -397,7 +384,7 @@ private struct ModuleCard: View {
                 Spacer()
                 Text(progress.percent).fontWeight(.semibold)
             }
-            .font(.caption)
+            .font(.body)
             .foregroundStyle(.secondary)
             Button("View on Board") { model.showWorkItems(module: module) }
                 .glassButton()

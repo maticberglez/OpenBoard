@@ -88,7 +88,7 @@ private struct ProjectProgressTile: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     ProjectTile(icon: project.icon, size: 24)
-                    Text(project.name).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(project.name).font(.body.weight(.semibold)).lineLimit(1)
                     Spacer()
                 }
                 ProgressBar(fraction: progress.fraction, tint: Palette.color(project.color))
@@ -97,7 +97,7 @@ private struct ProjectProgressTile: View {
                     Spacer()
                     Text(progress.percent)
                 }
-                .font(.caption)
+                .font(.body)
                 .foregroundStyle(.secondary)
             }
             .padding(12)

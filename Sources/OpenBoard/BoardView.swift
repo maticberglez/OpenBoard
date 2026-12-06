@@ -213,7 +213,7 @@ private struct LaneColumn: View {
 
     private var emptyHint: some View {
         Text(model.hasActiveFilters ? "No matching tasks" : "Drop tasks here")
-            .font(.callout)
+            .font(.body)
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, minHeight: 64)
             .background(

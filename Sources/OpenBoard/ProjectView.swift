@@ -495,18 +495,20 @@ struct WorkItemRow: View {
 struct ProgressBar: View {
     let fraction: Double
     var tint: Color = .accentColor
+    var height: CGFloat = 6
 
     var body: some View {
+        let progress = min(max(fraction, 0), 1)
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary.opacity(0.7))
-                Capsule()
-                    .fill(tint.gradient)
-                    .frame(width: max(geometry.size.width * min(max(fraction, 0), 1), fraction > 0 ? 6 : 0))
+                Capsule().fill(Color(nsColor: .separatorColor).opacity(0.35))
+                Capsule().fill(tint)
+                    .frame(width: geometry.size.width * progress)
             }
         }
-        .frame(height: 6)
-        .accessibilityValue("\(Int(fraction * 100)) percent")
+        .frame(height: height)
+        .accessibilityLabel("Progress")
+        .accessibilityValue(progress.formatted(.percent.precision(.fractionLength(0))))
     }
 }
 

@@ -174,7 +174,7 @@ private struct NewProjectPrompt: View {
             Text("New Project")
                 .font(.headline)
             Text("Select + or press Return to set up a project.")
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }

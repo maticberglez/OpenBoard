@@ -349,7 +349,7 @@ struct GlassCapsule<Label: View>: View {
 
     var body: some View {
         label()
-            .font((controlSize == .large || controlSize == .extraLarge ? Font.body : .callout).weight(prominent ? .semibold : .medium))
+            .font((controlSize == .mini || controlSize == .small ? Font.callout : .body).weight(prominent ? .semibold : .medium))
             .lineLimit(1)
             .foregroundStyle(Color(nsColor: .labelColor))
             .padding(.horizontal, isCircle ? 0 : height * 0.42)
@@ -390,7 +390,7 @@ struct GlassTabs<Value: Hashable>: View {
                     withAnimation(.snappy(duration: 0.25)) { selection = option.value }
                 } label: {
                     Text(option.title)
-                        .font(.callout.weight(.medium))
+                        .font(.body.weight(.medium))
                         .foregroundStyle(isSelected ? Color.white : Color(nsColor: .labelColor))
                         .frame(maxWidth: .infinity)
                         .frame(height: tabHeight)
@@ -431,7 +431,7 @@ struct GlassDatePicker: View {
         }
         .glassButton()
         .controlSize(.regular)
-        .font(.callout)
+        .font(.body)
         .accessibilityLabel("Due date")
         // Open above the chip, keeping the calendar clear of a sheet's bottom action row.
         .appKitPopover(isPresented: $isPicking, arrowEdge: .top) {

@@ -246,7 +246,7 @@ private struct ChangeRow: View {
             }
             if change.field == "created" {
                 Text("In \(change.newValue)")
-                    .font(.callout)
+                    .font(.body)
                     .foregroundStyle(.secondary)
             } else if change.field == "archived" || change.field == "restored" {
                 EmptyView()
@@ -260,7 +260,7 @@ private struct ChangeRow: View {
                         value(change.newValue, isOld: false)
                     }
                 }
-                .font(.callout)
+                .font(.body)
             }
         }
         .padding(10)
