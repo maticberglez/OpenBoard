@@ -128,6 +128,22 @@ struct MarkdownEditor: NSViewRepresentable {
             view.updateBlockMenu()
         }
 
+        func textView(_ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange,
+                      toCharacterRange new: NSRange) -> NSRange {
+            guard textView.isEditable, new.length == 0, let storage = textView.textStorage,
+                  new.location < storage.length,
+                  storage.attribute(.markdownFence, at: new.location, effectiveRange: nil) != nil
+            else { return new }
+            let source = storage.string as NSString
+            let line = source.paragraphRange(for: new)
+            let opening = storage.attribute(.markdownFence, at: new.location, effectiveRange: nil) as? Bool == true
+            let next = NSMaxRange(line)
+            let previous = max(0, line.location - 1)
+            if opening { return NSRange(location: next, length: 0) }
+            if new.location > old.location, next < source.length { return NSRange(location: next, length: 0) }
+            return NSRange(location: previous, length: 0)
+        }
+
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let view else { return }
             if currentActiveRange(view) != activeRange { restyle() }
@@ -483,6 +499,7 @@ final class MarkdownTextView: NSTextView {
                 Button { [weak self] in self?.chooseImage() } label: {
                     Label("Drop an image or choose a file…", systemImage: "photo.badge.plus")
                         .frame(maxWidth: .infinity, minHeight: 84)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
@@ -535,7 +552,16 @@ final class MarkdownTextView: NSTextView {
         picker.setContentSize(NSSize(width: 340, height: uploads.isEmpty ? 148 : 286))
         picker.setFrameOrigin(NSPoint(x: window.frame.midX - picker.frame.width / 2,
                                       y: window.frame.midY - picker.frame.height / 2))
-        picker.orderFront(nil)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            picker.orderFront(nil)
+        } else {
+            picker.alphaValue = 0
+            picker.orderFront(nil)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                picker.animator().alphaValue = 1
+            }
+        }
     }
 
     private func chooseImage() {
@@ -736,16 +762,19 @@ final class MarkdownTextView: NSTextView {
             }
         }
         for (_, range) in ranges {
-            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            var panel = layout.boundingRect(forGlyphRange: glyphs, in: container)
-            panel.origin.x = 0
-            panel.size.width = container.size.width
-            panel = panel.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y).insetBy(dx: 0, dy: -3)
-            // The space before the block's first line is a gap above the panel, not part of it.
-            if let first = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle {
-                panel.origin.y += first.paragraphSpacingBefore
-                panel.size.height -= first.paragraphSpacingBefore
-            }
+            let opening = text.paragraphRange(for: NSRange(location: range.location, length: 0))
+            let closing = text.paragraphRange(for: NSRange(location: NSMaxRange(range) - 1, length: 0))
+            let bodyStart = NSMaxRange(opening)
+            let hasClosingFence = closing.location > opening.location &&
+                storage.attribute(.markdownFence, at: closing.location, effectiveRange: nil) != nil
+            let bodyEnd = hasClosingFence ? closing.location : NSMaxRange(range)
+            let body = bodyEnd > bodyStart ? NSRange(location: bodyStart, length: bodyEnd - bodyStart) : opening
+            let glyphs = layout.glyphRange(forCharacterRange: body, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { continue }
+            let first = layout.lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+            let last = layout.lineFragmentUsedRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+            let panel = NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y + first.minY - 5,
+                               width: container.size.width, height: last.maxY - first.minY + 10)
             NSColor.secondaryLabelColor.withAlphaComponent(0.1).setFill()
             NSBezierPath(roundedRect: panel, xRadius: 8, yRadius: 8).fill()
             // The code: the block's lines without its fence lines.
@@ -792,7 +821,9 @@ final class MarkdownTextView: NSTextView {
             fragment = layout.extraLineFragmentRect
         }
         let x: CGFloat
-        if let window {
+        if headingSize != nil {
+            x = textContainerOrigin.x + fragment.minX
+        } else if let window {
             let caretRect = firstRect(forCharacterRange: caret, actualRange: nil)
             let localCaret = convert(window.convertFromScreen(caretRect), from: nil)
             x = max(textContainerOrigin.x + fragment.minX, localCaret.maxX) + 3
@@ -810,6 +841,22 @@ final class MarkdownTextView: NSTextView {
         ((headingSize != nil ? "Heading" : placeholder) as NSString).draw(at: origin, withAttributes: attributes)
         NSGraphicsContext.restoreGraphicsState()
 
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let selection = selectedRange()
+        if selection.length == 0 {
+            let source = string as NSString
+            let paragraph = source.paragraphRange(for: selection)
+            let raw = source.substring(with: paragraph)
+            if let marker = raw.range(of: #"^#{1,6}[ \t]+"#, options: .regularExpression),
+               selection.location <= paragraph.location + NSRange(marker, in: raw).length,
+               textStorage?.attribute(.markdownCodeBlock, at: paragraph.location, effectiveRange: nil) == nil {
+                // Backspace at the start of the visible text leaves the heading marker intact.
+                return
+            }
+        }
+        super.deleteBackward(sender)
     }
 
     override func insertNewline(_ sender: Any?) {
@@ -916,8 +963,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func resetCursorRects() {
-        if isEditable { super.resetCursorRects() }
-        else { addCursorRect(visibleRect, cursor: .arrow) }
+        addCursorRect(visibleRect, cursor: isEditable ? .iBeam : .arrow)
         for block in codeBlocks { addCursorRect(copyButtonRect(for: block.panel), cursor: .pointingHand) }
         for panel in imagePanels { addCursorRect(panel.rect, cursor: .openHand) }
         guard let storage = textStorage, let layout = layoutManager, let container = textContainer, storage.length > 0 else { return }
@@ -939,19 +985,87 @@ final class MarkdownTextView: NSTextView {
         let last = source.paragraphRange(for: NSRange(location: min(lastLocation, source.length), length: 0))
         let block = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
         let lines = source.substring(with: block).components(separatedBy: "\n")
-        let replacement = lines.enumerated().map { index, line -> String in
+        let indented = lines.enumerated().map { index, line -> String in
             guard index < lines.count - 1 || !line.isEmpty else { return line }
             if outdent { return line.hasPrefix("    ") ? String(line.dropFirst(4)) : (line.hasPrefix("\t") ? String(line.dropFirst()) : line) }
             return "    " + line
-        }.joined(separator: "\n")
+        }
+        let replacement = indented.joined(separator: "\n")
+        let firstLine = lines.first ?? ""
+        let firstIndented = indented.first ?? ""
+        let indentChange = (firstIndented as NSString).length - (firstLine as NSString).length
+        let isOrdered = Self.orderedMarker(in: firstLine) != nil
+        let isCode = first.location < source.length &&
+            textStorage?.attribute(.markdownCodeBlock, at: first.location, effectiveRange: nil) != nil
+
+        if isOrdered, !isCode {
+            var start = block.location
+            var end = NSMaxRange(block)
+            while start > 0 {
+                let previous = source.paragraphRange(for: NSRange(location: start - 1, length: 0))
+                guard Self.orderedMarker(in: source.substring(with: previous)) != nil else { break }
+                start = previous.location
+            }
+            while end < source.length {
+                let next = source.paragraphRange(for: NSRange(location: end, length: 0))
+                guard Self.orderedMarker(in: source.substring(with: next)) != nil else { break }
+                end = NSMaxRange(next)
+            }
+            let before = source.substring(with: NSRange(location: start, length: block.location - start))
+            let after = source.substring(with: NSRange(location: NSMaxRange(block), length: end - NSMaxRange(block)))
+            let combined = (before + replacement + after).components(separatedBy: "\n")
+            let lineIndex = before.filter { $0 == "\n" }.count
+            let normalized = Self.renumberedList(combined)
+            let prefixLength = normalized.prefix(lineIndex).reduce(0) { $0 + ($1 as NSString).length + 1 }
+            let digitChange = (normalized[lineIndex] as NSString).length - (combined[lineIndex] as NSString).length
+            insertText(normalized.joined(separator: "\n"), replacementRange: NSRange(location: start, length: end - start))
+            if selection.length == 0 {
+                let offset = max(0, caretOffset - first.location + indentChange + digitChange)
+                setSelectedRange(NSRange(location: start + prefixLength + min(offset, (normalized[lineIndex] as NSString).length), length: 0))
+            } else {
+                let length = normalized.dropFirst(lineIndex).prefix(lines.count).joined(separator: "\n").utf16.count
+                setSelectedRange(NSRange(location: start + prefixLength, length: length))
+            }
+            return
+        }
+
         insertText(replacement, replacementRange: block)
         if selection.length == 0 {
-            let firstLine = source.substring(with: first)
-            let removed = firstLine.hasPrefix("    ") ? 4 : (firstLine.hasPrefix("\t") ? 1 : 0)
-            setSelectedRange(NSRange(location: max(first.location, caretOffset + (outdent ? -removed : 4)), length: 0))
+            setSelectedRange(NSRange(location: max(first.location, caretOffset + indentChange), length: 0))
         } else {
             setSelectedRange(NSRange(location: first.location, length: (replacement as NSString).length))
         }
+    }
+
+    private static let orderedMarkerPattern = try! NSRegularExpression(pattern: #"^([ \t]*)([0-9]+)[.)][ \t]+"#)
+
+    private static func orderedMarker(in line: String) -> NSTextCheckingResult? {
+        orderedMarkerPattern.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count))
+    }
+
+    private static func renumberedList(_ lines: [String]) -> [String] {
+        var counters: [Int: Int] = [:]
+        let topIndent = lines.compactMap { line -> Int? in
+            guard let marker = orderedMarker(in: line) else { return nil }
+            return indentationWidth((line as NSString).substring(with: marker.range(at: 1)))
+        }.min()
+        return lines.map { line in
+            guard let marker = orderedMarker(in: line) else {
+                counters.removeAll()
+                return line
+            }
+            let source = line as NSString
+            let depth = indentationWidth(source.substring(with: marker.range(at: 1)))
+            counters = counters.filter { $0.key <= depth }
+            let start = depth == topIndent && counters.isEmpty ? Int(source.substring(with: marker.range(at: 2))) ?? 1 : 1
+            let number = counters[depth].map { $0 == Int.max ? $0 : $0 + 1 } ?? start
+            counters[depth] = number
+            return source.replacingCharacters(in: marker.range(at: 2), with: String(number))
+        }
+    }
+
+    private static func indentationWidth(_ indent: String) -> Int {
+        indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
     }
 
     private func showLinkPopover(range: NSRange, label: String, url: String, anchor: NSRect, inserting: Bool = false) {
@@ -1165,6 +1279,7 @@ extension NSAttributedString.Key {
     static let markdownChecklist = NSAttributedString.Key("OAMarkdownChecklist")
     static let markdownSymbol = NSAttributedString.Key("OAMarkdownSymbol")
     /// The number of the code block a line belongs to, its fence lines included.
+    static let markdownFence = NSAttributedString.Key("OAMarkdownFence")
     static let markdownCodeBlock = NSAttributedString.Key("OAMarkdownCodeBlock")
     static let markdownImage = NSAttributedString.Key("OAMarkdownImage")
     static let markdownLink = NSAttributedString.Key("OAMarkdownLink")
@@ -1240,20 +1355,14 @@ enum MarkdownStyler {
                     .font: codeFont, .foregroundColor: NSColor.secondaryLabelColor,
                     .paragraphStyle: codeParagraph, .markdownCodeBlock: block,
                 ], range: paragraph)
-                if !isActive {
-                    storage.addAttribute(.markdownHidden, value: true, range: absolute(match.range(at: 1)))
-                    // Away from the caret a fence takes little room: a small language label on top, or
-                    // just the panel's edge when there's nothing to show.
-                    let label = (raw as NSString).substring(from: NSMaxRange(match.range(at: 1))).trimmingCharacters(in: .whitespaces)
-                    let attributes = label.isEmpty ? fenceGap : fenceLabel
-                    storage.addAttributes(attributes, range: paragraph)
-                    if let base = attributes[.paragraphStyle] as? NSParagraphStyle,
-                       let spacing = base.mutableCopy() as? NSMutableParagraphStyle {
-                        spacing.paragraphSpacingBefore = inFence ? 10 : 0
-                        spacing.paragraphSpacing = inFence ? 0 : 10
-                        storage.addAttribute(.paragraphStyle, value: spacing, range: paragraph)
-                    }
-                }
+                storage.addAttribute(.markdownFence, value: inFence, range: paragraph)
+                storage.addAttribute(.markdownHidden, value: true, range: line)
+                let spacing = NSMutableParagraphStyle()
+                spacing.minimumLineHeight = 8
+                spacing.maximumLineHeight = 8
+                spacing.paragraphSpacingBefore = inFence ? 10 : 0
+                spacing.paragraphSpacing = inFence ? 0 : 10
+                storage.addAttributes([.font: codeFont, .paragraphStyle: spacing], range: paragraph)
                 return
             }
             if inFence {
@@ -1269,25 +1378,6 @@ enum MarkdownStyler {
     }
 
     private static var codeBackground: NSColor { NSColor.secondaryLabelColor.withAlphaComponent(0.12) }
-
-    /// A fence line with a language, away from the caret: the language, small.
-    private static let fenceLabel: [NSAttributedString.Key: Any] = {
-        let style = NSMutableParagraphStyle()
-        style.firstLineHeadIndent = codePadding
-        style.headIndent = codePadding
-        style.maximumLineHeight = 16
-        style.paragraphSpacingBefore = 8
-        return [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium), .paragraphStyle: style]
-    }()
-
-    /// An empty fence line, away from the caret: a sliver, so the panel hugs its code.
-    private static let fenceGap: [NSAttributedString.Key: Any] = {
-        let style = NSMutableParagraphStyle()
-        style.maximumLineHeight = 12
-        style.minimumLineHeight = 12
-        style.paragraphSpacing = 4
-        return [.font: NSFont.systemFont(ofSize: 4), .paragraphStyle: style]
-    }()
 
     /// Lines of a code block sit inset in their panel.
     static let codePadding: CGFloat = 12
