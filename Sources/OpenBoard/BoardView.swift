@@ -344,6 +344,8 @@ private struct LaneHeader: View {
     let model: AppModel
     let lane: Lane
     let count: Int
+    @ViewState private var showsOptions = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -367,15 +369,23 @@ private struct LaneHeader: View {
                 .glassButton(circle: true)
                 .controlSize(.regular)
                 .help("Add a task to \(lane.name)")
-                Menu {
-                    LaneMenu(model: model, lane: lane)
+                Button {
+                    showsOptions.toggle()
                 } label: {
                     Image(systemName: "ellipsis")
                 }
-                .glassMenu(circle: true)
+                .glassButton(circle: true)
                 .controlSize(.regular)
                 .font(.body)
+                .accessibilityLabel("Lane options")
                 .help("Lane options")
+                .appKitPopover(isPresented: $showsOptions, arrowEdge: .bottom, animates: !reduceMotion) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        LaneMenu(model: model, lane: lane, dismiss: { showsOptions = false })
+                    }
+                    .padding(12)
+                    .frame(minWidth: 170, alignment: .leading)
+                }
             }
             .foregroundStyle(.secondary)
         }
@@ -386,12 +396,16 @@ private struct LaneHeader: View {
 struct LaneMenu: View {
     let model: AppModel
     let lane: Lane
+    var dismiss: () -> Void = {}
 
     var body: some View {
-        Button("Rename…") { model.laneBeingRenamed = lane }
+        Button("Rename…") { dismiss(); model.laneBeingRenamed = lane }
         if lane.status != .backlog {
             Menu("Counts As") {
-                Picker("Counts As", selection: Binding(get: { lane.status }, set: { model.setStatus($0, of: lane) })) {
+                Picker("Counts As", selection: Binding(get: { lane.status }, set: {
+                    dismiss()
+                    model.setStatus($0, of: lane)
+                })) {
                     ForEach(TaskStatus.boardKinds, id: \.self) { status in
                         Label(status.title, systemImage: status.symbol).tag(status)
                     }
@@ -400,12 +414,12 @@ struct LaneMenu: View {
                 .labelsHidden()
             }
             Divider()
-            Button("Move Left") { model.move(lane, by: -1) }
+            Button("Move Left") { dismiss(); model.move(lane, by: -1) }
                 .disabled(!model.canMove(lane, by: -1))
-            Button("Move Right") { model.move(lane, by: 1) }
+            Button("Move Right") { dismiss(); model.move(lane, by: 1) }
                 .disabled(!model.canMove(lane, by: 1))
             Divider()
-            Button("Delete Lane…", role: .destructive) { model.lanePendingDeletion = lane }
+            Button("Delete Lane…", role: .destructive) { dismiss(); model.lanePendingDeletion = lane }
         }
     }
 }

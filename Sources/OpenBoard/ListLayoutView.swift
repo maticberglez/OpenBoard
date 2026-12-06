@@ -164,12 +164,14 @@ private struct ListDragGrip: View {
             Image(systemName: "ellipsis").offset(y: -2.5)
             Image(systemName: "ellipsis").offset(y: 2.5)
         }
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .frame(width: 24, height: 24)
-            .contentShape(Rectangle())
-            .help("Drag to move task")
-            .accessibilityLabel("Drag to move task")
+        .font(.system(size: 10, weight: .semibold))
+        .rotationEffect(.degrees(90))
+        .foregroundStyle(.secondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+        .help("Drag to move task")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Drag to move task")
     }
 }
 

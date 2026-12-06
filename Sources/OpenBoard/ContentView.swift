@@ -7,6 +7,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingKey.sidebarWidth) private var sidebarWidth = Sidebar.defaultWidth
     @AppStorage(SettingKey.pageFrame) private var showsFrame = true
     @AppStorage(SettingKey.pageFrameWidth) private var frameWidth = PageFrame.defaultWidth
@@ -85,17 +86,21 @@ struct ContentView: View {
                 if !shown { model.taskDraft = nil; model.selectedTaskID = nil }
             }
         )) {
-            ZStack {
+            let editing = model.taskDraft?.editingTaskID != nil
+            let showsTask = editing || model.showsInspector
+            ZStack(alignment: .top) {
                 if let draft = model.taskDraft {
                     NewTaskSheet(model: model, draft: draft)
+                        .zIndex(1)
                         .transition(.opacity)
                 } else if let task = model.selectedTask {
                     TaskPanel(model: model, task: task)
-                        .frame(width: 820)
                         .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.28), value: model.taskDraft != nil)
+            // Hold the sheet's geometry while its contents crossfade.
+            .frame(width: 820, height: showsTask ? 620 : nil, alignment: .top)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: editing)
             .modifier(NoteMenus())
             .preferredColorScheme(appearance.colorScheme)
             .environment(\.colorScheme, appearance.colorScheme ?? colorScheme)

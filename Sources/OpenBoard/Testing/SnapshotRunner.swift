@@ -318,37 +318,49 @@ enum SnapshotRunner {
         editorWindow.makeFirstResponder(nil)
         slashView.undoManager?.removeAllActions(withTarget: slashView)
         slashView.removeFromSuperview()
-        // A separate TextKit view checks image layout without altering the task's bound notes.
-        let previewURL = "https://example.com/openboard-test.png"
         let image = NSImage(size: NSSize(width: 320, height: 160), flipped: false) { rect in
             NSColor.controlAccentColor.setFill()
             NSBezierPath(rect: rect).fill()
             return true
         }
-        let storage = NSTextStorage(string: "![Preview](\(previewURL))")
-        let layout = NSLayoutManager()
-        let container = NSTextContainer(size: NSSize(width: 320, height: 1000))
-        storage.addLayoutManager(layout)
-        layout.addTextContainer(container)
-        let imageView = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 220), textContainer: container)
-        imageView.previewImageForTesting(image, at: previewURL)
-        imageView.applyImagePreviews()
-        layout.ensureLayout(for: container)
-        let canvas = NSImage(size: imageView.bounds.size)
-        canvas.lockFocus()
-        imageView.drawBackground(in: imageView.bounds)
-        canvas.unlockFocus()
-        log("MARKDOWN image preview panels \(imageView.imagePreviewCountForTesting)")
-        precondition(imageView.imagePreviewCountForTesting == 1)
-        editorWindow.contentView?.addSubview(imageView)
-        imageView.checkImageZoomForTesting()
-        imageView.removeFromSuperview()
-        log("MARKDOWN image double-click and magnification passed")
+        guard let data = image.tiffRepresentation,
+              let attachment = model.addTaskAttachment(data: data, name: "Preview.tiff", mimeType: "image/tiff", taskID: task.id)
+        else { preconditionFailure("Could not save sample attachment") }
+        var imageTask = task
+        imageTask.notes = "![Preview](openboard-attachment://\(attachment.id))\n\n" + task.notes
+        precondition(model.save(imageTask))
+        try? await Task.sleep(for: .milliseconds(500))
+        func imagePreview(in view: NSView) -> ImageZoomOverlay? {
+            (view as? ImageZoomOverlay) ?? view.subviews.lazy.compactMap(imagePreview(in:)).first
+        }
+        for editing in [false, true] {
+            if editing {
+                model.openInSheet(imageTask)
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard let editor = editors(in: content).first(where: { $0.string == imageTask.notes && $0.isEditable == editing })
+            else { preconditionFailure("Image editor missing from task sheet") }
+            editor.displayIfNeeded()
+            precondition(editor.imagePreviewCountForTesting == 1)
+            editor.doubleClickImageForTesting()
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let preview = imagePreview(in: content) else {
+                preconditionFailure("Double click did not show the preview in the task sheet")
+            }
+            capture(editorWindow, to: output.appending(path: "notes-image-\(editing ? "edit" : "read").png"))
+            preview.checkMagnificationForTesting()
+            try? await Task.sleep(for: .milliseconds(280))
+            precondition(imagePreview(in: content) == nil)
+        }
+        model.taskDraft = nil
+        precondition(model.save(task))
+        try? await Task.sleep(for: .milliseconds(350))
+        log("MARKDOWN image double-click and magnification passed in read-only and edit")
         if let escape = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: editorWindow.windowNumber, context: nil, characters: "\u{1b}",
             charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
-        ) { notes.keyDown(with: escape) }
+        ) { editors(in: content).first?.keyDown(with: escape) }
         try? await Task.sleep(for: .milliseconds(400))
         let closed = model.selectedTaskID == nil && window.attachedSheet == nil
         log("MARKDOWN Escape closes task editor \(closed)")

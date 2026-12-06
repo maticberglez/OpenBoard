@@ -14,6 +14,7 @@ final class NoteMenuPresentation {
     }
 
     var item: Item?
+    var zoomedImage: NSImage?
 }
 
 private struct NoteMenuKey: EnvironmentKey {
@@ -44,6 +45,13 @@ struct NoteMenus: ViewModifier {
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: menu.item?.kind)
+            .overlay {
+                if let image = menu.zoomedImage {
+                    NoteImagePreview(image: image) { menu.zoomedImage = nil }
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: menu.zoomedImage != nil)
     }
 }
 

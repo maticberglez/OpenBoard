@@ -113,7 +113,7 @@ struct NewTaskSheet: View {
                     },
                     checklistColor: NSColor(model.project(withID: draft.projectID).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray)
                 )
-                    .frame(minHeight: 290, maxHeight: 490, alignment: .topLeading)
+                    .frame(minHeight: isEditing ? 200 : 290, maxHeight: isEditing ? .infinity : 490, alignment: .topLeading)
                     .clipped()
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)

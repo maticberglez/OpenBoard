@@ -82,7 +82,7 @@ struct MarkdownEditor: NSViewRepresentable {
               let width = proposal.width, width > 0
         else { return nil }
         // The editable viewport is fixed. AppKit grows the document view inside it.
-        if isEditable { return CGSize(width: width, height: 420) }
+        if isEditable { return CGSize(width: width, height: proposal.height ?? 420) }
         container.size = NSSize(width: max(1, width - view.textContainerInset.width * 2), height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let height = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
@@ -287,7 +287,7 @@ final class MarkdownTextView: NSTextView {
         guard let item = menuPresentation?.item, item.owner == ObjectIdentifier(self) else { return nil }
         return item.kind
     }
-    private weak var zoomOverlay: ImageZoomOverlay?
+    private var imageClickMonitor: Any?
     private static let linkPattern = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
 
     fileprivate func scheduleBlockMenuUpdate() {
@@ -427,12 +427,27 @@ final class MarkdownTextView: NSTextView {
             closeFormattingToolbar()
             closeImagePicker()
             stopMenuMonitoring()
-            zoomOverlay?.removeFromSuperview()
+            if let imageClickMonitor {
+                NSEvent.removeMonitor(imageClickMonitor)
+                self.imageClickMonitor = nil
+            }
             imageTasks.values.forEach { $0.cancel() }
             attemptedImages.subtract(imageTasks.keys)
             imageTasks.removeAll()
         }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, imageClickMonitor == nil else { return }
+        imageClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, event.clickCount == 2, event.window === window,
+                  menuPresentation?.item == nil, menuPresentation?.zoomedImage == nil else { return event }
+            let point = convert(event.locationInWindow, from: nil)
+            guard visibleRect.contains(point), openImage(at: point) else { return event }
+            return nil
+        }
     }
 
     private var imageTasks: [String: Task<Void, Never>] = [:]
@@ -675,26 +690,17 @@ final class MarkdownTextView: NSTextView {
     }
 
     #if TEST_TOOLS
-    func previewImageForTesting(_ image: NSImage, at url: String) {
-        imageCache[url] = image
-        coordinator?.restyle()
-        displayIfNeeded()
-    }
-
     var imagePreviewCountForTesting: Int { imagePanels.count }
     var blockMenuShownForTesting: Bool { presentedMenuKind == .blocks }
 
-    func checkImageZoomForTesting() {
+    func doubleClickImageForTesting() {
         guard let window, let panel = imagePanels.first,
               let click = NSEvent.mouseEvent(with: .leftMouseDown,
                   location: convert(NSPoint(x: panel.rect.midX, y: panel.rect.midY), to: nil),
                   modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                   context: nil, eventNumber: 0, clickCount: 2, pressure: 1)
         else { preconditionFailure("No image to open") }
-        mouseDown(with: click)
-        guard let zoomOverlay else { preconditionFailure("Double click did not open the image preview") }
-        zoomOverlay.checkMagnificationForTesting()
-        precondition(self.zoomOverlay?.superview == nil)
+        NSApp.postEvent(click, atStart: false)
     }
     #endif
 
@@ -1397,8 +1403,7 @@ final class MarkdownTextView: NSTextView {
         updatePointer(at: point)
         if let image = imagePanels.first(where: { $0.rect.contains(point) }) {
             if event.clickCount == 2 {
-                imageResize = nil
-                showZoom(for: image.image)
+                _ = openImage(at: point)
                 return
             }
             if isEditable, let edge = [-1, 1].first(where: { resizeHandle(in: image.rect, edge: $0).insetBy(dx: -3, dy: -4).contains(point) }) {
@@ -1867,20 +1872,13 @@ final class MarkdownTextView: NSTextView {
         showMenu(.link, content: content, at: anchor, size: NSSize(width: 326, height: 46))
     }
 
-    private func showZoom(for image: NSImage) {
-        guard zoomOverlay == nil, let window, let content = window.contentView else { return }
-        let overlay = ImageZoomOverlay(image: image, frame: content.bounds, previousResponder: window.firstResponder)
-        zoomOverlay = overlay
-        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animate { overlay.alphaValue = 0 }
-        content.addSubview(overlay, positioned: .above, relativeTo: nil)
-        overlay.activate()
-        if animate {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                overlay.animator().alphaValue = 1
-            }
-        }
+    private func openImage(at point: NSPoint) -> Bool {
+        guard let menuPresentation, menuPresentation.zoomedImage == nil,
+              let image = imagePanels.first(where: { $0.rect.contains(point) }) else { return false }
+        imageResize = nil
+        closeFormattingToolbar()
+        menuPresentation.zoomedImage = image.image
+        return true
     }
 
     private func closeLinkPopover() {
@@ -2003,16 +2001,28 @@ private struct ImageMenuCursor: NSViewRepresentable {
     }
 }
 
-private final class ImageZoomOverlay: NSView {
+struct NoteImagePreview: NSViewRepresentable {
+    let image: NSImage
+    let close: () -> Void
+
+    func makeNSView(context: Context) -> ImageZoomOverlay {
+        ImageZoomOverlay(image: image, close: close)
+    }
+
+    func updateNSView(_ view: ImageZoomOverlay, context: Context) { view.onClose = close }
+}
+
+final class ImageZoomOverlay: NSView {
     private weak var previousResponder: NSResponder?
     private var eventMonitor: Any?
     private let imageView = NSImageView(frame: .zero)
     private let scroll = ImageZoomScrollView(frame: .zero)
 
-    init(image: NSImage, frame: NSRect, previousResponder: NSResponder?) {
-        self.previousResponder = previousResponder
-        super.init(frame: frame)
-        autoresizingMask = [.width, .height]
+    var onClose: () -> Void
+
+    init(image: NSImage, close: @escaping () -> Void) {
+        onClose = close
+        super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
         setAccessibilityLabel("Image preview")
@@ -2031,7 +2041,7 @@ private final class ImageZoomOverlay: NSView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.onEscape = { [weak self] in self?.close() }
         let closeButton = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close image")!,
-                                   target: self, action: #selector(close))
+                                   target: self, action: #selector(ImageZoomOverlay.close))
         closeButton.isBordered = false
         closeButton.contentTintColor = .white
         closeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -2051,12 +2061,18 @@ private final class ImageZoomOverlay: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func activate() {
-        layoutSubtreeIfNeeded()
-        imageView.frame = NSRect(origin: .zero, size: scroll.contentSize)
-        window?.makeFirstResponder(scroll)
+    override func layout() {
+        super.layout()
+        if scroll.magnification == 1 { imageView.setFrameSize(scroll.contentSize) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, eventMonitor == nil else { return }
+        previousResponder = window.firstResponder
+        window.makeFirstResponder(scroll)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
-            guard let self, event.window === window else { return event }
+            guard let self, event.window === self.window else { return event }
             if event.type == .keyDown, event.keyCode == 53 {
                 close()
                 return nil
@@ -2079,15 +2095,15 @@ private final class ImageZoomOverlay: NSView {
     }
 
     @objc private func close() {
-        let window = window
-        removeFromSuperview()
         window?.makeFirstResponder(previousResponder)
+        onClose()
     }
 
     override func mouseDown(with event: NSEvent) { close() }
 
     #if TEST_TOOLS
     func checkMagnificationForTesting() {
+        precondition(imageView.bounds.width > 0 && imageView.bounds.height > 0 && !visibleRect.isEmpty)
         guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                                   wheel1: 5, wheel2: 0, wheel3: 0),
               let event = NSEvent(cgEvent: wheel) else { preconditionFailure("No scroll event") }
@@ -2153,7 +2169,7 @@ private struct MarkdownBlockMenu: View {
             } else {
                 rows
             }
-            Rectangle().fill(.separator).frame(height: 1)
+            Rectangle().fill(.primary.opacity(0.28)).frame(height: 1)
             Button(action: close) {
                 HStack {
                     Text("Close menu")

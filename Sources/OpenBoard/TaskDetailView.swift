@@ -133,86 +133,85 @@ struct TaskDetailView: View {
     let model: AppModel
     let task: TaskItem
 
-    @ViewState private var contentHeight: CGFloat = 340
-
     private var lanes: [Lane] { model.lanes(forProject: task.projectId) }
     private var labels: [TaskLabel] { model.labels(of: task) }
     private var modules: [Module] { model.modules(forProject: task.projectId) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                FlowLayout(spacing: 8) {
-                    if let lane = lanes.first(where: { $0.id == task.laneId }) {
-                        detailChip("Status") { StatusIcon(status: lane.status); Text(lane.name) }
+        VStack(alignment: .leading, spacing: 14) {
+            FlowLayout(spacing: 8) {
+                if let lane = lanes.first(where: { $0.id == task.laneId }) {
+                    detailChip("Status") { StatusIcon(status: lane.status); Text(lane.name) }
+                }
+                detailChip("Type") { KindIcon(kind: task.kind); Text(task.kind.title) }
+                detailChip("Priority") {
+                    PriorityIcon(priority: task.priority)
+                    Text(task.priority.title)
+                }
+                if let dueDate = task.dueDate {
+                    detailChip("Due date") {
+                        Label(Day.label(for: dueDate), systemImage: "calendar")
                     }
-                    detailChip("Type") { KindIcon(kind: task.kind); Text(task.kind.title) }
-                    detailChip("Priority") {
-                        PriorityIcon(priority: task.priority)
-                        Text(task.priority.title)
-                    }
-                    if let dueDate = task.dueDate {
-                        detailChip("Due date") {
-                            Label(Day.label(for: dueDate), systemImage: "calendar")
-                        }
-                        .foregroundStyle(task.status != .done && Day.isOverdue(dueDate) ? Color.red : Color.primary)
-                    }
-                    if let module = modules.first(where: { $0.id == task.moduleId }) {
-                        detailChip("Module") { Label(module.name, systemImage: "shippingbox") }
-                    }
-                    ForEach(labels, id: \.id) { label in
-                        detailChip("Label") {
-                            Circle().fill(Palette.color(label.color)).frame(width: 8, height: 8)
-                            Text(label.name)
-                        }
+                    .foregroundStyle(task.status != .done && Day.isOverdue(dueDate) ? Color.red : Color.primary)
+                }
+                if let module = modules.first(where: { $0.id == task.moduleId }) {
+                    detailChip("Module") { Label(module.name, systemImage: "shippingbox") }
+                }
+                ForEach(labels, id: \.id) { label in
+                    detailChip("Label") {
+                        Circle().fill(Palette.color(label.color)).frame(width: 8, height: 8)
+                        Text(label.name)
                     }
                 }
-
-                GlassGroup {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Notes")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                        if task.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("No notes yet.")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            MarkdownEditor(
-                                text: .constant(task.notes), placeholder: "",
-                                onEscape: { model.selectedTaskID = nil },
-                                attachmentData: { model.attachmentData(id: $0) },
-                                checklistColor: NSColor(model.project(of: task).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray),
-                                isEditable: false,
-                                onChecklistToggle: { notes in
-                                    guard var updated = model.tasks.first(where: { $0.id == task.id }),
-                                          updated.notes == task.notes else { return }
-                                    updated.notes = notes
-                                    model.save(updated)
-                                }
-                            )
-                        }
-                    }
-                    .padding(14)
-                }
-
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                    timestampRow("Created", task.createdAt)
-                    if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
-                        timestampRow("Updated", updated)
-                    }
-                    if let completedAt = task.completedAt {
-                        timestampRow("Completed", completedAt)
-                    }
-                }
-                .font(.body)
-                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
-            .padding(.horizontal, NewTaskSheet.editPadding)
-            .padding(.bottom, NewTaskSheet.editPadding)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+
+            GeometryReader { viewport in
+                ScrollView {
+                    GlassGroup {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Notes")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            if task.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text("No notes yet.")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                MarkdownEditor(
+                                    text: .constant(task.notes), placeholder: "",
+                                    onEscape: { model.selectedTaskID = nil },
+                                    attachmentData: { model.attachmentData(id: $0) },
+                                    checklistColor: NSColor(model.project(of: task).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray),
+                                    isEditable: false,
+                                    onChecklistToggle: { notes in
+                                        guard var updated = model.tasks.first(where: { $0.id == task.id }),
+                                              updated.notes == task.notes else { return }
+                                        updated.notes = notes
+                                        model.save(updated)
+                                    }
+                                )
+                            }
+                        }
+                        .padding(14)
+                        .frame(minHeight: viewport.size.height, alignment: .topLeading)
+                    }
+                }
+                .scrollIndicators(.automatic)
+            }
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                timestampRow("Created", task.createdAt)
+                if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
+                    timestampRow("Updated", updated)
+                }
+                if let completedAt = task.completedAt {
+                    timestampRow("Completed", completedAt)
+                }
+            }
+            .font(.body)
+            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
         }
-        .frame(height: min(550, max(370, contentHeight)))
-        .scrollIndicators(.automatic)
+        .padding(.horizontal, NewTaskSheet.editPadding)
+        .padding(.bottom, NewTaskSheet.editPadding)
     }
 
     private func detailChip<Content: View>(_ property: String, @ViewBuilder content: () -> Content) -> some View {
