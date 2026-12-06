@@ -161,40 +161,52 @@ struct FilterMenu: View {
 
     var body: some View {
         Menu {
-            Picker("Due date", selection: $model.dueFilter) {
+            Picker(selection: $model.dueFilter) {
                 ForEach(DueFilter.allCases) { filter in
                     Label(filter.title, systemImage: filter.symbol).tag(filter)
                 }
+            } label: {
+                Label("Due date", systemImage: "calendar")
             }
-            Menu("Priority") {
+            Menu {
                 ForEach(Priority.all, id: \.self) { priority in
                     Toggle(isOn: membership(\.priorityFilter, priority)) {
                         Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }
                     }
                 }
+            } label: {
+                Label("Priority", systemImage: "cellularbars")
             }
-            Menu("Type") {
+            Menu {
                 ForEach(TaskKind.all, id: \.self) { kind in
                     Toggle(isOn: membership(\.kindFilter, kind)) {
                         Label(kind.title, systemImage: kind.symbol)
                     }
                 }
+            } label: {
+                Label("Type", systemImage: "square.grid.2x2")
             }
-            if !model.labels.isEmpty {
-                Menu("Labels") {
+            if let project = model.selectedProject {
+                Menu {
+                    CreateLabelMenuItem(model: model, project: project)
+                    if !model.labels.isEmpty { Divider() }
                     ForEach(model.labels, id: \.id) { label in
                         Toggle(isOn: membership(\.labelFilter, label.id)) { LabelMenuItem(label: label) }
                     }
+                } label: {
+                    Label("Labels", systemImage: "tag")
                 }
             }
             if !model.modules.isEmpty {
-                Picker("Module", selection: $model.moduleFilter) {
-                    Text("Any").tag(String?.none)
+                Picker(selection: $model.moduleFilter) {
+                    Label("Any", systemImage: "line.3.horizontal.decrease").tag(String?.none)
                     ForEach(model.modules, id: \.id) { Label($0.name, systemImage: "shippingbox").tag(Optional($0.id)) }
+                } label: {
+                    Label("Module", systemImage: "shippingbox")
                 }
             }
             Divider()
-            Button("Clear Filters") { model.clearFilters() }
+            Button { model.clearFilters() } label: { Label("Clear Filters", systemImage: "xmark.circle") }
                 .disabled(!model.hasActiveFilters)
         } label: {
             Label(model.hasActiveFilters ? "Filtered" : "Filter", systemImage: model.hasActiveFilters

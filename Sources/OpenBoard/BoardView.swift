@@ -349,6 +349,7 @@ private struct LaneHeader: View {
                     Image(systemName: "plus")
                 }
                 .glassButton(circle: true)
+                .controlSize(.small)
                 .help("Add a task to \(lane.name)")
                 Menu {
                     LaneMenu(model: model, lane: lane)
@@ -356,9 +357,10 @@ private struct LaneHeader: View {
                     Image(systemName: "ellipsis")
                 }
                 .glassMenu(circle: true)
+                .controlSize(.regular)
+                .font(.body)
                 .help("Lane options")
             }
-            .controlSize(.small)
             .foregroundStyle(.secondary)
         }
         .contextMenu { LaneMenu(model: model, lane: lane) }
@@ -380,9 +382,6 @@ struct LaneMenu: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
-                Divider()
-                Text("Tasks in this lane count as this status in")
-                Text("progress, Home, and completion dates.")
             }
             Divider()
             Button("Move Left") { model.move(lane, by: -1) }

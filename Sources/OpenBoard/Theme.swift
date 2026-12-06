@@ -435,10 +435,20 @@ struct GlassDatePicker: View {
         .accessibilityLabel("Due date")
         // Open above the chip, keeping the calendar clear of a sheet's bottom action row.
         .appKitPopover(isPresented: $isPicking, arrowEdge: .top) {
-            VStack(spacing: 10) {
-                DatePicker("Due date", selection: date, displayedComponents: .date)
+            VStack(spacing: 14) {
+                HStack {
+                    Text("Due date").font(.headline)
+                    Spacer()
+                    DatePicker("Due date", selection: date, displayedComponents: .date)
+                        .datePickerStyle(.field)
+                        .labelsHidden()
+                }
+                Divider()
+                DatePicker("Calendar", selection: date, displayedComponents: .date)
                     .datePickerStyle(.graphical)
                     .labelsHidden()
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity)
                 HStack {
                     Button("Today") { pick(Day.today) }
                     Spacer()
@@ -447,10 +457,10 @@ struct GlassDatePicker: View {
                     }
                 }
                 .glassButton()
-                .controlSize(.small)
+                .controlSize(.regular)
             }
-            .padding(16)
-            .frame(width: 320)
+            .padding(20)
+            .frame(width: 360)
         }
     }
 

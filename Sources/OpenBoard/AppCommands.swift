@@ -42,6 +42,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut(",", modifiers: [.command, .option])
                 .disabled(!hasSpace)
             Divider()
+            Button("New Label…") { withSpace { CreateLabelMenuItem.present(model: $0, project: $1) } }
+                .keyboardShortcut("l", modifiers: [.command, .control])
+                .disabled(!hasSpace)
             Button("New Module…") { withSpace { $0.newModule(in: $1) } }
                 .keyboardShortcut("m", modifiers: [.command, .control])
                 .disabled(!hasSpace)

@@ -20,6 +20,7 @@ struct MarkdownEditor: NSViewRepresentable {
     var attachmentData: (String) -> Data? = { _ in nil }
     var onDropImage: ((Data, String, String) -> String?)?
     var isEditable = true
+    var onChecklistToggle: ((String) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -53,6 +54,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.onEscape = onEscape
         view.attachmentData = attachmentData
         view.onDropImage = onDropImage
+        view.onChecklistToggle = onChecklistToggle
         view.string = text
         view.typingAttributes = MarkdownStyler.baseAttributes
 
@@ -86,6 +88,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.onEscape = onEscape
         view.attachmentData = attachmentData
         view.onDropImage = onDropImage
+        view.onChecklistToggle = onChecklistToggle
         if view.string != text {
             let selection = view.selectedRanges
             // New text from outside (another work item, an agent): the old undo steps no longer fit it.
@@ -185,6 +188,7 @@ final class MarkdownTextView: NSTextView {
     var onEscape: () -> Void = {}
     var attachmentData: (String) -> Data? = { _ in nil }
     var onDropImage: ((Data, String, String) -> String?)?
+    var onChecklistToggle: ((String) -> Void)?
     private(set) var isFocused = false
 
     override func becomeFirstResponder() -> Bool {
@@ -234,7 +238,7 @@ final class MarkdownTextView: NSTextView {
         guard let window else { return }
         let popover = blockPopover ?? NSPopover()
         popover.behavior = .applicationDefined
-        popover.animates = false
+        popover.animates = true
         let content = MarkdownBlockMenu(commands: blockCommands, selection: selectedBlock) { [weak self] command in
             self?.insertBlock(command)
         }
@@ -248,7 +252,7 @@ final class MarkdownTextView: NSTextView {
         guard !popover.isShown else { return }
         var caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
         caret = convert(window.convertFromScreen(caret), from: nil)
-        popover.show(relativeTo: caret, of: self, preferredEdge: .maxY)
+        popover.show(relativeTo: caret, of: self, preferredEdge: .minY)
         // The text view keeps the keyboard while the list responds to arrows and Return.
         window.makeFirstResponder(self)
     }
@@ -256,6 +260,10 @@ final class MarkdownTextView: NSTextView {
     private func insertBlock(_ command: MarkdownBlockCommand) {
         guard let range = blockRange else { return }
         closeBlockMenu()
+        if command.id == "image", onDropImage != nil {
+            showImagePicker(replacing: range)
+            return
+        }
         insertText(command.insertion, replacementRange: range)
         let selected = command.selection ?? NSRange(location: (command.insertion as NSString).length, length: 0)
         setSelectedRange(NSRange(location: range.location + selected.location, length: selected.length))
@@ -308,6 +316,7 @@ final class MarkdownTextView: NSTextView {
         if newWindow == nil {
             closeBlockMenu()
             closeLinkPopover()
+            imagePicker?.close()
             imageTasks.values.forEach { $0.cancel() }
             attemptedImages.subtract(imageTasks.keys)
             imageTasks.removeAll()
@@ -400,12 +409,55 @@ final class MarkdownTextView: NSTextView {
         } catch { return nil }
     }
 
+    private var imagePicker: NSPopover?
+    private var imageInsertionRange: NSRange?
+
+    private func showImagePicker(replacing range: NSRange) {
+        guard let window else { return }
+        let picker = NSPopover()
+        picker.behavior = .transient
+        picker.animates = true
+        imageInsertionRange = range
+        imagePicker = picker
+        picker.contentViewController = NSHostingController(rootView:
+            VStack(alignment: .leading, spacing: 10) {
+                Button("Choose Image…") { [weak self] in self?.chooseImage() }
+                    .glassButton()
+                Text("Or drop an image into the notes.")
+                    .foregroundStyle(.secondary)
+            }
+            .padding(14)
+        )
+        let caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
+        picker.show(relativeTo: convert(window.convertFromScreen(caret), from: nil), of: self, preferredEdge: .minY)
+    }
+
+    private func chooseImage() {
+        guard let window, let range = imageInsertionRange else { return }
+        imagePicker?.close()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP, .heic, .heif, .tiff]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let self, let url = panel.url else { return }
+            if !self.insertImage(url, replacing: range) { NSSound.beep() }
+        }
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         !isEditable || Self.droppedImageURL(from: sender.draggingPasteboard) == nil ? [] : .copy
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard isEditable, let url = Self.droppedImageURL(from: sender.draggingPasteboard), let onDropImage,
+        guard let url = Self.droppedImageURL(from: sender.draggingPasteboard) else { return false }
+        let insertion = imagePicker?.isShown == true ? imageInsertionRange : nil
+        let point = convert(sender.draggingLocation, from: nil)
+        let index = characterIndexForInsertion(at: point)
+        imagePicker?.close()
+        return insertImage(url, replacing: insertion ?? NSRange(location: index, length: 0))
+    }
+
+    private func insertImage(_ url: URL, replacing selection: NSRange) -> Bool {
+        guard isEditable, let onDropImage, NSMaxRange(selection) <= (string as NSString).length,
               let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= 10 * 1024 * 1024,
               let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
@@ -421,7 +473,6 @@ final class MarkdownTextView: NSTextView {
         let label = url.deletingPathExtension().lastPathComponent
             .replacingOccurrences(of: "[", with: "")
             .replacingOccurrences(of: "]", with: "")
-        let selection = selectedRange()
         let source = string as NSString
         let before = selection.location > 0 ? source.substring(with: NSRange(location: selection.location - 1, length: 1)) : "\n"
         let afterLocation = NSMaxRange(selection)
@@ -434,7 +485,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     private static func droppedImageURL(from pasteboard: NSPasteboard) -> URL? {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: false]
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
               let url = urls.first, let type = UTType(filenameExtension: url.pathExtension),
               type.conforms(to: .image) else { return nil }
@@ -620,13 +671,19 @@ final class MarkdownTextView: NSTextView {
                     return
                 }
             }
-            let regex = try! NSRegularExpression(pattern: #"^\s*[-*+]\s+\[([ xX])\]"#)
-            if isEditable, let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
-                let box = NSRange(location: line.location + match.range(at: 1).location, length: 1)
-                let start = layout.glyphRange(forCharacterRange: NSRange(location: line.location, length: match.range.length), actualCharacterRange: nil)
+            let regex = try! NSRegularExpression(pattern: #"^[ \t]*([-*+])[ \t]+\[([ xX])\]"#)
+            if isEditable || onChecklistToggle != nil, let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
+                let box = NSRange(location: line.location + match.range(at: 2).location, length: 1)
+                let marker = line.location + match.range(at: 1).location
+                let start = layout.glyphRange(forCharacterRange: NSRange(location: marker, length: 1), actualCharacterRange: nil)
                 let rect = layout.boundingRect(forGlyphRange: start, in: container).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-                if rect.insetBy(dx: -3, dy: -2).contains(point) {
-                    insertText(source.substring(with: box) == " " ? "x" : " ", replacementRange: box)
+                if rect.insetBy(dx: -5, dy: -4).contains(point) {
+                    let replacement = source.substring(with: box) == " " ? "x" : " "
+                    if isEditable {
+                        insertText(replacement, replacementRange: box)
+                    } else {
+                        onChecklistToggle?(source.replacingCharacters(in: box, with: replacement))
+                    }
                     return
                 }
             }
@@ -917,7 +974,7 @@ enum MarkdownStyler {
     }
 
     private static let heading = regex(#"^(#{1,6})\s+"#)
-    private static let check = regex(#"^(\s*)([-*+])\s+\[([ xX])\]\s+"#)
+    private static let check = regex(#"^([ \t]*)([-*+])[ \t]+\[([ xX])\](?:[ \t]+|(?=\r?$))"#)
     private static let bullet = regex(#"^(\s*)([-*+])\s+"#)
     private static let numbered = regex(#"^(\s*)\d+[.)]\s+"#)
     private static let quote = regex(#"^>\s?"#)
@@ -1043,12 +1100,14 @@ enum MarkdownStyler {
             let isDone = (raw as NSString).substring(with: match.range(at: 3)) != " "
             let box = NSRange(location: match.range(at: 2).location, length: match.range.length - match.range(at: 2).location + match.range.location)
             dim(box)
-            if !isActive {
-                // "- [ ] " becomes one box: the dash draws the symbol, the rest takes no room.
-                storage.addAttribute(.markdownSymbol, value: isDone ? "☑" : "□", range: absolute(NSRange(location: box.location, length: 1)))
-                storage.addAttribute(.foregroundColor, value: isDone ? NSColor.controlAccentColor : NSColor.secondaryLabelColor, range: absolute(NSRange(location: box.location, length: 1)))
-                hide(NSRange(location: box.location + 1, length: box.length - 2))
-            }
+            // The marker remains formatted on the active line so it stays a visible click target.
+            let marker = absolute(NSRange(location: box.location, length: 1))
+            storage.addAttribute(.markdownSymbol, value: isDone ? "✓" : "○", range: marker)
+            storage.addAttribute(.foregroundColor, value: isDone ? NSColor.controlAccentColor : NSColor.secondaryLabelColor, range: marker)
+            let delimiterEnd = NSMaxRange(match.range(at: 3)) + 1
+            storage.addAttribute(.markdownHidden, value: true, range: absolute(NSRange(
+                location: box.location + 1, length: delimiterEnd - box.location - 1
+            )))
             let rest = NSRange(location: match.range.length, length: local.length - match.range.length)
             if isDone, rest.length > 0 {
                 storage.addAttributes([

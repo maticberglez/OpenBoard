@@ -175,9 +175,11 @@ extension AppModel {
 
     // MARK: Labels
 
-    func createLabel(named name: String, color: String, in project: Project) {
-        attempt { try store.createLabel(projectId: project.id, name: name, color: color) }
+    @discardableResult
+    func createLabel(named name: String, color: String, in project: Project) -> TaskLabel? {
+        guard let label = attempt({ try store.createLabel(projectId: project.id, name: name, color: color) }) else { return nil }
         reloadTasks()
+        return label
     }
 
     func updateLabel(_ label: TaskLabel) {

@@ -77,8 +77,9 @@ struct NewTaskSheet: View {
                     .pickerStyle(.inline)
                 }
                 PropertyMenu(symbol: "tag", title: labelSummary) {
-                    if labels.isEmpty {
-                        Text("No labels in this project")
+                    if let project = model.project(withID: draft.projectID) {
+                        CreateLabelMenuItem(model: model, project: project) { draft.labelIDs.insert($0.id) }
+                        if !labels.isEmpty { Divider() }
                     }
                     ForEach(labels, id: \.id) { label in
                         Toggle(isOn: Binding(

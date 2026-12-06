@@ -1,7 +1,7 @@
 import OpenBoardCore
 import SwiftUI
 
-/// A read-only work item preview in a centered panel, with its editor opened from the footer.
+/// A read-only work item preview in a centered panel, with editing available in the header.
 struct TaskPanel: View {
     let model: AppModel
     let task: TaskItem
@@ -16,6 +16,13 @@ struct TaskPanel: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 GlassTabs(selection: $tab, options: Tab.allCases.map { ($0, $0.rawValue) }, tabHeight: 32)
+                Button { model.openInSheet(task) } label: {
+                    Label("Edit task", systemImage: "square.and.pencil")
+                        .fixedSize()
+                }
+                .glassButton(prominent: true)
+                .controlSize(.regular)
+                .help("Edit Task (⌘O)")
                 Button {
                     model.selectedTaskID = nil
                 } label: {
@@ -38,17 +45,6 @@ struct TaskPanel: View {
             case .history:
                 TaskHistoryView(model: model, task: task)
             }
-            HStack {
-                Spacer()
-                Button { model.openInSheet(task) } label: {
-                    Label("Edit task", systemImage: "square.and.pencil")
-                }
-                .glassButton()
-                .controlSize(.regular)
-                .help("Edit Task (⌘O)")
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .onExitCommand { model.selectedTaskID = nil }
@@ -78,53 +74,56 @@ struct TaskDetailView: View {
                 }
 
                 GlassGroup {
-                    VStack(spacing: 0) {
-                        PropertyRow("Status", symbol: "circle.dashed") {
-                            if let lane = lanes.first(where: { $0.id == task.laneId }) {
-                                Label(lane.name, systemImage: lane.status.symbol)
+                    FlowLayout(spacing: 8) {
+                        if let lane = lanes.first(where: { $0.id == task.laneId }) {
+                            detailChip("Status") { Label(lane.name, systemImage: lane.status.symbol) }
+                        }
+                        detailChip("Type") { Label(task.kind.title, systemImage: task.kind.symbol) }
+                        detailChip("Priority") {
+                            PriorityIcon(priority: task.priority)
+                            Text(task.priority.title)
+                        }
+                        if let dueDate = task.dueDate {
+                            detailChip("Due date") {
+                                Label(Day.label(for: dueDate), systemImage: "calendar")
                             }
+                            .foregroundStyle(task.status != .done && Day.isOverdue(dueDate) ? Color.red : Color.primary)
                         }
-                        PropertyRow("Type", symbol: "square.grid.2x2") {
-                            Label(task.kind.title, systemImage: task.kind.symbol)
+                        if let module = modules.first(where: { $0.id == task.moduleId }) {
+                            detailChip("Module") { Label(module.name, systemImage: "shippingbox") }
                         }
-                        PropertyRow("Priority", symbol: "cellularbars") {
-                            HStack { PriorityIcon(priority: task.priority); Text(task.priority.title) }
-                        }
-                        PropertyRow("Labels", symbol: "tag") {
-                            if labels.isEmpty {
-                                Text("None").foregroundStyle(.secondary)
-                            } else {
-                                FlowLayout(spacing: 4) {
-                                    ForEach(labels, id: \.id) { LabelChip(label: $0) }
-                                }
+                        ForEach(labels, id: \.id) { label in
+                            detailChip("Label") {
+                                Circle().fill(Palette.color(label.color)).frame(width: 8, height: 8)
+                                Text(label.name)
                             }
-                        }
-                        PropertyRow("Due date", symbol: "calendar") {
-                            if let dueDate = task.dueDate {
-                                DueChip(dueDate: dueDate, isDone: task.status == .done)
-                            } else {
-                                Text("None").foregroundStyle(.secondary)
-                            }
-                        }
-                        PropertyRow("Module", symbol: "shippingbox", isLast: true) {
-                            Text(modules.first { $0.id == task.moduleId }?.name ?? "None")
-                                .foregroundStyle(task.moduleId == nil ? .secondary : .primary)
                         }
                     }
+                    .padding(12)
                 }
 
                 GlassGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Notes")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color(nsColor: .labelColor))
-                        MarkdownEditor(
-                            text: .constant(task.notes), placeholder: "Add notes…",
-                            onEscape: { model.selectedTaskID = nil },
-                            attachmentData: { model.attachmentData(id: $0) },
-                            isEditable: false
-                        )
-                        .frame(minHeight: 100, alignment: .topLeading)
+                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        if task.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("No notes yet.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            MarkdownEditor(
+                                text: .constant(task.notes), placeholder: "",
+                                onEscape: { model.selectedTaskID = nil },
+                                attachmentData: { model.attachmentData(id: $0) },
+                                isEditable: false,
+                                onChecklistToggle: { notes in
+                                    guard var updated = model.tasks.first(where: { $0.id == task.id }),
+                                          updated.notes == task.notes else { return }
+                                    updated.notes = notes
+                                    model.save(updated)
+                                }
+                            )
+                        }
                     }
                     .padding(12)
                 }
@@ -148,6 +147,17 @@ struct TaskDetailView: View {
             .padding(.bottom, 12)
         }
         .scrollIndicators(.never)
+    }
+
+    private func detailChip<Content: View>(_ property: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 5, content: content)
+            .font(.callout)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.quaternary.opacity(0.35), in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(property)
+            .help(property)
     }
 
     private var breadcrumb: some View {
@@ -329,40 +339,5 @@ private struct SaveTextButton: View {
         .controlSize(.small)
         .help("Save")
         .transition(.scale.combined(with: .opacity))
-    }
-}
-
-/// A property line in the task panel: icon and name on the left, its control on the right.
-private struct PropertyRow<Control: View>: View {
-    let title: String
-    let symbol: String
-    var isLast = false
-    @ViewBuilder let control: () -> Control
-
-    init(_ title: String, symbol: String, isLast: Bool = false, @ViewBuilder control: @escaping () -> Control) {
-        self.title = title
-        self.symbol = symbol
-        self.isLast = isLast
-        self.control = control
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            Text(title)
-            Spacer(minLength: 8)
-            control()
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-        }
-        .foregroundStyle(Color(nsColor: .labelColor))
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .overlay(alignment: .bottom) {
-            if !isLast { Divider().padding(.leading, 38) }
-        }
     }
 }
