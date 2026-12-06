@@ -110,7 +110,7 @@ struct OverviewView: View {
     private var labelsCard: some View {
         Card(title: "Labels", symbol: "tag") {
             if model.labels.isEmpty {
-                EmptyLine(text: "No labels yet.", action: "Add Labels…") { model.projectBeingEdited = project }
+                EmptyLine(text: "No labels yet.", action: "Add Labels…") { model.labelsProject = project }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(model.labels, id: \.id) { label in
@@ -285,7 +285,7 @@ struct LabelsView: View {
                 } description: {
                     Text("Labels sort work across modules, like Bug, Design, or Docs.")
                 } actions: {
-                    Button("Add Labels") { model.projectBeingEdited = model.selectedProject }
+                    Button("Add Labels") { model.labelsProject = model.selectedProject }
                         .glassButton(prominent: true)
                 }
             } else {

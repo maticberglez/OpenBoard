@@ -103,6 +103,12 @@ struct ContentView: View {
         )) { edited in
             ProjectSettingsView(model: model, project: edited.project)
         }
+        .sheet(item: Binding(
+            get: { model.labelsProject.map(EditedProject.init) },
+            set: { model.labelsProject = $0?.project }
+        )) { edited in
+            ProjectLabelsView(model: model, project: edited.project)
+        }
         .modifier(PlanningEditors(model: model))
         .modifier(ProjectPrompts(model: model))
         .modifier(LanePrompts(model: model))

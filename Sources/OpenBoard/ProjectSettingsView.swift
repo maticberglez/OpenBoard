@@ -1,21 +1,15 @@
 import OpenBoardCore
 import SwiftUI
 
-/// Project name, look, and labels, as a sheet over the main window.
+/// Project name and appearance, as a sheet over the main window.
 struct ProjectSettingsView: View {
     let model: AppModel
     @ViewState private var draft: Project
-    @ViewState private var newLabelName = ""
-    @ViewState private var newLabelColor = "blue"
     @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, project: Project) {
         self.model = model
         _draft = State(initialValue: project)
-    }
-
-    private var labels: [TaskLabel] {
-        model.labels(forProject: draft.id)
     }
 
     var body: some View {
@@ -58,20 +52,7 @@ struct ProjectSettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                Section("Labels") {
-                    ForEach(labels, id: \.id) { label in
-                        LabelRow(model: model, label: label)
-                    }
-                    HStack(spacing: 8) {
-                        ColorDotMenu(selection: $newLabelColor)
-                        TextField("New label", text: $newLabelName, prompt: Text("New label"))
-                            .labelsHidden()
-                            .textFieldStyle(.plain)
-                            .onSubmit(addLabel)
-                        Button("Add", action: addLabel)
-                            .disabled(newLabelName.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
+
             }
             .formStyle(.grouped)
 
@@ -89,9 +70,49 @@ struct ProjectSettingsView: View {
         .frame(width: 520, height: 660)
     }
 
+}
+
+struct ProjectLabelsView: View {
+    let model: AppModel
+    let project: Project
+    @ViewState private var newLabelName = ""
+    @ViewState private var newLabelColor = "blue"
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("Labels") {
+                    ForEach(model.labels(forProject: project.id), id: \.id) { label in
+                        LabelRow(model: model, label: label)
+                    }
+                    HStack(spacing: 8) {
+                        ColorDotMenu(selection: $newLabelColor)
+                        TextField("New label", text: $newLabelName, prompt: Text("New label"))
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .onSubmit(addLabel)
+                        Button("Add", action: addLabel)
+                            .disabled(newLabelName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .glassButton(prominent: true)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(16)
+        }
+        .frame(width: 460, height: 360)
+    }
+
     private func addLabel() {
         guard !newLabelName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        model.createLabel(named: newLabelName, color: newLabelColor, in: draft)
+        guard model.createLabel(named: newLabelName, color: newLabelColor, in: project) != nil else { return }
         newLabelName = ""
     }
 }
@@ -116,6 +137,11 @@ private struct LabelRow: View {
                 .labelsHidden()
                 .textFieldStyle(.plain)
                 .onSubmit(save)
+            if name.trimmingCharacters(in: .whitespacesAndNewlines) != label.name {
+                Button("Save", action: save)
+                    .glassButton()
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
             Button(role: .destructive) {
                 model.deleteLabel(label)
             } label: {

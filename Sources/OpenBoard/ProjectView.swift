@@ -85,7 +85,7 @@ private struct TabActions: View {
             Button("New Module") { model.isCreatingModule = true }
                 .glassButton(prominent: true)
         case .labels:
-            Button("Edit Labels") { model.projectBeingEdited = project }
+            Button("Edit Labels") { model.labelsProject = project }
                 .glassButton(prominent: true)
         }
     }

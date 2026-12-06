@@ -173,6 +173,9 @@ final class AppModel {
     var archiveProjectID: String? {
         didSet { if archiveProjectID != nil { opened(.archive) } }
     }
+    var labelsProject: Project? {
+        didSet { if labelsProject != nil { opened(.projectLabels) } }
+    }
     var projectBeingEdited: Project? {
         didSet { if projectBeingEdited != nil { opened(.projectSettings) } }
     }
@@ -464,7 +467,7 @@ final class AppModel {
     // MARK: One thing open at a time
 
     enum Presentation {
-        case taskDetails, search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
+        case taskDetails, search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings, projectLabels
         case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
     }
 
@@ -483,6 +486,7 @@ final class AppModel {
         if kept != .iconEditor { iconEditorProjectID = nil }
         if kept != .manageProjects { isManagingProjects = false }
         if kept != .archive { archiveProjectID = nil }
+        if kept != .projectLabels { labelsProject = nil }
         if kept != .projectSettings { projectBeingEdited = nil }
         if kept != .projectDeletion { projectPendingDeletion = nil }
         if kept != .laneRename { laneBeingRenamed = nil }
