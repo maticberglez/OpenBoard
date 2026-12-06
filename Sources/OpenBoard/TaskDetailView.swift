@@ -130,7 +130,7 @@ struct TaskDetailView: View {
                                 text: .constant(task.notes), placeholder: "",
                                 onEscape: { model.selectedTaskID = nil },
                                 attachmentData: { model.attachmentData(id: $0) },
-                                checklistColor: NSColor(Palette.color(model.project(of: task)?.color ?? "gray")),
+                                checklistColor: NSColor(model.project(of: task).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray),
                                 isEditable: false,
                                 onChecklistToggle: { notes in
                                     guard var updated = model.tasks.first(where: { $0.id == task.id }),

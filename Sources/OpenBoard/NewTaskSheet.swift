@@ -115,7 +115,7 @@ struct NewTaskSheet: View {
                             return PendingTaskAttachment(id: image.id, name: image.name, mimeType: image.mimeType, data: data)
                         }
                     },
-                    checklistColor: NSColor(Palette.color(model.project(withID: draft.projectID)?.color ?? "gray"))
+                    checklistColor: NSColor(model.project(withID: draft.projectID).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray)
                 )
                     .frame(minHeight: 290, maxHeight: 490, alignment: .topLeading)
                     .clipped()

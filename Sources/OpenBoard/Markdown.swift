@@ -708,22 +708,30 @@ final class MarkdownTextView: NSTextView {
         storage.enumerateAttribute(.markdownChecklist, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let checked = value as? Bool else { return }
             let rect = checklistRect(at: range.location, layout: layout, container: container)
+            let progress = checklistProgress(at: range.location, checked: checked)
             let circle = NSBezierPath(ovalIn: rect)
-            if checked {
-                checklistColor.setFill()
+            NSColor.secondaryLabelColor.withAlphaComponent(1 - progress).setStroke()
+            circle.lineWidth = 1.4
+            circle.stroke()
+            if progress > 0 {
+                checklistColor.withAlphaComponent(progress).setFill()
                 circle.fill()
-                NSColor.white.setStroke()
                 let check = NSBezierPath()
                 check.lineWidth = 1.6
                 check.lineCapStyle = .round
-                check.move(to: NSPoint(x: rect.minX + 4, y: rect.midY))
-                check.line(to: NSPoint(x: rect.midX - 1, y: rect.midY + 3))
-                check.line(to: NSPoint(x: rect.maxX - 4, y: rect.midY - 3))
+                let start = NSPoint(x: rect.minX + 4, y: rect.midY)
+                let bend = NSPoint(x: rect.midX - 1, y: rect.midY + 3)
+                let end = NSPoint(x: rect.maxX - 4, y: rect.midY - 3)
+                func interpolate(_ a: NSPoint, _ b: NSPoint, _ t: CGFloat) -> NSPoint {
+                    NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                }
+                check.move(to: start)
+                check.line(to: interpolate(start, bend, min(1, progress / 0.4)))
+                if progress > 0.4 { check.line(to: interpolate(bend, end, (progress - 0.4) / 0.6)) }
+                let rgb = checklistColor.usingColorSpace(.deviceRGB)
+                let luminance = rgb.map { 0.2126 * $0.redComponent + 0.7152 * $0.greenComponent + 0.0722 * $0.blueComponent } ?? 0
+                (luminance > 0.66 ? NSColor.black : NSColor.white).setStroke()
                 check.stroke()
-            } else {
-                NSColor.secondaryLabelColor.setStroke()
-                circle.lineWidth = 1.4
-                circle.stroke()
             }
         }
         storage.enumerateAttribute(.markdownLink, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
@@ -878,7 +886,10 @@ final class MarkdownTextView: NSTextView {
         let previousText = source.substring(with: previous)
         if previousText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             insertText("", replacementRange: previous)
-            setSelectedRange(NSRange(location: previous.location + marker.length, length: 0))
+            let caret = NSRange(location: previous.location + marker.length, length: 0)
+            if let layoutManager, let textContainer { layoutManager.ensureLayout(for: textContainer) }
+            setSelectedRange(caret, affinity: .downstream, stillSelecting: false)
+            scrollRangeToVisible(caret)
         } else if raw.hasPrefix(">"), previousText.hasPrefix(">") {
             let previousContent = previousText.trimmingCharacters(in: .newlines)
             let join = previous.location + (previousContent as NSString).length
@@ -944,6 +955,75 @@ final class MarkdownTextView: NSTextView {
         insertText("\n" + indent + marker, replacementRange: selection)
     }
 
+    private struct ChecklistAnimation {
+        let start: CGFloat
+        let end: CGFloat
+        let time: TimeInterval
+    }
+
+    private var checklistAnimations: [Int: ChecklistAnimation] = [:]
+    private var checklistRedraw: Task<Void, Never>?
+
+    private func checklistProgress(at marker: Int, checked: Bool) -> CGFloat {
+        guard let animation = checklistAnimations[marker] else { return checked ? 1 : 0 }
+        let fraction = CGFloat(min(1, (ProcessInfo.processInfo.systemUptime - animation.time) / 0.22))
+        let eased = fraction * fraction * (3 - 2 * fraction)
+        return animation.start + (animation.end - animation.start) * eased
+    }
+
+    private func animateChecklist(at marker: Int, checked: Bool) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        checklistAnimations[marker] = ChecklistAnimation(
+            start: checklistProgress(at: marker, checked: checked), end: checked ? 0 : 1,
+            time: ProcessInfo.processInfo.systemUptime
+        )
+        guard checklistRedraw == nil else { return }
+        checklistRedraw = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                self.checklistAnimations = self.checklistAnimations.filter { now - $0.value.time < 0.22 }
+                self.needsDisplay = true
+                if self.checklistAnimations.isEmpty {
+                    self.checklistRedraw = nil
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+    }
+
+    private func drawChecklistStrikes() {
+        guard let storage = textStorage, let layout = layoutManager, let container = textContainer,
+              storage.length > 0 else { return }
+        storage.enumerateAttribute(.markdownChecklistText, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let marker = value as? Int,
+                  let checked = storage.attribute(.markdownChecklist, at: marker, effectiveRange: nil) as? Bool
+            else { return }
+            let progress = checklistProgress(at: marker, checked: checked)
+            guard progress > 0 else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var rects: [NSRect] = []
+            layout.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, line, _ in
+                let intersection = NSIntersectionRange(line, glyphs)
+                if intersection.length > 0 {
+                    rects.append(layout.boundingRect(forGlyphRange: intersection, in: container))
+                }
+            }
+            var remaining = rects.reduce(0) { $0 + $1.width } * progress
+            NSColor.secondaryLabelColor.setStroke()
+            for rect in rects where remaining > 0 {
+                let frame = rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+                let stroke = NSBezierPath()
+                stroke.lineWidth = 1
+                stroke.move(to: NSPoint(x: frame.minX, y: frame.midY))
+                stroke.line(to: NSPoint(x: frame.minX + min(remaining, frame.width), y: frame.midY))
+                stroke.stroke()
+                remaining -= frame.width
+            }
+        }
+    }
+
     private func checklistRect(at character: Int, layout: NSLayoutManager, container: NSTextContainer) -> NSRect {
         let glyph = layout.glyphIndexForCharacter(at: character)
         let row = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
@@ -988,7 +1068,9 @@ final class MarkdownTextView: NSTextView {
                 let marker = line.location + match.range(at: 1).location
                 let rect = checklistRect(at: marker, layout: layout, container: container)
                 if rect.insetBy(dx: -5, dy: -4).contains(point) {
-                    let replacement = source.substring(with: box) == " " ? "x" : " "
+                    let checked = source.substring(with: box) != " "
+                    let replacement = checked ? " " : "x"
+                    animateChecklist(at: marker, checked: checked)
                     if isEditable {
                         insertText(replacement, replacementRange: box)
                     } else {
@@ -1191,8 +1273,18 @@ final class MarkdownTextView: NSTextView {
         let panel = zoomPanel ?? ImageZoomPanel(image: image)
         panel.image = image
         panel.center()
-        panel.animationBehavior = .utilityWindow
-        panel.makeKeyAndOrderFront(nil)
+        panel.resetZoom()
+        panel.animationBehavior = .none
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.alphaValue = 0
+            panel.makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                panel.animator().alphaValue = 1
+            }
+        }
         zoomPanel = panel
     }
 
@@ -1214,6 +1306,7 @@ final class MarkdownTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         drawBlockPlaceholder()
+        drawChecklistStrikes()
         // A copy button in each code block's top right corner; a check for a moment after a copy.
         for (index, block) in codeBlocks.enumerated() {
             let symbol = copiedBlock == index ? "checkmark" : "doc.on.doc"
@@ -1294,6 +1387,7 @@ private struct MarkdownLinkPopover: View {
 private final class ImageZoomPanel: NSPanel {
     var image: NSImage { didSet { imageView.image = image } }
     private let imageView = NSImageView(frame: .zero)
+    private let scroll = ImageZoomScrollView(frame: .zero)
 
     init(image: NSImage) {
         self.image = image
@@ -1306,12 +1400,42 @@ private final class ImageZoomPanel: NSPanel {
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.imageAlignment = .alignCenter
-        imageView.autoresizingMask = [.width, .height]
-        imageView.frame = NSRect(origin: .zero, size: size)
-        contentView = imageView
+        scroll.documentView = imageView
+        scroll.allowsMagnification = true
+        scroll.minMagnification = 1
+        scroll.maxMagnification = 8
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        contentView = scroll
+        resetZoom()
+    }
+
+    func resetZoom() {
+        scroll.layoutSubtreeIfNeeded()
+        imageView.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        scroll.magnification = 1
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     override func cancelOperation(_ sender: Any?) { close() }
+}
+
+private final class ImageZoomScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        guard event.modifierFlags.contains(.command), let documentView else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let delta = event.scrollingDeltaY
+        guard delta != 0 else { return }
+        let factor = exp(delta * (event.hasPreciseScrollingDeltas ? 0.012 : 0.08))
+        let zoom = (magnification * factor).clamped(to: minMagnification...maxMagnification)
+        let point = documentView.convert(event.locationInWindow, from: nil)
+        setMagnification(zoom, centeredAt: point)
+    }
 }
 
 private struct MarkdownBlockMenu: View {
@@ -1363,6 +1487,7 @@ extension NSAttributedString.Key {
     /// A Markdown character drawn with no width while its line isn't being edited.
     static let markdownHidden = NSAttributedString.Key("OAMarkdownHidden")
     /// A list marker drawn as this symbol (a bullet, a box) while its line isn't being edited.
+    static let markdownChecklistText = NSAttributedString.Key("OAMarkdownChecklistText")
     static let markdownChecklist = NSAttributedString.Key("OAMarkdownChecklist")
     static let markdownSymbol = NSAttributedString.Key("OAMarkdownSymbol")
     /// The number of the code block a line belongs to, its fence lines included.
@@ -1497,15 +1622,11 @@ enum MarkdownStyler {
             style.paragraphSpacing = level == 1 ? 8 : 6
             storage.addAttributes([.font: NSFont.systemFont(ofSize: size, weight: .semibold), .paragraphStyle: style], range: line)
             dim(match.range)
-            let hasText = NSMaxRange(match.range) < local.length
-            // Keep a glyph for TextKit's insertion line only while the heading is empty.
-            hide(NSRange(location: match.range.location, length: match.range.length - (hasText ? 0 : 1)))
-            if !hasText {
-                let spacer = absolute(NSRange(location: NSMaxRange(match.range) - 1, length: 1))
-                let font = NSFont.systemFont(ofSize: size, weight: .semibold)
-                let width = (" " as NSString).size(withAttributes: [.font: font]).width
-                storage.addAttributes([.foregroundColor: NSColor.clear, .kern: -width], range: spacer)
-            }
+            hide(NSRange(location: match.range.location, length: match.range.length - 1))
+            let spacer = absolute(NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+            let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+            let width = (" " as NSString).size(withAttributes: [.font: font]).width
+            storage.addAttributes([.foregroundColor: NSColor.clear, .kern: -width], range: spacer)
             contentStart = match.range.length
         } else if let match = check.firstMatch(in: raw, range: local) {
             let isDone = (raw as NSString).substring(with: match.range(at: 3)) != " "
@@ -1520,11 +1641,9 @@ enum MarkdownStyler {
                 location: box.location + 1, length: delimiterEnd - box.location - 1
             )))
             let rest = NSRange(location: match.range.length, length: local.length - match.range.length)
-            if isDone, rest.length > 0 {
-                storage.addAttributes([
-                    .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                    .foregroundColor: NSColor.secondaryLabelColor,
-                ], range: absolute(rest))
+            if rest.length > 0 {
+                storage.addAttribute(.markdownChecklistText, value: marker.location, range: absolute(rest))
+                if isDone { storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: absolute(rest)) }
             }
             contentStart = match.range.length
             let style = NSMutableParagraphStyle()
