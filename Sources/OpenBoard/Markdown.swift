@@ -666,8 +666,9 @@ final class MarkdownTextView: NSTextView {
             guard glyphs.length > 0 else { return }
             let first = layout.lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil)
             let last = layout.lineFragmentUsedRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
-            let panel = NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y + first.minY - 2,
-                               width: container.size.width, height: last.maxY - first.minY + 4)
+            let padding = MarkdownStyler.quotePadding
+            let panel = NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y + first.minY - padding,
+                               width: container.size.width, height: last.maxY - first.minY + 2 * padding)
             let shape = NSBezierPath(roundedRect: panel, xRadius: 7, yRadius: 7)
             NSColor.systemBlue.withAlphaComponent(0.18).setFill()
             shape.fill()
@@ -1093,6 +1094,8 @@ extension NSAttributedString.Key {
 /// Sets the attributes Live Preview needs: styles everywhere, and hidden characters and symbols on
 /// lines outside `active`.
 enum MarkdownStyler {
+    static let quotePadding: CGFloat = 6
+
     static let bodyFont = NSFont.systemFont(ofSize: NSFont.systemFontSize + 1)
     static let codeFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     static var baseAttributes: [NSAttributedString.Key: Any] {
@@ -1284,7 +1287,8 @@ enum MarkdownStyler {
             style.headIndent = 12
             style.tailIndent = -12
             style.lineSpacing = 5
-            style.paragraphSpacing = 9
+            style.paragraphSpacingBefore = quotePadding
+            style.paragraphSpacing = quotePadding + 4
             storage.addAttribute(.paragraphStyle, value: style, range: line)
             contentStart = match.range.length
         } else if rule.firstMatch(in: raw, range: local) != nil {
