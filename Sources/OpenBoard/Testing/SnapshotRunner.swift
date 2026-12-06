@@ -223,7 +223,7 @@ enum SnapshotRunner {
         precondition(MarkdownBlockCommand.trigger(in: "/h2", selection: NSRange(location: 3, length: 0))?.query == "h2")
         precondition(MarkdownBlockCommand.trigger(in: "  /bullet", selection: NSRange(location: 9, length: 0))?.range == NSRange(location: 2, length: 7))
         precondition(MarkdownBlockCommand.trigger(in: "https://example.com", selection: NSRange(location: 19, length: 0)) == nil)
-        precondition(MarkdownBlockCommand.trigger(in: "hello /h1", selection: NSRange(location: 9, length: 0)) == nil)
+        precondition(MarkdownBlockCommand.trigger(in: "hello /h1", selection: NSRange(location: 9, length: 0))?.range == NSRange(location: 6, length: 3))
         precondition(MarkdownBlockCommand.trigger(in: "/h1", selection: NSRange(location: 0, length: 3)) == nil)
         precondition(MarkdownBlockCommand.matching("h2").map(\.id) == ["h2"])
         precondition(MarkdownBlockCommand.matching("ordered list").contains { $0.id == "number" })
@@ -351,7 +351,7 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(900))
         let saved = model.tasks.first { $0.id == task.id }?.title ?? ""
         log("EDIT ⌘O, typed, Return -> title '\(saved)', sheet open \(window.attachedSheet != nil)")
-        precondition(saved == task.title + " now" && window.attachedSheet == nil)
+        precondition(saved == task.title + " now" && model.taskDraft == nil && model.selectedTaskID == task.id && window.attachedSheet === sheet)
         model.selectedTaskID = nil
         try? await Task.sleep(for: .milliseconds(400))
     }

@@ -73,10 +73,58 @@ struct TaskPanel: View {
 
             TaskDetailView(model: model, task: task)
         }
+        .background(PreviewOutsideClick(close: {
+            guard model.taskDraft == nil else { return }
+            model.selectedTaskID = nil
+        }))
         .onDeleteCommand { confirmsDeletion = true }
         .onExitCommand {
             if showsHistory { showsHistory = false }
             else { model.selectedTaskID = nil }
+        }
+    }
+}
+
+/// A native sheet blocks its parent, so watch for clicks outside the preview before AppKit dispatches them.
+private struct PreviewOutsideClick: NSViewRepresentable {
+    let close: () -> Void
+
+    func makeNSView(context: Context) -> MonitorView {
+        let view = MonitorView()
+        view.close = close
+        return view
+    }
+
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.close = close
+    }
+
+    static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
+        view.stopMonitoring()
+    }
+
+    final class MonitorView: NSView {
+        var close: () -> Void = {}
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, let sheet = window, sheet.attachedSheet == nil,
+                      let parent = sheet.sheetParent, event.window === parent
+                else { return event }
+                let location = parent.convertPoint(toScreen: event.locationInWindow)
+                guard !sheet.frame.contains(location) else { return event }
+                close()
+                return nil
+            }
+        }
+
+        func stopMonitoring() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
         }
     }
 }

@@ -40,16 +40,19 @@ struct MarkdownBlockCommand: Identifiable {
         }
     }
 
-    /// Slash commands start an otherwise empty paragraph, so URLs and prose never open the menu.
+    /// An independent slash can start a command anywhere on a line without matching a URL or path.
     static func trigger(in text: String, selection: NSRange) -> (range: NSRange, query: String)? {
         let source = text as NSString
         guard selection.length == 0, selection.location <= source.length else { return nil }
         let paragraph = source.paragraphRange(for: selection)
         let prefixRange = NSRange(location: paragraph.location, length: selection.location - paragraph.location)
         let prefix = source.substring(with: prefixRange)
-        let trimmed = prefix.drop(while: { $0 == " " || $0 == "\t" })
-        guard trimmed.first == "/", trimmed.count <= 40, !trimmed.dropFirst().contains("/") else { return nil }
-        let location = selection.location - (String(trimmed) as NSString).length
-        return (NSRange(location: location, length: selection.location - location), String(trimmed.dropFirst()))
+        guard let slash = prefix.lastIndex(of: "/"),
+              slash == prefix.startIndex || prefix[prefix.index(before: slash)].isWhitespace
+        else { return nil }
+        let query = prefix[prefix.index(after: slash)...]
+        guard query.utf16.count <= 40 else { return nil }
+        let length = query.utf16.count + 1
+        return (NSRange(location: selection.location - length, length: length), String(query))
     }
 }

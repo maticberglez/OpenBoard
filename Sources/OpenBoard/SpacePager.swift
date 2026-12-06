@@ -192,7 +192,7 @@ final class SpacePager {
             updateLeading()
         }
         let threshold = neighbor == Self.draftID ? Self.newProjectCommitFraction : Self.commitFraction
-        if neighbor != nil, abs(target) > width * threshold, !didGiveFeedback {
+        if neighbor == Self.draftID, abs(target) > width * threshold, !didGiveFeedback {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             didGiveFeedback = true
         }
@@ -221,7 +221,7 @@ final class SpacePager {
         let flicked = abs(velocity) > 4 && abs(offset) > width * flickThreshold && (velocity < 0) == (offset < 0)
         let passed = abs(offset) > width * threshold
         if !cancelled, let target = neighborID, passed || flicked {
-            if !didGiveFeedback {
+            if target == Self.draftID, !didGiveFeedback {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 didGiveFeedback = true
             }

@@ -111,16 +111,6 @@ struct NewTaskSheet: View {
                         draft.pendingAttachments.append(PendingTaskAttachment(id: id, name: name, mimeType: mimeType, data: data))
                         return "openboard-pending://\(id)"
                     },
-                    recentImages: {
-                        let saved = model.tasks.filter { $0.projectId == draft.projectID }.flatMap { task in
-                            (try? model.store.taskAttachments(taskId: task.id)) ?? []
-                        }.sorted { $0.createdAt > $1.createdAt }
-                        let pending = Array(draft.pendingAttachments.suffix(6).reversed())
-                        return pending + saved.prefix(6 - pending.count).compactMap { image in
-                            guard let data = model.attachmentData(id: image.id) else { return nil }
-                            return PendingTaskAttachment(id: image.id, name: image.name, mimeType: image.mimeType, data: data)
-                        }
-                    },
                     checklistColor: NSColor(model.project(withID: draft.projectID).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray)
                 )
                     .frame(minHeight: 290, maxHeight: 490, alignment: .topLeading)
