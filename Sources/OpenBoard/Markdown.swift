@@ -487,15 +487,21 @@ final class MarkdownTextView: NSTextView {
                                     self.imagePicker?.close()
                                     self.insertImageReference(name: image.name, address: address, replacing: range)
                                 } label: {
-                                    if let thumbnail = Self.thumbnail(from: image.data) {
-                                        Image(nsImage: NSImage(cgImage: thumbnail, size: .zero))
-                                            .resizable().scaledToFit().frame(width: 64, height: 54)
-                                    } else {
-                                        Image(systemName: "photo")
+                                    Group {
+                                        if let thumbnail = Self.thumbnail(from: image.data) {
+                                            Image(nsImage: NSImage(cgImage: thumbnail, size: .zero))
+                                                .resizable()
+                                                .scaledToFit()
+                                        } else {
+                                            Image(systemName: "photo")
+                                        }
                                     }
+                                    .frame(width: 128, height: 96)
+                                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .contentShape(RoundedRectangle(cornerRadius: 6))
                                 }
                                 .buttonStyle(.plain)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
                                 .help(image.name)
                                 .accessibilityLabel(image.name)
                             }
@@ -506,7 +512,7 @@ final class MarkdownTextView: NSTextView {
             .padding(16)
             .frame(width: 340)
         )
-        picker.setContentSize(NSSize(width: 340, height: uploads.isEmpty ? 148 : 238))
+        picker.setContentSize(NSSize(width: 340, height: uploads.isEmpty ? 148 : 286))
         picker.setFrameOrigin(NSPoint(x: window.frame.midX - picker.frame.width / 2,
                                       y: window.frame.midY - picker.frame.height / 2))
         picker.orderFront(nil)
