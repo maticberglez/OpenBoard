@@ -284,6 +284,13 @@ enum SnapshotRunner {
         slashView.setSelectedRange(NSRange(location: 2, length: 0))
         slashView.deleteBackward(nil)
         precondition(slashView.string.isEmpty)
+        slashView.string = "Before\n---\nAfter"
+        slashCoordinator.restyle()
+        slashView.insertText("x", replacementRange: NSRange(location: 8, length: 1))
+        precondition(slashView.string == "Before\n---\nAfter")
+        slashView.setSelectedRange(NSRange(location: 11, length: 0))
+        slashView.deleteBackward(nil)
+        precondition(slashView.string == "Before\nAfter")
         editorWindow.makeFirstResponder(nil)
         slashView.undoManager?.removeAllActions(withTarget: slashView)
         slashView.removeFromSuperview()

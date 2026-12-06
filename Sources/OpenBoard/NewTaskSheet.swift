@@ -10,6 +10,7 @@ struct NewTaskSheet: View {
     @ViewState private var draft: TaskDraft
     @ViewState private var createsMore = false
     @ViewState private var titleFocus = UUID()
+    @ViewState private var noteFormatting = NoteFormattingPresentation()
     private func dismiss() { model.taskDraft = nil }
 
     init(model: AppModel, draft: TaskDraft) {
@@ -111,7 +112,8 @@ struct NewTaskSheet: View {
                         draft.pendingAttachments.append(PendingTaskAttachment(id: id, name: name, mimeType: mimeType, data: data))
                         return "openboard-pending://\(id)"
                     },
-                    checklistColor: NSColor(model.project(withID: draft.projectID).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray)
+                    checklistColor: NSColor(model.project(withID: draft.projectID).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray),
+                    formattingPresentation: noteFormatting
                 )
                     .frame(minHeight: 290, maxHeight: 490, alignment: .topLeading)
                     .clipped()
@@ -144,6 +146,11 @@ struct NewTaskSheet: View {
                     .strokeBorder(Color.accentColor.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [7, 4]))
                     .padding(4)
                     .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if let item = noteFormatting.item {
+                item.toolbar.position(item.position)
             }
         }
         .onExitCommand { dismiss() }

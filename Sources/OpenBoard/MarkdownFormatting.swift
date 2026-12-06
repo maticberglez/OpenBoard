@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+@MainActor @Observable
+final class NoteFormattingPresentation {
+    struct Item {
+        let toolbar: NoteFormattingToolbar
+        let frame: CGRect
+        let position: CGPoint
+    }
+
+    var item: Item?
+}
+
 enum NoteTextColor: String, CaseIterable {
     case red, orange, green, blue, purple
 
@@ -20,7 +31,7 @@ enum NoteTextColor: String, CaseIterable {
 }
 
 enum NoteInlineFormat: CaseIterable {
-    case bold, italic, underline, strike, code, subscriptText
+    case bold, italic, underline, strike, code, subscriptText, superscriptText
 
     var title: String {
         switch self {
@@ -30,6 +41,7 @@ enum NoteInlineFormat: CaseIterable {
         case .strike: "Strikethrough"
         case .code: "Inline code"
         case .subscriptText: "Subscript"
+        case .superscriptText: "Superscript"
         }
     }
 
@@ -41,6 +53,7 @@ enum NoteInlineFormat: CaseIterable {
         case .strike: "strikethrough"
         case .code: "chevron.left.forwardslash.chevron.right"
         case .subscriptText: "textformat.subscript"
+        case .superscriptText: "textformat.superscript"
         }
     }
 
@@ -52,11 +65,14 @@ enum NoteInlineFormat: CaseIterable {
         case .strike: ("~~", "~~")
         case .code: ("`", "`")
         case .subscriptText: ("<sub>", "</sub>")
+        case .superscriptText: ("<sup>", "</sup>")
         }
     }
 }
 
 struct NoteFormattingToolbar: View {
+    static let size = CGSize(width: 300, height: 40)
+    @ViewState private var showsColors = false
     let active: Set<NoteInlineFormat>
     let apply: (NoteInlineFormat) -> Void
     let color: (NoteTextColor?) -> Void
@@ -64,30 +80,37 @@ struct NoteFormattingToolbar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(NoteInlineFormat.allCases, id: \.self) { format in
-                tool(format.symbol, format.title, active: active.contains(format)) { apply(format) }
-            }
-            Divider().frame(height: 18).padding(.horizontal, 3)
-            tool("link", "Add link", action: link)
-            Menu {
-                Button("Default") { color(nil) }
+            if showsColors {
+                tool("chevron.left", "Back to formatting") { showsColors = false }
+                tool("circle.slash", "Default text color") { color(nil) }
                 ForEach(NoteTextColor.allCases, id: \.self) { ink in
                     Button { color(ink) } label: {
-                        Label(ink.title, systemImage: "circle.fill")
-                            .foregroundStyle(Color(nsColor: ink.color))
+                        Circle()
+                            .fill(Color(nsColor: ink.color))
+                            .overlay { Circle().strokeBorder(.primary.opacity(0.20)) }
+                            .frame(width: 17, height: 17)
+                            .frame(width: 29, height: 28)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help(ink.title)
+                    .accessibilityLabel(ink.title)
                 }
-            } label: {
-                Image(systemName: "paintpalette").font(.system(size: 14))
+                Spacer(minLength: 0)
+            } else {
+                ForEach(NoteInlineFormat.allCases, id: \.self) { format in
+                    tool(format.symbol, format.title, active: active.contains(format)) { apply(format) }
+                }
+                Divider().frame(height: 18).padding(.horizontal, 3)
+                tool("link", "Add link", action: link)
+                tool("paintpalette", "Text color") { showsColors = true }
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Text color")
-            .accessibilityLabel("Text color")
         }
         .padding(6)
-        .fixedSize()
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.separator) }
+        .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
     }
 
     private func tool(_ symbol: String, _ title: String, active: Bool = false, action: @escaping () -> Void) -> some View {
