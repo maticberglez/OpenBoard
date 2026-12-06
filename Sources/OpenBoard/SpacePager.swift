@@ -241,7 +241,7 @@ final class SpacePager {
         }
     }
 
-    /// Switches the board immediately while the sidebar glides to its next page.
+    /// Starts the sidebar slide before switching the board without a fade.
     private func slide(to target: String, model: AppModel, duration: Double = SpacePager.clickDuration) {
         if anchorID == nil {
             let current = currentID(model: model)
@@ -250,10 +250,14 @@ final class SpacePager {
         pendingTarget = target
         generation += 1
         let sliding = generation
-        if target != Self.draftID { model.destination = .project(target) }
         withAnimation(Self.slide(duration: duration)) {
             offset = -neighborSide * width
             leadingID = target
+        }
+        // Let the sidebar start drawing before loading the destination's lanes and cards.
+        after(0.016, generation: sliding) {
+            guard self.pendingTarget == target, target != Self.draftID else { return }
+            model.destination = .project(target)
         }
         after(duration + 0.02, generation: sliding) {
             self.finishPending(model: model)

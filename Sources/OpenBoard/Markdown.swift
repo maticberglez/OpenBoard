@@ -759,14 +759,16 @@ final class MarkdownTextView: NSTextView {
         guard isEditable, isFocused, !placeholder.isEmpty, selectedRange().length == 0 else { return }
         let source = string as NSString
         let caret = selectedRange()
-        let line = source.substring(with: source.paragraphRange(for: caret))
+        let paragraph = source.paragraphRange(for: caret)
+        let probe = min(paragraph.location, source.length - 1)
+        if probe >= 0, textStorage?.attribute(.markdownCodeBlock, at: probe, effectiveRange: nil) != nil { return }
+        let line = source.substring(with: paragraph)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let headings: [String: CGFloat] = ["#": 22, "##": 18, "###": 16]
         let headingSize = headings[line]
         guard line.isEmpty || headingSize != nil || line == ">" else { return }
         guard let layout = layoutManager, let container = textContainer else { return }
         layout.ensureLayout(for: container)
-        let paragraph = source.paragraphRange(for: caret)
         let fragment: NSRect
         if paragraph.location < source.length {
             let glyph = layout.glyphIndexForCharacter(at: paragraph.location)
@@ -842,7 +844,7 @@ final class MarkdownTextView: NSTextView {
                 showZoom(for: image.image)
                 return
             }
-            if let match = Self.linkPattern.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
+            for match in Self.linkPattern.matches(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
                 let labelRange = NSRange(location: line.location + match.range(at: 1).location, length: match.range(at: 1).length)
                 let glyphs = layout.glyphRange(forCharacterRange: labelRange, actualCharacterRange: nil)
                 let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
@@ -885,7 +887,8 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func resetCursorRects() {
-        super.resetCursorRects()
+        if isEditable { super.resetCursorRects() }
+        else { addCursorRect(visibleRect, cursor: .arrow) }
         for block in codeBlocks { addCursorRect(copyButtonRect(for: block.panel), cursor: .pointingHand) }
         for panel in imagePanels { addCursorRect(panel.rect, cursor: .openHand) }
         guard let storage = textStorage, let layout = layoutManager, let container = textContainer, storage.length > 0 else { return }
@@ -1180,7 +1183,7 @@ enum MarkdownStyler {
         var inFence = false
         var language = ""
         var block = 0
-        text.enumerateSubstrings(in: all, options: [.byParagraphs, .substringNotRequired]) { _, line, _, _ in
+        text.enumerateSubstrings(in: all, options: [.byParagraphs, .substringNotRequired]) { _, line, paragraph, _ in
             let isActive = active.map { NSIntersectionRange($0, line).length > 0 || ($0.length == 0 && $0.location == line.location) } ?? false
             let raw = text.substring(with: line)
             let local = NSRange(location: 0, length: (raw as NSString).length)
@@ -1206,18 +1209,18 @@ enum MarkdownStyler {
                 storage.addAttributes([
                     .font: codeFont, .foregroundColor: NSColor.secondaryLabelColor,
                     .paragraphStyle: codeParagraph, .markdownCodeBlock: block,
-                ], range: line)
+                ], range: paragraph)
                 if !isActive {
                     storage.addAttribute(.markdownHidden, value: true, range: absolute(match.range(at: 1)))
                     // Away from the caret a fence takes little room: a small language label on top, or
                     // just the panel's edge when there's nothing to show.
                     let label = (raw as NSString).substring(from: NSMaxRange(match.range(at: 1))).trimmingCharacters(in: .whitespaces)
-                    storage.addAttributes(label.isEmpty ? fenceGap : fenceLabel, range: line)
+                    storage.addAttributes(label.isEmpty ? fenceGap : fenceLabel, range: paragraph)
                 }
                 return
             }
             if inFence {
-                storage.addAttributes([.font: codeFont, .paragraphStyle: codeParagraph, .markdownCodeBlock: block], range: line)
+                storage.addAttributes([.font: codeFont, .paragraphStyle: codeParagraph, .markdownCodeBlock: block], range: paragraph)
                 for (range, color) in SyntaxHighlighter.colors(for: raw, language: language) {
                     storage.addAttribute(.foregroundColor, value: color, range: absolute(range))
                 }

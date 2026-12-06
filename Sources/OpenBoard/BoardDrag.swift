@@ -57,8 +57,13 @@ final class BoardDrag {
         retarget(model: model)
     }
 
-    func end(_ task: TaskItem, model: AppModel) {
-        guard pointer.task?.id == task.id, pointer.landing == nil, let dragging = model.dragging else { return }
+    func end(_ task: TaskItem, at location: CGPoint? = nil, model: AppModel) {
+        guard pointer.task?.id == task.id, pointer.landing == nil else { return }
+        if let location {
+            pointer.location = location
+            retarget(model: model)
+        }
+        guard let dragging = model.dragging else { return }
         autoScroll?.cancel()
         if let target = dragging.target, let lane = model.lanes.first(where: { $0.id == target.laneID }) {
             let landing = geometry.placeholders[lane.id]?.origin ?? estimatedSlotOrigin(of: target, model: model)
@@ -107,11 +112,15 @@ final class BoardDrag {
     }
 
     private func target(at location: CGPoint, dragging: DraggedTask, model: AppModel) -> DropTarget? {
-        let reach = Board.laneSpacing / 2 + 1
-        guard let lane = model.lanes.first(where: { lane in
-            geometry.lanes[lane.id]?.insetBy(dx: -reach, dy: 0).contains(location) ?? false
-        }), let content = geometry.laneContents[lane.id]
+        let reach = Board.laneSpacing / 2
+        let candidates = model.lanes.compactMap { lane -> (Lane, CGRect)? in
+            guard let frame = geometry.lanes[lane.id],
+                  frame.insetBy(dx: -reach, dy: 0).contains(location) else { return nil }
+            return (lane, frame)
+        }
+        guard let (lane, frame) = candidates.min(by: { abs($0.1.midX - location.x) < abs($1.1.midX - location.x) })
         else { return nil }
+        let content = geometry.laneContents[lane.id] ?? frame
 
         let others = otherCards(in: lane, without: dragging.taskID, model: model)
         let currentSlot = dragging.target?.laneID == lane.id ? dragging.target?.slot : nil

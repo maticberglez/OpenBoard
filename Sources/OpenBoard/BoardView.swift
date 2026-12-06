@@ -287,12 +287,15 @@ private struct BoardCard: View {
             DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))
                 .updating($isPressed) { _, isPressed, _ in isPressed = true }
                 .onChanged { drag.update(task, location: $0.location, start: $0.startLocation, model: model) }
-                .onEnded { _ in drag.end(task, model: model) }
+                .onEnded { drag.end(task, at: $0.location, model: model) }
         )
         .onChange(of: isPressed) {
             guard !isPressed else { return }
             // A gesture cut short ends without onEnded; a normal one has already landed by the next turn.
-            Task { drag.abandon(task, model: model) }
+            Task {
+                await Task.yield()
+                drag.abandon(task, model: model)
+            }
         }
         .contextMenu { TaskMenu(model: model, task: task) }
         .transaction { transaction in
