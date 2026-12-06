@@ -444,11 +444,7 @@ struct GlassDatePicker: View {
                         .labelsHidden()
                 }
                 Divider()
-                DatePicker("Calendar", selection: date, displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                    .labelsHidden()
-                    .controlSize(.large)
-                    .frame(maxWidth: .infinity)
+                MonthCalendar(selection: date) { pick(Day.string(from: $0)) }
                 HStack {
                     Button("Today") { pick(Day.today) }
                     Spacer()
@@ -471,5 +467,66 @@ struct GlassDatePicker: View {
     private func pick(_ newDay: String?) {
         day = newDay
         isPicking = false
+    }
+}
+
+/// A full-width month grid for selecting a single due date.
+private struct MonthCalendar: View {
+    @Binding var selection: Date
+    let choose: (Date) -> Void
+    @ViewState private var displayedMonth = Date()
+    private let calendar = Calendar.current
+
+    var body: some View {
+        let start = calendar.dateInterval(of: .month, for: displayedMonth)?.start ?? displayedMonth
+        let days = calendar.range(of: .day, in: .month, for: start) ?? 1..<2
+        let offset = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
+        VStack(spacing: 8) {
+            HStack {
+                Text(start.formatted(.dateTime.month(.wide).year())).font(.headline)
+                Spacer()
+                monthButton(-1, symbol: "chevron.left", title: "Previous month")
+                monthButton(1, symbol: "chevron.right", title: "Next month")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(calendar.shortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + index) % 7])
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(0..<(offset + days.count), id: \.self) { index in
+                    if index < offset {
+                        Color.clear.frame(height: 40).accessibilityHidden(true)
+                    } else if let date = calendar.date(byAdding: .day, value: index - offset, to: start) {
+                        let selected = calendar.isDate(date, inSameDayAs: selection)
+                        Button { choose(date) } label: {
+                            Text(date.formatted(.dateTime.day()))
+                                .font(.title3)
+                                .foregroundStyle(selected || calendar.isDateInToday(date) ? Color.accentColor : Color.primary)
+                                .frame(width: 40, height: 40)
+                                .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .onAppear { displayedMonth = selection }
+        .onChange(of: selection) { _, date in displayedMonth = date }
+    }
+
+    private func monthButton(_ step: Int, symbol: String, title: String) -> some View {
+        Button {
+            if let date = calendar.date(byAdding: .month, value: step, to: displayedMonth) {
+                displayedMonth = date
+            }
+        } label: {
+            Image(systemName: symbol).frame(width: 24, height: 24)
+        }
+        .glassButton(circle: true)
+        .accessibilityLabel(title)
     }
 }

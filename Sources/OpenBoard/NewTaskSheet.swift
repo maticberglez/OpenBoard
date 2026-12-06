@@ -107,12 +107,9 @@ struct NewTaskSheet: View {
                 HStack {
                     Text("Description").font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("Type / for blocks")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
                 }
                 MarkdownEditor(
-                    text: $draft.notes, placeholder: "Add a description…", onEscape: { dismiss() },
+                    text: $draft.notes, placeholder: "Write, or press / for commands", onEscape: { dismiss() },
                     attachmentData: { id in
                         if let pending = draft.pendingAttachments.first(where: { $0.id == id }) { return pending.data }
                         return model.attachmentData(id: id)
@@ -121,6 +118,16 @@ struct NewTaskSheet: View {
                         let id = UUID().uuidString
                         draft.pendingAttachments.append(PendingTaskAttachment(id: id, name: name, mimeType: mimeType, data: data))
                         return "openboard-pending://\(id)"
+                    },
+                    recentImages: {
+                        let saved = model.tasks.filter { $0.projectId == draft.projectID }.flatMap { task in
+                            (try? model.store.taskAttachments(taskId: task.id)) ?? []
+                        }.sorted { $0.createdAt > $1.createdAt }
+                        let pending = Array(draft.pendingAttachments.suffix(6).reversed())
+                        return pending + saved.prefix(6 - pending.count).compactMap { image in
+                            guard let data = model.attachmentData(id: image.id) else { return nil }
+                            return PendingTaskAttachment(id: image.id, name: image.name, mimeType: image.mimeType, data: data)
+                        }
                     }
                 )
                     .frame(minHeight: 200, maxHeight: 360, alignment: .topLeading)

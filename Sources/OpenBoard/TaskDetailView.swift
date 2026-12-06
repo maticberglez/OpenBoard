@@ -61,8 +61,8 @@ struct TaskDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 10) {
-                GlassGroup {
+            GlassGroup {
+                VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 8) {
                         breadcrumb
                         Text(task.title)
@@ -70,10 +70,8 @@ struct TaskDetailView: View {
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(12)
-                }
+                    Divider()
 
-                GlassGroup {
                     FlowLayout(spacing: 8) {
                         if let lane = lanes.first(where: { $0.id == task.laneId }) {
                             detailChip("Status") { Label(lane.name, systemImage: lane.status.symbol) }
@@ -99,10 +97,8 @@ struct TaskDetailView: View {
                             }
                         }
                     }
-                    .padding(12)
-                }
+                    Divider()
 
-                GlassGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Notes")
                             .font(.subheadline.weight(.semibold))
@@ -125,10 +121,8 @@ struct TaskDetailView: View {
                             )
                         }
                     }
-                    .padding(12)
-                }
+                    Divider()
 
-                GlassGroup {
                     VStack(spacing: 6) {
                         LabeledContent("Created", value: Self.timestamp(task.createdAt))
                         if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
@@ -138,10 +132,10 @@ struct TaskDetailView: View {
                             LabeledContent("Completed", value: Self.timestamp(completedAt))
                         }
                     }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(12)
+                    .font(.body)
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 }
+                .padding(16)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -151,7 +145,8 @@ struct TaskDetailView: View {
 
     private func detailChip<Content: View>(_ property: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 5, content: content)
-            .font(.callout)
+            .font(.body)
+            .foregroundStyle(Color(nsColor: .labelColor))
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(.quaternary.opacity(0.35), in: Capsule())

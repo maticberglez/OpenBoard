@@ -3,9 +3,7 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Notes and descriptions are Markdown, edited the way Obsidian's Live Preview does it: the line with
-/// the caret shows its Markdown characters, every other line (and every line once the editor loses
-/// focus) shows formatted, with the characters hidden.
+/// Notes retain Markdown on disk and show formatted blocks while editing.
 ///
 /// Covered: `#` headings, `-`/`*`/`+` bullets, numbered lists, `- [ ]` and `- [x]` checklists, `>`
 /// quotes, fenced code, `---` rules, and inline **bold**, *italic*, `code`, ~~strikethrough~~, and
@@ -19,6 +17,7 @@ struct MarkdownEditor: NSViewRepresentable {
     var onEscape: () -> Void = {}
     var attachmentData: (String) -> Data? = { _ in nil }
     var onDropImage: ((Data, String, String) -> String?)?
+    var recentImages: () -> [PendingTaskAttachment] = { [] }
     var isEditable = true
     var onChecklistToggle: ((String) -> Void)?
 
@@ -54,6 +53,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.onEscape = onEscape
         view.attachmentData = attachmentData
         view.onDropImage = onDropImage
+        view.recentImages = recentImages
         view.onChecklistToggle = onChecklistToggle
         view.string = text
         view.typingAttributes = MarkdownStyler.baseAttributes
@@ -61,7 +61,7 @@ struct MarkdownEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = false
+        scroll.hasVerticalScroller = isEditable
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         context.coordinator.view = view
@@ -77,7 +77,10 @@ struct MarkdownEditor: NSViewRepresentable {
         container.size = NSSize(width: width - view.textContainerInset.width * 2, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let height = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
-        return CGSize(width: width, height: ceil(height))
+        if abs(view.frame.height - ceil(height)) > 1 {
+            view.setFrameSize(NSSize(width: width, height: ceil(height)))
+        }
+        return CGSize(width: width, height: isEditable ? max(200, min(360, ceil(height))) : ceil(height))
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -88,6 +91,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.onEscape = onEscape
         view.attachmentData = attachmentData
         view.onDropImage = onDropImage
+        view.recentImages = recentImages
         view.onChecklistToggle = onChecklistToggle
         if view.string != text {
             let selection = view.selectedRanges
@@ -136,7 +140,7 @@ struct MarkdownEditor: NSViewRepresentable {
         func restyle() {
             guard let view, let storage = view.textStorage else { return }
             activeRange = currentActiveRange(view)
-            MarkdownStyler.style(storage, active: activeRange)
+            MarkdownStyler.style(storage, active: nil)
             if let layout = view.layoutManager {
                 let all = NSRange(location: 0, length: storage.length)
                 layout.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
@@ -344,15 +348,16 @@ final class MarkdownTextView: NSTextView {
         for match in matches {
             let address = source.substring(with: match.range(at: 2))
             if let image = imageCache[address] {
-                let active = isFocused && NSIntersectionRange(source.paragraphRange(for: selectedRange()), match.range).length > 0
-                guard !active else { continue }
-                let width = max(1, min(bounds.width, image.size.width))
-                let height = min(320, width * image.size.height / max(1, image.size.width))
                 let paragraph = NSMutableParagraphStyle()
-                paragraph.minimumLineHeight = height + 12
-                paragraph.maximumLineHeight = height + 12
-                storage.addAttributes([.markdownHidden: true, .paragraphStyle: paragraph,
-                                       .markdownImage: image], range: match.range)
+                // Reserve the same height at every width, including before the view is laid out.
+                let reservedHeight = min(320, max(1, image.size.height)) + 12
+                paragraph.minimumLineHeight = reservedHeight
+                paragraph.maximumLineHeight = reservedHeight
+                let block = source.paragraphRange(for: match.range)
+                storage.addAttribute(.paragraphStyle, value: paragraph, range: block)
+                storage.addAttributes([.foregroundColor: NSColor.clear, .markdownImage: image], range: NSRange(location: match.range.location, length: 1))
+                storage.addAttribute(.markdownHidden, value: true,
+                                     range: NSRange(location: match.range.location + 1, length: match.range.length - 1))
             } else if address.hasPrefix("openboard-attachment://") || address.hasPrefix("openboard-pending://") {
                 let id = String(address.split(separator: "/").last ?? "")
                 attemptedImages.insert(address)
@@ -409,6 +414,7 @@ final class MarkdownTextView: NSTextView {
         } catch { return nil }
     }
 
+    var recentImages: () -> [PendingTaskAttachment] = { [] }
     private var imagePicker: NSPopover?
     private var imageInsertionRange: NSRange?
 
@@ -419,14 +425,48 @@ final class MarkdownTextView: NSTextView {
         picker.animates = true
         imageInsertionRange = range
         imagePicker = picker
+        let uploads = recentImages()
         picker.contentViewController = NSHostingController(rootView:
-            VStack(alignment: .leading, spacing: 10) {
-                Button("Choose Image…") { [weak self] in self?.chooseImage() }
-                    .glassButton()
-                Text("Or drop an image into the notes.")
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Choose an image").font(.headline)
+                Button { [weak self] in self?.chooseImage() } label: {
+                    Label("Drop an image or choose a file…", systemImage: "photo.badge.plus")
+                        .frame(maxWidth: .infinity, minHeight: 65)
+                }
+                .glassButton()
+                .onDrop(of: [.fileURL], delegate: ImageFileDrop { [weak self] url in
+                    guard let self, self.insertImage(url, replacing: range) else { return }
+                    self.imagePicker?.close()
+                })
+                if !uploads.isEmpty {
+                    Divider()
+                    Text("Recent uploads").foregroundStyle(.secondary)
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(uploads) { image in
+                                Button { [weak self] in
+                                    guard let self,
+                                          let address = self.onDropImage?(image.data, image.name, image.mimeType) else { return }
+                                    self.imagePicker?.close()
+                                    self.insertImageReference(name: image.name, address: address, replacing: range)
+                                } label: {
+                                    if let thumbnail = Self.thumbnail(from: image.data) {
+                                        Image(nsImage: NSImage(cgImage: thumbnail, size: .zero))
+                                            .resizable().scaledToFit().frame(width: 64, height: 54)
+                                    } else {
+                                        Image(systemName: "photo")
+                                    }
+                                }
+                                .glassButton()
+                                .help(image.name)
+                                .accessibilityLabel(image.name)
+                            }
+                        }
+                    }
+                }
             }
-            .padding(14)
+            .padding(16)
+            .frame(width: 340)
         )
         let caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
         picker.show(relativeTo: convert(window.convertFromScreen(caret), from: nil), of: self, preferredEdge: .minY)
@@ -470,18 +510,22 @@ final class MarkdownTextView: NSTextView {
               let mime = CGImageSourceGetType(imageSource).flatMap({ UTType($0 as String)?.preferredMIMEType }),
               let address = onDropImage(data, url.lastPathComponent, mime)
         else { return false }
-        let label = url.deletingPathExtension().lastPathComponent
+        insertImageReference(name: url.lastPathComponent, address: address, replacing: selection)
+        return true
+    }
+
+    private func insertImageReference(name: String, address: String, replacing selection: NSRange) {
+        let label = (name as NSString).deletingPathExtension
             .replacingOccurrences(of: "[", with: "")
             .replacingOccurrences(of: "]", with: "")
         let source = string as NSString
         let before = selection.location > 0 ? source.substring(with: NSRange(location: selection.location - 1, length: 1)) : "\n"
         let afterLocation = NSMaxRange(selection)
-        let after = afterLocation < source.length ? source.substring(with: NSRange(location: afterLocation, length: 1)) : "\n"
+        let after = afterLocation < source.length ? source.substring(with: NSRange(location: afterLocation, length: 1)) : ""
         let insertion = "\(before == "\n" ? "" : "\n")![\(label)](\(address))\(after == "\n" ? "" : "\n")"
         let start = selection.location
         insertText(insertion, replacementRange: selection)
         setSelectedRange(NSRange(location: start + (insertion as NSString).length, length: 0))
-        return true
     }
 
     private static func droppedImageURL(from pasteboard: NSPasteboard) -> URL? {
@@ -808,12 +852,25 @@ final class MarkdownTextView: NSTextView {
                 image.draw(in: NSRect(x: button.midX - size.width / 2, y: button.midY - size.height / 2, width: size.width, height: size.height))
             }
         }
-        guard string.isEmpty, !placeholder.isEmpty else { return }
+        guard isEditable, !placeholder.isEmpty else { return }
+        let source = string as NSString
+        let caret = selectedRange()
+        let line = source.substring(with: source.paragraphRange(for: caret))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let headings: [String: CGFloat] = ["#": 22, "##": 18, "###": 16]
+        let headingSize = headings[line]
+        let emptyBlocks = ["-", "*", "+", ">", "1.", "- [ ]", "- [x]"]
+        guard line.isEmpty || headingSize != nil || emptyBlocks.contains(line) else { return }
+        guard let window else { return }
+        let caretRect = firstRect(forCharacterRange: caret, actualRange: nil)
+        let origin = string.isEmpty ? NSPoint(x: textContainerOrigin.x, y: textContainerOrigin.y)
+            : convert(window.convertFromScreen(caretRect), from: nil).origin
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: MarkdownStyler.bodyFont,
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .font: headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont,
+            .foregroundColor: NSColor.placeholderTextColor,
         ]
-        (placeholder as NSString).draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height), withAttributes: attributes)
+        ((headingSize == nil ? placeholder : "Heading") as NSString).draw(at: origin, withAttributes: attributes)
+
     }
 }
 
@@ -1309,5 +1366,18 @@ enum SyntaxHighlighter {
             for match in htmlComment.matches(in: line, range: all) { colors.append((match.range, .secondaryLabelColor)) }
         }
         return colors
+    }
+}
+
+private struct ImageFileDrop: DropDelegate {
+    let insert: @MainActor (URL) -> Void
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [UTType.fileURL]).first else { return false }
+        _ = provider.loadObject(ofClass: NSURL.self) { object, _ in
+            guard let url = object as? URL else { return }
+            Task { @MainActor in insert(url) }
+        }
+        return true
     }
 }
