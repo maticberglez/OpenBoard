@@ -227,6 +227,7 @@ enum SnapshotRunner {
         precondition(MarkdownBlockCommand.trigger(in: "/h1", selection: NSRange(location: 0, length: 3)) == nil)
         precondition(MarkdownBlockCommand.matching("h2").map(\.id) == ["h2"])
         precondition(MarkdownBlockCommand.matching("ordered list").contains { $0.id == "number" })
+        precondition(MarkdownBlockCommand.matching("link").isEmpty)
         for command in MarkdownBlockCommand.all {
             if let range = command.selection { precondition(NSMaxRange(range) <= (command.insertion as NSString).length) }
         }
@@ -237,6 +238,16 @@ enum SnapshotRunner {
         let hiddenTicks = (0..<sample.length).filter { sample.attribute(.markdownHidden, at: $0, effectiveRange: nil) != nil }.count
         let wordFont = sample.attribute(.font, at: 3, effectiveRange: nil) as? NSFont
         log("MARKDOWN ```java``` -> hidden backticks \(hiddenTicks), word in code type \(wordFont?.isFixedPitch == true)")
+        let formatted = NSTextStorage(string: #"<u>under</u> <sub>down</sub> <span style="color: green">ink</span>"#)
+        MarkdownStyler.style(formatted, active: nil)
+        let formattedText = formatted.string as NSString
+        let under = formattedText.range(of: "under").location
+        let down = formattedText.range(of: "down").location
+        let ink = formattedText.range(of: "ink").location
+        precondition(formatted.attribute(.markdownHidden, at: 0, effectiveRange: nil) != nil)
+        precondition(formatted.attribute(.underlineStyle, at: under, effectiveRange: nil) as? Int == NSUnderlineStyle.single.rawValue)
+        precondition(formatted.attribute(.baselineOffset, at: down, effectiveRange: nil) as? Int == -3)
+        precondition(formatted.attribute(.foregroundColor, at: ink, effectiveRange: nil) as? NSColor == .systemGreen)
         for (mode, appearance) in modes {
             setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(500))
@@ -269,6 +280,10 @@ enum SnapshotRunner {
         }
         log("MARKDOWN slash menu opened \(menuOpened), /h2 + Return inserted heading \(slashView.string == "## ")")
         precondition(menuOpened && slashView.string == "## ")
+        slashView.string = "> "
+        slashView.setSelectedRange(NSRange(location: 2, length: 0))
+        slashView.deleteBackward(nil)
+        precondition(slashView.string.isEmpty)
         editorWindow.makeFirstResponder(nil)
         slashView.undoManager?.removeAllActions(withTarget: slashView)
         slashView.removeFromSuperview()

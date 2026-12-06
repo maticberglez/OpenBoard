@@ -15,6 +15,7 @@ final class SpacePager {
     private(set) var leadingID: String?
     /// The project the pages are anchored on during a slide, while the model may already show the target.
     private(set) var anchorID: String?
+    private(set) var crossfadesPages = false
     @ObservationIgnored var width: CGFloat = 250
     /// The page after the last project: a "+" page, or the New Project form once it is open.
     static let draftID = "new-project"
@@ -73,8 +74,9 @@ final class SpacePager {
         withoutAnimation {
             setNeighbor(targetID, side: forward ? 1 : -1)
             offset = 0
+            crossfadesPages = targetID != Self.draftID && currentID != Self.draftID
         }
-        slide(to: targetID, model: model, duration: targetID == Self.draftID ? Self.clickDuration : 0.20)
+        slide(to: targetID, model: model, duration: targetID == Self.draftID ? Self.clickDuration : 0.16)
     }
 
     /// The project before or after the current one, if there is one.
@@ -251,7 +253,9 @@ final class SpacePager {
             offset = -neighborSide * width
             leadingID = target
         }
-        if target != Self.draftID {
+        if crossfadesPages {
+            model.destination = .project(target)
+        } else if target != Self.draftID {
             after(duration * 0.26, generation: sliding) {
                 guard self.pendingTarget == target else { return }
                 model.destination = .project(target)
@@ -284,6 +288,7 @@ final class SpacePager {
             model.landPager(on: target)
             anchorID = target == Self.draftID && model.projectDraft == nil ? target : nil
             offset = 0
+            crossfadesPages = false
             setNeighbor(nil, side: neighborSide)
             leadingID = nil
         }

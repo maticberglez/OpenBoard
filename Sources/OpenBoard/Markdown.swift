@@ -125,16 +125,26 @@ struct MarkdownEditor: NSViewRepresentable {
             parent.text = view.string
             restyle()
             view.updateBlockMenu()
+            if view.selectedRange().length == 0 { view.closeFormattingToolbar() }
         }
 
         func textView(_ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange,
                       toCharacterRange new: NSRange) -> NSRange {
             guard textView.isEditable, let storage = textView.textStorage else { return new }
             let source = storage.string as NSString
-            func visibleInsertion(at position: Int) -> Int {
+            func visibleInsertion(at position: Int, backward: Bool = false) -> Int {
+                var position = position
+                while position < source.length {
+                    let line = source.paragraphRange(for: NSRange(location: position, length: 0))
+                    let isHiddenBlockLine = storage.attribute(.markdownImageBlock, at: line.location, effectiveRange: nil) != nil
+                        || storage.attribute(.markdownFence, at: line.location, effectiveRange: nil) != nil
+                    guard isHiddenBlockLine else { break }
+                    if backward, line.location > 0 { position = line.location - 1 }
+                    else if backward { return old.location }
+                    else { position = NSMaxRange(line) }
+                }
                 guard position < source.length else { return position }
                 let line = source.paragraphRange(for: NSRange(location: position, length: 0))
-                if storage.attribute(.markdownImageBlock, at: line.location, effectiveRange: nil) != nil { return NSMaxRange(line) }
                 guard storage.attribute(.markdownCodeBlock, at: line.location, effectiveRange: nil) == nil,
                       let marker = MarkdownTextView.blockPrefix(in: source.substring(with: line)) else { return position }
                 return max(position, line.location + marker.length)
@@ -145,15 +155,7 @@ struct MarkdownEditor: NSViewRepresentable {
                 let end = visibleInsertion(at: NSMaxRange(new))
                 return NSRange(location: start, length: max(0, end - start))
             }
-            guard new.location < storage.length,
-                  let opening = storage.attribute(.markdownFence, at: new.location, effectiveRange: nil) as? Bool
-            else { return NSRange(location: visibleInsertion(at: new.location), length: 0) }
-            let line = source.paragraphRange(for: new)
-            let next = NSMaxRange(line)
-            let previous = max(0, line.location - 1)
-            if opening { return NSRange(location: next, length: 0) }
-            if new.location > old.location, next < source.length { return NSRange(location: next, length: 0) }
-            return NSRange(location: previous, length: 0)
+            return NSRange(location: visibleInsertion(at: new.location, backward: new.location < old.location), length: 0)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -161,6 +163,7 @@ struct MarkdownEditor: NSViewRepresentable {
             if currentActiveRange(view) != activeRange { restyle() }
             view.needsDisplay = true
             view.updateBlockMenu()
+            if NSEvent.pressedMouseButtons & 1 == 0 { view.updateFormattingToolbar() }
         }
 
         func focusChanged(_ isFocused: Bool) {
@@ -266,7 +269,8 @@ final class MarkdownTextView: NSTextView {
     private var dismissedSlash: Int?
     private var linkPopover: NSPopover?
     private var linkRange: NSRange?
-    private var zoomPanel: ImageZoomPanel?
+    private var formattingPopover: NSPopover?
+    private weak var zoomOverlay: ImageZoomOverlay?
     private static let linkPattern = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
 
     func updateBlockMenu() {
@@ -297,11 +301,11 @@ final class MarkdownTextView: NSTextView {
         } else {
             popover.contentViewController = NSHostingController(rootView: content)
         }
-        popover.contentSize = NSSize(width: 260, height: min(350, CGFloat(max(1, blockCommands.count)) * 34 + 64))
+        popover.contentSize = NSSize(width: 260, height: min(350, CGFloat(max(1, blockCommands.count)) * 34 + 51))
         blockPopover = popover
         guard !popover.isShown else { return }
         guard let range = blockRange, let anchor = blockAnchor(at: range.location) else { return }
-        popover.show(relativeTo: anchor, of: self, preferredEdge: isFlipped ? .maxY : .minY)
+        popover.show(relativeTo: popoverAnchor(anchor, width: 260), of: self, preferredEdge: isFlipped ? .maxY : .minY)
         // The text view keeps the keyboard while the list responds to arrows and Return.
         window.makeFirstResponder(self)
     }
@@ -318,15 +322,18 @@ final class MarkdownTextView: NSTextView {
                       width: max(glyph.width, 1), height: 1)
     }
 
+    private func popoverAnchor(_ anchor: NSRect, width: CGFloat) -> NSRect {
+        let frame = visibleRect
+        let halfWidth = min(frame.width / 2, width / 2 + 8)
+        let center = anchor.midX.clamped(to: (frame.minX + halfWidth)...(frame.maxX - halfWidth))
+        return NSRect(x: center - 0.5, y: anchor.minY, width: 1, height: anchor.height)
+    }
+
     private func insertBlock(_ command: MarkdownBlockCommand) {
         guard let range = blockRange else { return }
         closeBlockMenu()
         if command.id == "image", onDropImage != nil {
             showImagePicker(replacing: range)
-            return
-        }
-        if command.id == "link", let anchor = blockAnchor(at: range.location) {
-            showLinkPopover(range: range, label: "", url: "", anchor: anchor, inserting: true)
             return
         }
         let source = string as NSString
@@ -354,7 +361,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode != 51, selectedImage != nil { selectedImage = nil; needsDisplay = true }
+        if event.keyCode != 51 { selectImage(nil) }
         if blockPopover?.isShown == true {
             switch event.keyCode {
             case 125, 126:
@@ -372,11 +379,14 @@ final class MarkdownTextView: NSTextView {
             default: break
             }
         }
-        if imagePicker?.isVisible == true {
+        if imagePicker?.isShown == true {
             closeImagePicker()
             if event.keyCode == 53 { return }
         }
-        if linkPopover?.isShown == true, event.keyCode == 53 { closeLinkPopover(); return }
+        if event.keyCode == 53 {
+            if linkPopover?.isShown == true { closeLinkPopover(); return }
+            if formattingPopover?.isShown == true { closeFormattingToolbar(); return }
+        }
         if !isEditable {
             if event.keyCode == 53 { onEscape(); return }
             super.keyDown(with: event)
@@ -401,7 +411,9 @@ final class MarkdownTextView: NSTextView {
         if newWindow == nil {
             closeBlockMenu()
             closeLinkPopover()
+            closeFormattingToolbar()
             closeImagePicker()
+            zoomOverlay?.removeFromSuperview()
             imageTasks.values.forEach { $0.cancel() }
             attemptedImages.subtract(imageTasks.keys)
             imageTasks.removeAll()
@@ -414,6 +426,8 @@ final class MarkdownTextView: NSTextView {
     private var attemptedImages = Set<String>()
     private var imagePanels: [(rect: NSRect, image: NSImage, block: NSRange)] = []
     private var selectedImage: NSRange?
+    private var hoveredImage: Int?
+    private var resizingImage = false
     private var imageResize: (block: NSRange, startX: CGFloat, initialWidth: CGFloat, direction: CGFloat, width: CGFloat)?
     private static let imageWidthPattern = try! NSRegularExpression(pattern: #"\|width=([0-9]+)$"#)
     private static let incompleteAttachmentPattern = try! NSRegularExpression(
@@ -523,31 +537,22 @@ final class MarkdownTextView: NSTextView {
         } catch { return nil }
     }
 
-    private var imagePicker: NSPanel?
+    private var imagePicker: NSPopover?
     private var imageInsertionRange: NSRange?
 
     private func closeImagePicker() {
         guard let picker = imagePicker else { return }
-        picker.parent?.removeChildWindow(picker)
-        picker.close()
+        picker.performClose(nil)
         imagePicker = nil
         imageInsertionRange = nil
     }
 
     private func showImagePicker(replacing range: NSRange) {
-        guard let window else { return }
+        guard let window, let anchor = blockAnchor(at: range.location) else { return }
         closeImagePicker()
-        let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
-        picker.titleVisibility = .hidden
-        picker.titlebarAppearsTransparent = true
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            picker.standardWindowButton(button)?.isHidden = true
-        }
-        picker.animationBehavior = .utilityWindow
-        picker.isReleasedWhenClosed = false
-        picker.hidesOnDeactivate = false
-        picker.becomesKeyOnlyIfNeeded = true
-        picker.isFloatingPanel = true
+        let picker = NSPopover()
+        picker.behavior = .applicationDefined
+        picker.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         imageInsertionRange = range
         imagePicker = picker
         picker.contentViewController = NSHostingController(rootView:
@@ -561,25 +566,16 @@ final class MarkdownTextView: NSTextView {
                         .accessibilityLabel("Close image chooser")
                 }
                 Button { [weak self] in self?.chooseImage() } label: {
-                    Label("Choose Image in Finder…", systemImage: "photo.badge.plus")
+                    Label("Upload file", systemImage: "photo.badge.plus")
                 }
                 .glassButton()
             }
             .padding(16)
-            .frame(width: 340)
+            .frame(width: 260)
         )
-        picker.setContentSize(NSSize(width: 340, height: 92))
-        picker.setFrameOrigin(NSPoint(x: window.frame.midX - picker.frame.width / 2,
-                                      y: window.frame.midY - picker.frame.height / 2))
-        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animate { picker.alphaValue = 0 }
-        window.addChildWindow(picker, ordered: .above)
-        if animate {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                picker.animator().alphaValue = 1
-            }
-        }
+        picker.contentSize = NSSize(width: 260, height: 92)
+        picker.show(relativeTo: popoverAnchor(anchor, width: 260), of: self, preferredEdge: isFlipped ? .maxY : .minY)
+        window.makeFirstResponder(self)
     }
 
     private func chooseImage() {
@@ -738,11 +734,15 @@ final class MarkdownTextView: NSTextView {
                 checklistColor.withAlphaComponent(0.28).setFill()
                 NSBezierPath(rect: panel.rect).fill()
             }
-            if isEditable {
+            if isEditable, hoveredImage == panel.block.location || imageResize?.block.location == panel.block.location {
                 for edge in [-1, 1] {
                     let handle = resizeHandle(in: panel.rect, edge: edge)
-                    NSColor.black.withAlphaComponent(0.55).setFill()
-                    NSBezierPath(roundedRect: handle, xRadius: 3, yRadius: 3).fill()
+                    let shape = NSBezierPath(roundedRect: handle, xRadius: 4, yRadius: 4)
+                    NSColor.black.withAlphaComponent(0.62).setFill()
+                    shape.fill()
+                    NSColor.white.withAlphaComponent(0.92).setStroke()
+                    shape.lineWidth = 1.5
+                    shape.stroke()
                     NSColor.white.withAlphaComponent(0.88).setFill()
                     NSBezierPath(roundedRect: handle.insetBy(dx: 2, dy: 2), xRadius: 2, yRadius: 2).fill()
                 }
@@ -914,7 +914,10 @@ final class MarkdownTextView: NSTextView {
         let source = string as NSString
         if let block = selectedImage {
             selectedImage = nil
-            if NSMaxRange(block) <= source.length { insertText("", replacementRange: block) }
+            if NSMaxRange(block) <= source.length,
+               textStorage?.attribute(.markdownImageBlock, at: block.location, effectiveRange: nil) != nil {
+                insertText("", replacementRange: block)
+            }
             needsDisplay = true
             return
         }
@@ -929,6 +932,10 @@ final class MarkdownTextView: NSTextView {
         }
         let paragraph = source.paragraphRange(for: selection)
         let raw = source.substring(with: paragraph)
+        if selection.length == 0, let block = emptyBlock(at: selection.location, paragraph: paragraph, raw: raw) {
+            insertText("", replacementRange: block)
+            return
+        }
         guard selection.length == 0, let marker = Self.blockPrefix(in: raw),
               selection.location <= paragraph.location + marker.length,
               textStorage?.attribute(.markdownCodeBlock, at: paragraph.location, effectiveRange: nil) == nil
@@ -949,6 +956,28 @@ final class MarkdownTextView: NSTextView {
             insertText("", replacementRange: NSRange(location: join, length: paragraph.location + marker.length - join))
             setSelectedRange(NSRange(location: join, length: 0))
         }
+    }
+
+    private func emptyBlock(at position: Int, paragraph: NSRange, raw: String) -> NSRange? {
+        if let block = codeBlockRange(at: position),
+           textStorage?.attribute(.markdownFence, at: position, effectiveRange: nil) == nil {
+            let source = string as NSString
+            let opening = source.paragraphRange(for: NSRange(location: block.location, length: 0))
+            let closing = source.paragraphRange(for: NSRange(location: NSMaxRange(block) - 1, length: 0))
+            if closing.location >= NSMaxRange(opening),
+               textStorage?.attribute(.markdownFence, at: closing.location, effectiveRange: nil) as? Bool == false,
+               source.substring(with: NSRange(location: NSMaxRange(opening), length: closing.location - NSMaxRange(opening)))
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return block
+            }
+            return nil
+        }
+        let marker = Self.blockPrefix(in: raw)
+            ?? raw.range(of: #"^[ \t]*(?:[-*+]\s+\[[ xX]\]|[-*+]|\d+[.)])[ \t]*"#, options: .regularExpression).map { NSRange($0, in: raw) }
+        guard let marker, marker.length > 0,
+              (raw as NSString).substring(from: NSMaxRange(marker)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return paragraph
     }
 
     override func deleteForward(_ sender: Any?) {
@@ -1125,19 +1154,50 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func resizeHandle(in rect: NSRect, edge: Int) -> NSRect {
-        NSRect(x: edge < 0 ? rect.minX + 5 : rect.maxX - 11, y: rect.midY - 14, width: 6, height: 28)
+        let height = min(36, max(8, rect.height - 8))
+        return NSRect(x: edge < 0 ? rect.minX + 6 : rect.maxX - 14, y: rect.midY - height / 2, width: 8, height: height)
+    }
+
+    private func selectImage(_ block: NSRange?) {
+        guard selectedImage != block else { return }
+        selectedImage = block
+        needsDisplay = true
+    }
+
+    private func keepImageInView(_ change: () -> Void) {
+        let scroll = enclosingScrollView
+        let origin = scroll?.contentView.bounds.origin
+        resizingImage = true
+        defer { resizingImage = false }
+        change()
+        guard let scroll, let origin, let layout = layoutManager, let container = textContainer else { return }
+        layout.ensureLayout(for: container)
+        let height = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY) + textContainerInset.height * 2
+        setFrameSize(NSSize(width: frame.width, height: max(ceil(height), scroll.contentSize.height)))
+        scroll.contentView.scroll(to: origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    override func scrollRangeToVisible(_ range: NSRange) {
+        if !resizingImage { super.scrollRangeToVisible(range) }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard var resize = imageResize else { super.mouseDragged(with: event); return }
         let x = convert(event.locationInWindow, from: nil).x
         resize.width = min(max(48, textContainer?.size.width ?? 740), max(48, resize.initialWidth + (x - resize.startX) * resize.direction))
-        imageResize = resize
-        coordinator?.restyle()
+        keepImageInView {
+            imageResize = resize
+            coordinator?.restyle()
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let resize = imageResize else { super.mouseUp(with: event); return }
+        guard let resize = imageResize else {
+            super.mouseUp(with: event)
+            updateFormattingToolbar()
+            return
+        }
         imageResize = nil
         let source = string as NSString
         let raw = source.substring(with: resize.block).trimmingCharacters(in: .newlines)
@@ -1148,17 +1208,36 @@ final class MarkdownTextView: NSTextView {
         let plainLabel = Self.imageWidthPattern.stringByReplacingMatches(in: label, range: NSRange(location: 0, length: label.utf16.count), withTemplate: "")
         let selection = selectedRange()
         let replacement = plainLabel + "|width=\(Int(resize.width.rounded()))"
-        insertText(replacement, replacementRange: NSRange(location: resize.block.location + labelRange.location, length: labelRange.length))
-        let shift = replacement.utf16.count - labelRange.length
-        let caret = selection.location >= NSMaxRange(resize.block) ? selection.location + shift : selection.location
-        setSelectedRange(NSRange(location: max(0, min(caret, (string as NSString).length)), length: 0))
-        coordinator?.restyle()
+        keepImageInView {
+            let shift = replacement.utf16.count - labelRange.length
+            insertText(replacement, replacementRange: NSRange(location: resize.block.location + labelRange.location, length: labelRange.length))
+            let caret = selection.location >= NSMaxRange(resize.block) ? selection.location + shift : selection.location
+            setSelectedRange(NSRange(location: max(0, min(caret, (string as NSString).length)), length: 0))
+            if selectedImage?.location == resize.block.location {
+                selectImage(NSRange(location: resize.block.location, length: resize.block.length + shift))
+            }
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
-        selectedImage = nil
-        needsDisplay = true
+        closeFormattingToolbar()
         let point = convert(event.locationInWindow, from: nil)
+        updatePointer(at: point)
+        if let image = imagePanels.first(where: { $0.rect.contains(point) }) {
+            if isEditable, let edge = [-1, 1].first(where: { resizeHandle(in: image.rect, edge: $0).insetBy(dx: -3, dy: -4).contains(point) }) {
+                imageResize = (image.block, point.x, image.rect.width, CGFloat(edge), image.rect.width)
+                NSCursor.resizeLeftRight.set()
+                return
+            }
+            if isEditable {
+                window?.makeFirstResponder(self)
+                setSelectedRange(NSRange(location: NSMaxRange(image.block), length: 0))
+            }
+            selectImage(image.block)
+            if event.clickCount == 2 { showZoom(for: image.image) }
+            return
+        }
+        selectImage(nil)
         if let layout = layoutManager, let container = textContainer, !string.isEmpty {
             let location = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
             let glyph = layout.glyphIndex(for: location, in: container)
@@ -1166,15 +1245,6 @@ final class MarkdownTextView: NSTextView {
             let source = string as NSString
             let line = source.paragraphRange(for: NSRange(location: min(character, source.length), length: 0))
             let raw = source.substring(with: line)
-            if let image = imagePanels.first(where: { $0.rect.contains(point) }) {
-                if isEditable, let edge = [-1, 1].first(where: { resizeHandle(in: image.rect, edge: $0).insetBy(dx: -3, dy: -4).contains(point) }) {
-                    imageResize = (image.block, point.x, image.rect.width, CGFloat(edge), image.rect.width)
-                    NSCursor.resizeLeftRight.set()
-                    return
-                }
-                showZoom(for: image.image)
-                return
-            }
             for match in Self.linkPattern.matches(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
                 let labelRange = NSRange(location: line.location + match.range(at: 1).location, length: match.range(at: 1).length)
                 let glyphs = layout.glyphRange(forCharacterRange: labelRange, actualCharacterRange: nil)
@@ -1221,7 +1291,10 @@ final class MarkdownTextView: NSTextView {
             }
             return
         }
-        if isEditable { super.mouseDown(with: event) }
+        if isEditable {
+            super.mouseDown(with: event)
+            updateFormattingToolbar()
+        }
     }
 
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
@@ -1234,7 +1307,7 @@ final class MarkdownTextView: NSTextView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let pointerTracking { removeTrackingArea(pointerTracking) }
-        let tracking = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .cursorUpdate, .mouseMoved],
+        let tracking = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .cursorUpdate, .mouseMoved, .mouseEnteredAndExited],
                                       owner: self, userInfo: nil)
         addTrackingArea(tracking)
         pointerTracking = tracking
@@ -1248,12 +1321,23 @@ final class MarkdownTextView: NSTextView {
         updatePointer(at: convert(event.locationInWindow, from: nil))
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        updatePointer(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredImage != nil { hoveredImage = nil; needsDisplay = true }
+    }
+
     private func updatePointer(at point: NSPoint) {
-        if isEditable, imagePanels.contains(where: { panel in
-            [-1, 1].contains { resizeHandle(in: panel.rect, edge: $0).insetBy(dx: -3, dy: -4).contains(point) }
-        }) { NSCursor.resizeLeftRight.set() }
+        let image = imagePanels.first(where: { $0.rect.contains(point) })
+        if hoveredImage != image?.block.location { hoveredImage = image?.block.location; needsDisplay = true }
+        if isEditable, let image,
+           [-1, 1].contains(where: { resizeHandle(in: image.rect, edge: $0).insetBy(dx: -3, dy: -4).contains(point) }) {
+            NSCursor.resizeLeftRight.set()
+        }
         else if actionRects().contains(where: { $0.contains(point) }) { NSCursor.pointingHand.set() }
-        else if imagePanels.contains(where: { $0.rect.contains(point) }) { NSCursor.pointingHand.set() }
+        else if image != nil { NSCursor.pointingHand.set() }
         else { (isEditable ? NSCursor.iBeam : NSCursor.arrow).set() }
     }
 
@@ -1370,6 +1454,138 @@ final class MarkdownTextView: NSTextView {
         indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
     }
 
+    private func selectionAnchor(_ range: NSRange) -> NSRect? {
+        guard let layout = layoutManager, let container = textContainer else { return nil }
+        layout.ensureLayout(for: container)
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        var anchor: NSRect?
+        layout.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: container) { rect, stop in
+            let visible = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+                .intersection(self.visibleRect)
+            if !visible.isEmpty { anchor = visible; stop.pointee = true }
+        }
+        return anchor
+    }
+
+    private func canFormat(_ range: NSRange) -> Bool {
+        guard isEditable, range.length > 0, let storage = textStorage,
+              NSMaxRange(range) <= storage.length,
+              !((storage.string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        else { return false }
+        var protectedBlock = false
+        storage.enumerateAttributes(in: range) { attributes, _, stop in
+            if attributes[.markdownCodeBlock] != nil || attributes[.markdownImageBlock] != nil || attributes[.markdownRule] != nil {
+                protectedBlock = true
+                stop.pointee = true
+            }
+        }
+        return !protectedBlock
+    }
+
+    fileprivate func updateFormattingToolbar() {
+        let range = selectedRange()
+        guard isFocused, canFormat(range), let anchor = selectionAnchor(range) else {
+            closeFormattingToolbar()
+            return
+        }
+        let popover = formattingPopover ?? NSPopover()
+        popover.behavior = .transient
+        let source = string as NSString
+        let active = Set(NoteInlineFormat.allCases.filter { enclosed(range, in: source, by: $0.delimiters) != nil })
+        let content = NoteFormattingToolbar(active: active, apply: { [weak self] format in
+            self?.formatSelection(range, with: format.delimiters, replacing: [format.delimiters])
+        }, color: { [weak self] color in
+            self?.formatSelection(range, with: color.map { ($0.openingTag, NoteTextColor.closingTag) },
+                                  replacing: NoteTextColor.allCases.map { ($0.openingTag, NoteTextColor.closingTag) },
+                                  toggles: false)
+        }, link: { [weak self] in self?.linkSelection(range) })
+        if let host = popover.contentViewController as? NSHostingController<NoteFormattingToolbar> {
+            host.rootView = content
+        } else {
+            popover.contentViewController = NSHostingController(rootView: content)
+        }
+        formattingPopover = popover
+        popover.show(relativeTo: popoverAnchor(anchor, width: 280), of: self, preferredEdge: isFlipped ? .minY : .maxY)
+    }
+
+    fileprivate func closeFormattingToolbar() {
+        formattingPopover?.close()
+    }
+
+    private typealias Delimiters = (open: String, close: String)
+
+    private func enclosed(_ range: NSRange, in source: NSString, by pair: Delimiters) -> (whole: NSRange, body: NSRange)? {
+        let prefix = pair.open.utf16.count
+        let suffix = pair.close.utf16.count
+        let selected = source.substring(with: range)
+        if range.length > prefix + suffix, selected.hasPrefix(pair.open), selected.hasSuffix(pair.close) {
+            return (range, NSRange(location: range.location + prefix, length: range.length - prefix - suffix))
+        }
+        if range.location >= prefix, NSMaxRange(range) + suffix <= source.length,
+           source.substring(with: NSRange(location: range.location - prefix, length: prefix)) == pair.open,
+           source.substring(with: NSRange(location: NSMaxRange(range), length: suffix)) == pair.close {
+            return (NSRange(location: range.location - prefix, length: range.length + prefix + suffix), range)
+        }
+        return nil
+    }
+
+    private func formatSelection(_ range: NSRange, with delimiters: Delimiters?, replacing candidates: [Delimiters], toggles: Bool = true) {
+        guard canFormat(range) else { return }
+        closeFormattingToolbar()
+        let source = string as NSString
+        let paragraphRange = source.paragraphRange(for: range)
+        let replacement = NSMutableString(string: source.substring(with: paragraphRange))
+        var edits: [(whole: NSRange, body: NSRange, wrapped: Bool)] = []
+        source.enumerateSubstrings(in: paragraphRange, options: [.byParagraphs, .substringNotRequired]) { _, line, _, _ in
+            let raw = source.substring(with: line)
+            let prefix = Self.formattingPrefix.firstMatch(in: raw, range: NSRange(location: 0, length: line.length))?.range.length ?? 0
+            let body = NSRange(location: line.location + prefix, length: line.length - prefix)
+            let segment = NSIntersectionRange(body, range)
+            guard segment.length > 0 else { return }
+            let selected = source.substring(with: segment)
+            guard let trimmed = Self.formattingText.firstMatch(in: selected, range: NSRange(location: 0, length: segment.length))
+            else { return }
+            let text = NSRange(location: segment.location + trimmed.range.location, length: trimmed.range.length)
+            if let existing = candidates.lazy.compactMap({ self.enclosed(text, in: source, by: $0) }).first {
+                edits.append((existing.whole, existing.body, true))
+            } else {
+                edits.append((text, text, false))
+            }
+        }
+        let pair = toggles && edits.allSatisfy(\.wrapped) ? nil : delimiters
+        if pair == nil && edits.allSatisfy({ !$0.wrapped }) { return }
+        for edit in edits.reversed() {
+            let body = source.substring(with: edit.body)
+            let new = (pair?.open ?? "") + body + (pair?.close ?? "")
+            replacement.replaceCharacters(in: NSRange(location: edit.whole.location - paragraphRange.location,
+                                                       length: edit.whole.length), with: new)
+        }
+        insertText(replacement as String, replacementRange: paragraphRange)
+        window?.makeFirstResponder(self)
+    }
+
+    private static let formattingPrefix = try! NSRegularExpression(
+        pattern: #"^(?:#{1,6}[ \t]+|>+[ \t]*|[ \t]*(?:[-*+]\s+\[[ xX]\]|[-*+]|\d+[.)])[ \t]+)"#
+    )
+    private static let formattingText = try! NSRegularExpression(pattern: #"\S(?:.*\S)?"#)
+
+    private func linkSelection(_ range: NSRange) {
+        guard canFormat(range), let anchor = selectionAnchor(range) else { return }
+        let source = string as NSString
+        let paragraph = source.paragraphRange(for: range)
+        closeFormattingToolbar()
+        if let link = Self.linkPattern.matches(in: string, range: paragraph).first(where: {
+            NSIntersectionRange($0.range(at: 1), range).length == range.length || NSIntersectionRange($0.range, range) == $0.range
+        }) {
+            showLinkPopover(range: link.range, label: source.substring(with: link.range(at: 1)),
+                            url: source.substring(with: link.range(at: 2)), anchor: anchor)
+        } else {
+            let label = source.substring(with: range)
+            guard !label.contains(where: \.isNewline) else { return }
+            showLinkPopover(range: range, label: label, url: "", anchor: anchor, inserting: true)
+        }
+    }
+
     private func showLinkPopover(range: NSRange, label: String, url: String, anchor: NSRect, inserting: Bool = false) {
         guard let window else { return }
         let popover = linkPopover ?? NSPopover()
@@ -1399,26 +1615,23 @@ final class MarkdownTextView: NSTextView {
         linkPopover = popover
         linkRange = range
         window.makeFirstResponder(self)
-        popover.show(relativeTo: anchor, of: self, preferredEdge: isFlipped ? .maxY : .minY)
+        popover.show(relativeTo: popoverAnchor(anchor, width: 320), of: self, preferredEdge: isFlipped ? .maxY : .minY)
     }
 
     private func showZoom(for image: NSImage) {
-        let panel = zoomPanel ?? ImageZoomPanel(image: image)
-        panel.image = image
-        panel.center()
-        panel.resetZoom()
-        panel.animationBehavior = .none
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            panel.makeKeyAndOrderFront(nil)
-        } else {
-            panel.alphaValue = 0
-            panel.makeKeyAndOrderFront(nil)
+        guard let window, let content = window.contentView else { return }
+        let overlay = ImageZoomOverlay(image: image, frame: content.bounds, previousResponder: window.firstResponder)
+        zoomOverlay = overlay
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate { overlay.alphaValue = 0 }
+        content.addSubview(overlay, positioned: .above, relativeTo: nil)
+        overlay.activate()
+        if animate {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.16
-                panel.animator().alphaValue = 1
+                overlay.animator().alphaValue = 1
             }
         }
-        zoomPanel = panel
     }
 
     private func closeLinkPopover() {
@@ -1433,6 +1646,7 @@ final class MarkdownTextView: NSTextView {
 
     override func cancelOperation(_ sender: Any?) {
         if linkPopover?.isShown == true { closeLinkPopover(); return }
+        if formattingPopover?.isShown == true { closeFormattingToolbar(); return }
         super.cancelOperation(sender)
     }
 
@@ -1467,6 +1681,7 @@ final class MarkdownTextView: NSTextView {
 private struct MarkdownLinkPopover: View {
     @ViewState private var label: String
     @ViewState private var url: String
+    @FocusState private var urlFocused: Bool
     let save: (String, String) -> Void
     let remove: () -> Void
     let open: () -> Void
@@ -1495,6 +1710,7 @@ private struct MarkdownLinkPopover: View {
                     .textFieldStyle(.roundedBorder)
                 TextField("URL", text: $url)
                     .textFieldStyle(.roundedBorder)
+                    .focused($urlFocused)
             } else {
                 Text(label).font(.callout.weight(.medium))
                 Text(url)
@@ -1523,22 +1739,23 @@ private struct MarkdownLinkPopover: View {
         }
         .padding(14)
         .frame(width: 320)
+        .defaultFocus($urlFocused, true)
     }
 }
 
-private final class ImageZoomPanel: NSPanel {
-    var image: NSImage { didSet { imageView.image = image } }
+private final class ImageZoomOverlay: NSView {
+    private weak var previousResponder: NSResponder?
+    private var escapeMonitor: Any?
     private let imageView = NSImageView(frame: .zero)
     private let scroll = ImageZoomScrollView(frame: .zero)
 
-    init(image: NSImage) {
-        self.image = image
-        let size = NSSize(width: min(1000, max(480, image.size.width)), height: min(760, max(360, image.size.height)))
-        super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable],
-                   backing: .buffered, defer: false)
-        title = "Image"
-        isReleasedWhenClosed = false
-        minSize = NSSize(width: 360, height: 280)
+    init(image: NSImage, frame: NSRect, previousResponder: NSResponder?) {
+        self.previousResponder = previousResponder
+        super.init(frame: frame)
+        autoresizingMask = [.width, .height]
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
+        setAccessibilityLabel("Image preview")
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.imageAlignment = .alignCenter
@@ -1550,22 +1767,69 @@ private final class ImageZoomPanel: NSPanel {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
-        contentView = scroll
-        resetZoom()
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.onEscape = { [weak self] in self?.close() }
+        let closeButton = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close image")!,
+                                   target: self, action: #selector(close))
+        closeButton.isBordered = false
+        closeButton.contentTintColor = .white
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        addSubview(closeButton)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 26),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -26),
+            scroll.topAnchor.constraint(equalTo: topAnchor, constant: 44),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -26),
+            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            closeButton.widthAnchor.constraint(equalToConstant: 28),
+            closeButton.heightAnchor.constraint(equalToConstant: 28),
+        ])
     }
 
-    func resetZoom() {
-        scroll.layoutSubtreeIfNeeded()
+    required init?(coder: NSCoder) { nil }
+
+    func activate() {
+        layoutSubtreeIfNeeded()
         imageView.frame = NSRect(origin: .zero, size: scroll.contentSize)
-        scroll.magnification = 1
-        scroll.contentView.scroll(to: .zero)
-        scroll.reflectScrolledClipView(scroll.contentView)
+        window?.makeFirstResponder(scroll)
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === window, event.keyCode == 53 else { return event }
+            close()
+            return nil
+        }
     }
 
-    override func cancelOperation(_ sender: Any?) { close() }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, let escapeMonitor {
+            NSEvent.removeMonitor(escapeMonitor)
+            self.escapeMonitor = nil
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    @objc private func close() {
+        let window = window
+        removeFromSuperview()
+        window?.makeFirstResponder(previousResponder)
+    }
+
+    override func mouseDown(with event: NSEvent) { close() }
 }
 
 private final class ImageZoomScrollView: NSScrollView {
+    var onEscape: () -> Void = {}
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onEscape() }
+        else { super.keyDown(with: event) }
+    }
+
+    override func cancelOperation(_ sender: Any?) { onEscape() }
+
     override func scrollWheel(with event: NSEvent) {
         guard event.modifierFlags.contains(.command), let documentView else {
             super.scrollWheel(with: event)
@@ -1581,6 +1845,7 @@ private final class ImageZoomScrollView: NSScrollView {
 }
 
 private struct MarkdownBlockMenu: View {
+    @ViewState private var scroll = CGRect.zero
     let commands: [MarkdownBlockCommand]
     let selection: Int
     let choose: (MarkdownBlockCommand) -> Void
@@ -1588,8 +1853,6 @@ private struct MarkdownBlockMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Insert block").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 2) {
@@ -1617,19 +1880,37 @@ private struct MarkdownBlockMenu: View {
                         }
                     }
                 }
+                .scrollIndicators(.hidden)
+                .onScrollGeometryChange(for: CGRect.self, of: { geometry in
+                    CGRect(x: 0, y: geometry.contentOffset.y, width: geometry.contentSize.height, height: geometry.containerSize.height)
+                }) { _, geometry in scroll = geometry }
+                .overlay(alignment: .topTrailing) {
+                    if scroll.width > scroll.height, scroll.height > 0 {
+                        let thumb = max(14, scroll.height * scroll.height / scroll.width)
+                        let fraction = (scroll.minY / (scroll.width - scroll.height)).clamped(to: 0...1)
+                        Capsule().fill(.secondary.opacity(0.55)).frame(width: 3, height: thumb)
+                            .offset(y: fraction * (scroll.height - thumb))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .onChange(of: selection) { proxy.scrollTo(selection) }
             }
             Divider()
-            HStack {
-                Text("↑↓ Choose · ↩ Insert")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(action: close) { Text("Close · Esc") }
-                    .buttonStyle(.plain)
-                    .help("Close menu (Escape)")
+            Button(action: close) {
+                HStack {
+                    Text("Close menu")
+                    Spacer()
+                    Text("esc").foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 27)
+                .contentShape(Rectangle())
             }
-            .font(.caption)
-            .padding(.horizontal, 10)
+            .buttonStyle(.plain)
+            .font(.callout)
+            .accessibilityLabel("Close menu")
+            .help("Close menu (Escape)")
         }
         .padding(8)
     }
@@ -1682,8 +1963,11 @@ enum MarkdownStyler {
     private static let fence = regex(#"^\s*(```)"#)
     private static let oneLineFence = regex(#"^\s*(```)(.+?)(```)\s*$"#)
     private static let bold = regex(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
-    private static let italic = regex(#"(?<![*_\w])([*_])(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![*_\w])"#)
+    private static let italic = regex(#"((?<![*_\w])\*(?!\*)|(?<![_\w])_)(?=\S)(.+?)(?<=\S)\1(?![_\w])"#)
     private static let strike = regex(#"~~(?=\S)(.+?)(?<=\S)~~"#)
+    private static let underline = regex(#"<u>(.+?)</u>"#)
+    private static let subscriptText = regex(#"<sub>(.+?)</sub>"#)
+    private static let textColor = regex(#"<span style="color: (red|orange|green|blue|purple)">(.+?)</span>"#)
     private static let link = regex(#"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
 
     static func style(_ storage: NSTextStorage, active: NSRange?, projectColor: NSColor = .controlAccentColor) {
@@ -1917,6 +2201,28 @@ enum MarkdownStyler {
                 storage.addAttributes([.foregroundColor: NSColor.clear, .kern: 3], range: absolute(padding))
             }
             hide(NSRange(location: close.location, length: close.length - 1))
+        }
+        func outsideInlineCode(_ range: NSRange) -> Bool {
+            !codeRanges.contains { NSLocationInRange(range.location, $0) || NSLocationInRange(NSMaxRange(range) - 1, $0) }
+        }
+        for match in underline.matches(in: raw, range: content) where outsideInlineCode(match.range) {
+            storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: absolute(match.range(at: 1)))
+            markers(match, inner: 1)
+        }
+        for match in subscriptText.matches(in: raw, range: content) where outsideInlineCode(match.range) {
+            let body = absolute(match.range(at: 1))
+            storage.enumerateAttribute(.font, in: body) { value, range, _ in
+                let font = value as? NSFont ?? bodyFont
+                storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toSize: font.pointSize * 0.76), range: range)
+            }
+            storage.addAttribute(.baselineOffset, value: -3, range: body)
+            markers(match, inner: 1)
+        }
+        for match in textColor.matches(in: raw, range: content) where outsideInlineCode(match.range) {
+            if let color = NoteTextColor(rawValue: (raw as NSString).substring(with: match.range(at: 1))) {
+                storage.addAttribute(.foregroundColor, value: color.color, range: absolute(match.range(at: 2)))
+                markers(match, inner: 2)
+            }
         }
     }
 }
