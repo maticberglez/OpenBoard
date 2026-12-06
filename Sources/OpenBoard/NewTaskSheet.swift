@@ -55,30 +55,19 @@ struct NewTaskSheet: View {
             .frame(minHeight: 36, alignment: .topLeading)
 
             FlowLayout(spacing: 6) {
-                PropertyMenu(symbol: lanes.first { $0.id == draft.laneID }?.status.symbol ?? "circle",
-                             title: lanes.first { $0.id == draft.laneID }?.name ?? "Status") {
-                    Picker("Status", selection: $draft.laneID) {
-                        ForEach(lanes, id: \.id) { Label($0.name, systemImage: $0.status.symbol).tag($0.id) }
-                    }
-                    .pickerStyle(.inline)
-                }
-                PropertyMenu(symbol: draft.kind.symbol, title: draft.kind.title) {
-                    Picker("Type", selection: $draft.kind) {
-                        ForEach(TaskKind.all, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                }
-                PropertyMenu(symbol: draft.priority.symbol, title: draft.priority == .noPriority ? "Priority" : draft.priority.title) {
-                    Picker("Priority", selection: $draft.priority) {
-                        ForEach(Priority.all, id: \.self) { priority in
-                            Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }.tag(priority)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
+                BoardChoiceMenu(title: lanes.first { $0.id == draft.laneID }?.name ?? "Status",
+                                symbol: lanes.first { $0.id == draft.laneID }?.status.symbol ?? "circle",
+                                selection: $draft.laneID, options: lanes.map { ($0.id, $0.name, $0.status.symbol) })
+                BoardChoiceMenu(title: draft.kind.title, symbol: draft.kind.symbol, selection: $draft.kind,
+                                options: TaskKind.all.map { ($0, $0.title, $0.symbol) })
+                BoardChoiceMenu(title: draft.priority == .noPriority ? "Priority" : draft.priority.title,
+                                symbol: draft.priority.symbol, selection: $draft.priority,
+                                options: Priority.all.map { ($0, $0.title, $0.symbol) },
+                                icon: { AnyView(PriorityIcon(priority: $0)) })
                 PropertyMenu(symbol: "tag", title: labelSummary) {
                     if let project = model.project(withID: draft.projectID) {
                         CreateLabelMenuItem(model: model, project: project) { draft.labelIDs.insert($0.id) }
+                            .glassButton()
                         if !labels.isEmpty { Divider() }
                     }
                     ForEach(labels, id: \.id) { label in
@@ -90,13 +79,10 @@ struct NewTaskSheet: View {
                 }
                 GlassDatePicker(day: $draft.dueDate)
                 if !modules.isEmpty {
-                    PropertyMenu(symbol: "shippingbox", title: modules.first { $0.id == draft.moduleID }?.name ?? "Module") {
-                        Picker("Module", selection: $draft.moduleID) {
-                            Text("No module").tag(String?.none)
-                            ForEach(modules, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                        }
-                        .pickerStyle(.inline)
-                    }
+                    BoardChoiceMenu(title: modules.first { $0.id == draft.moduleID }?.name ?? "Module",
+                                    symbol: "shippingbox", selection: $draft.moduleID,
+                                    options: [(nil, "No module", "minus")] +
+                                        modules.map { (Optional($0.id), $0.name, "shippingbox") })
                 }
             }
             .padding(.top, 2)
@@ -199,14 +185,21 @@ private struct PropertyMenu<Content: View>: View {
     let symbol: String
     let title: String
     @ViewBuilder let content: Content
+    @ViewState private var isPresented = false
 
     var body: some View {
-        Menu {
-            content
-        } label: {
-            Label(title, systemImage: symbol)
-        }
-        .glassMenu()
-        .controlSize(.regular)
+        Button { isPresented.toggle() } label: { Label(title, systemImage: symbol) }
+            .glassButton()
+            .font(.body)
+            .controlSize(.regular)
+            .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) { content }
+                        .labelStyle(BoardFilterLabelStyle())
+                        .font(.body)
+                        .padding(12)
+                }
+                .frame(width: 220, height: 205)
+            }
     }
 }

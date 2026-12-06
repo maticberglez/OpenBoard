@@ -235,7 +235,7 @@ struct FilterMenu: View {
     }
 }
 
-private struct BoardFilterLabelStyle: LabelStyle {
+struct BoardFilterLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 7) {
             configuration.icon.frame(width: 20)
@@ -256,11 +256,12 @@ struct SortMenu: View {
     }
 }
 
-private struct BoardChoiceMenu<Value: Hashable>: View {
+struct BoardChoiceMenu<Value: Hashable>: View {
     let title: String
     let symbol: String
     @Binding var selection: Value
     let options: [(value: Value, title: String, symbol: String)]
+    var icon: ((Value) -> AnyView)? = nil
     @ViewState private var isPresented = false
 
     var body: some View {
@@ -268,14 +269,19 @@ private struct BoardChoiceMenu<Value: Hashable>: View {
             .glassButton()
             .font(.body)
             .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
-                VStack(spacing: 4) {
+                ScrollView {
+                    VStack(spacing: 4) {
                     ForEach(options, id: \.value) { option in
                         Button {
                             selection = option.value
                             isPresented = false
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: option.symbol).frame(width: 20)
+                                Group {
+                                    if let icon { icon(option.value) }
+                                    else { Image(systemName: option.symbol) }
+                                }
+                                .frame(width: 20)
                                 Text(option.title)
                                 Spacer()
                                 Image(systemName: "checkmark").opacity(selection == option.value ? 1 : 0)
@@ -287,9 +293,10 @@ private struct BoardChoiceMenu<Value: Hashable>: View {
                         .accessibilityAddTraits(selection == option.value ? .isSelected : [])
                     }
                 }
+                    .padding(12)
+                }
                 .font(.body)
-                .padding(12)
-                .frame(width: 220)
+                .frame(width: 220, height: min(320, CGFloat(options.count * 32 + 20)))
             }
     }
 }
