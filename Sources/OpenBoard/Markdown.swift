@@ -268,6 +268,11 @@ final class MarkdownTextView: NSTextView {
             showImagePicker(replacing: range)
             return
         }
+        if command.id == "link", let window {
+            let caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
+            showLinkPopover(range: range, label: "", url: "", anchor: convert(window.convertFromScreen(caret), from: nil), inserting: true)
+            return
+        }
         insertText(command.insertion, replacementRange: range)
         let selected = command.selection ?? NSRange(location: (command.insertion as NSString).length, length: 0)
         setSelectedRange(NSRange(location: range.location + selected.location, length: selected.length))
@@ -415,14 +420,15 @@ final class MarkdownTextView: NSTextView {
     }
 
     var recentImages: () -> [PendingTaskAttachment] = { [] }
-    private var imagePicker: NSPopover?
+    private var imagePicker: NSPanel?
     private var imageInsertionRange: NSRange?
 
     private func showImagePicker(replacing range: NSRange) {
         guard let window else { return }
-        let picker = NSPopover()
-        picker.behavior = .transient
-        picker.animates = true
+        let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        picker.title = "Choose an image"
+        picker.animationBehavior = .utilityWindow
+        picker.isReleasedWhenClosed = false
         imageInsertionRange = range
         imagePicker = picker
         let uploads = recentImages()
@@ -468,8 +474,10 @@ final class MarkdownTextView: NSTextView {
             .padding(16)
             .frame(width: 340)
         )
-        let caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
-        picker.show(relativeTo: convert(window.convertFromScreen(caret), from: nil), of: self, preferredEdge: .minY)
+        picker.setContentSize(NSSize(width: 340, height: uploads.isEmpty ? 124 : 225))
+        picker.setFrameOrigin(NSPoint(x: window.frame.midX - picker.frame.width / 2,
+                                      y: window.frame.midY - picker.frame.height / 2))
+        picker.makeKeyAndOrderFront(nil)
     }
 
     private func chooseImage() {
@@ -489,7 +497,7 @@ final class MarkdownTextView: NSTextView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let url = Self.droppedImageURL(from: sender.draggingPasteboard) else { return false }
-        let insertion = imagePicker?.isShown == true ? imageInsertionRange : nil
+        let insertion = imagePicker?.isVisible == true ? imageInsertionRange : nil
         let point = convert(sender.draggingLocation, from: nil)
         let index = characterIndexForInsertion(at: point)
         imagePicker?.close()
@@ -784,7 +792,7 @@ final class MarkdownTextView: NSTextView {
         }
     }
 
-    private func showLinkPopover(range: NSRange, label: String, url: String, anchor: NSRect) {
+    private func showLinkPopover(range: NSRange, label: String, url: String, anchor: NSRect, inserting: Bool = false) {
         guard let window else { return }
         let popover = linkPopover ?? NSPopover()
         popover.behavior = .transient
@@ -804,7 +812,7 @@ final class MarkdownTextView: NSTextView {
         }, open: { [weak self] in
             if let target = URL(string: Self.normalizedLinkURL(url)) { NSWorkspace.shared.open(target) }
             self?.linkPopover?.close()
-        }, canEdit: isEditable, dismiss: { [weak self] in
+        }, canEdit: isEditable, inserting: inserting, dismiss: { [weak self] in
             self?.linkPopover?.close()
             self?.window?.makeFirstResponder(self)
         })
@@ -820,6 +828,7 @@ final class MarkdownTextView: NSTextView {
         let panel = zoomPanel ?? ImageZoomPanel(image: image)
         panel.image = image
         panel.center()
+        panel.animationBehavior = .utilityWindow
         panel.makeKeyAndOrderFront(nil)
         zoomPanel = panel
     }
@@ -861,10 +870,18 @@ final class MarkdownTextView: NSTextView {
         let headingSize = headings[line]
         let emptyBlocks = ["-", "*", "+", ">", "1.", "- [ ]", "- [x]"]
         guard line.isEmpty || headingSize != nil || emptyBlocks.contains(line) else { return }
-        guard let window else { return }
-        let caretRect = firstRect(forCharacterRange: caret, actualRange: nil)
-        let origin = string.isEmpty ? NSPoint(x: textContainerOrigin.x, y: textContainerOrigin.y)
-            : convert(window.convertFromScreen(caretRect), from: nil).origin
+        guard let layout = layoutManager, let container = textContainer else { return }
+        layout.ensureLayout(for: container)
+        let paragraph = source.paragraphRange(for: caret)
+        let fragment: NSRect
+        if paragraph.location < source.length {
+            let glyph = layout.glyphIndexForCharacter(at: paragraph.location)
+            fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        } else {
+            fragment = layout.extraLineFragmentRect
+        }
+        let origin = NSPoint(x: textContainerOrigin.x + fragment.minX,
+                             y: textContainerOrigin.y + fragment.minY)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont,
             .foregroundColor: NSColor.placeholderTextColor,
@@ -881,25 +898,27 @@ private struct MarkdownLinkPopover: View {
     let remove: () -> Void
     let open: () -> Void
     let canEdit: Bool
+    let inserting: Bool
     let dismiss: () -> Void
 
     init(label: String, url: String, save: @escaping (String, String) -> Void,
          remove: @escaping () -> Void, open: @escaping () -> Void,
-         canEdit: Bool, dismiss: @escaping () -> Void) {
+         canEdit: Bool, inserting: Bool, dismiss: @escaping () -> Void) {
         _label = State(initialValue: label)
         _url = State(initialValue: url)
         self.save = save
         self.remove = remove
         self.open = open
         self.canEdit = canEdit
+        self.inserting = inserting
         self.dismiss = dismiss
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(canEdit ? "Edit Link" : "Link").font(.headline)
+            Text(inserting ? "Insert Link" : (canEdit ? "Edit Link" : "Link")).font(.headline)
             if canEdit {
-                TextField("Display text", text: $label)
+                TextField("Link title", text: $label)
                     .textFieldStyle(.roundedBorder)
                 TextField("URL", text: $url)
                     .textFieldStyle(.roundedBorder)
@@ -911,19 +930,18 @@ private struct MarkdownLinkPopover: View {
                     .textSelection(.enabled)
             }
             HStack {
-                if canEdit {
+                if canEdit && !inserting {
                     Button("Remove", role: .destructive, action: remove)
                         .glassButton()
                         .tint(.red)
                 }
                 Spacer()
-                Button("Open", action: open)
-                    .glassButton()
+                if !inserting { Button("Open", action: open).glassButton() }
                 if canEdit {
-                    Button("Save") { save(label, url) }
+                    Button(inserting ? "Insert Link" : "Save") { save(label, url) }
                         .glassButton()
                         .disabled(label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                  || URL(string: MarkdownTextView.normalizedLinkURL(url)) == nil)
+                                  || URLComponents(string: MarkdownTextView.normalizedLinkURL(url))?.host?.isEmpty != false)
                 } else {
                     Button("Done", action: dismiss).glassButton()
                 }
@@ -1151,7 +1169,7 @@ enum MarkdownStyler {
             style.paragraphSpacing = level == 1 ? 8 : 6
             storage.addAttributes([.font: NSFont.systemFont(ofSize: size, weight: .semibold), .paragraphStyle: style], range: line)
             dim(match.range)
-            hide(match.range)
+            hide(NSRange(location: match.range.location, length: match.range.length - 1))
             contentStart = match.range.length
         } else if let match = check.firstMatch(in: raw, range: local) {
             let isDone = (raw as NSString).substring(with: match.range(at: 3)) != " "

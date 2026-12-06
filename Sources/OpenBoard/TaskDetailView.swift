@@ -44,9 +44,9 @@ struct TaskPanel: View {
                 TaskDetailView(model: model, task: task)
             case .history:
                 TaskHistoryView(model: model, task: task)
+                    .frame(height: 340)
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
         .onExitCommand { model.selectedTaskID = nil }
     }
 }
@@ -54,6 +54,8 @@ struct TaskPanel: View {
 struct TaskDetailView: View {
     let model: AppModel
     let task: TaskItem
+
+    @ViewState private var contentHeight: CGFloat = 340
 
     private var lanes: [Lane] { model.lanes(forProject: task.projectId) }
     private var labels: [TaskLabel] { model.labels(of: task) }
@@ -139,8 +141,10 @@ struct TaskDetailView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
-        .scrollIndicators(.never)
+        .frame(height: min(520, contentHeight))
+        .scrollIndicators(.automatic)
     }
 
     private func detailChip<Content: View>(_ property: String, @ViewBuilder content: () -> Content) -> some View {

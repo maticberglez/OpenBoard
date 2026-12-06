@@ -80,13 +80,20 @@ struct PagerBackground: View {
     var body: some View {
         let pager = model.pager
         ThemeBackground(
-            theme: SpaceTheme(pager.currentID(model: model).flatMap(model.project(withID:))),
+            theme: theme(for: pager.currentID(model: model)),
             other: pager.neighborID.map { id in
-                SpaceTheme(id == SpacePager.draftID ? model.projectDraft ?? model.emptyProjectDraft : model.project(withID: id))
+                theme(for: id)
             },
             progress: pager.progress,
             isWash: isWash
         )
+    }
+
+    private func theme(for id: String?) -> SpaceTheme {
+        if id == SpacePager.draftID {
+            return SpaceTheme(model.projectDraft ?? model.emptyProjectDraft)
+        }
+        return SpaceTheme(id.flatMap(model.project(withID:)))
     }
 }
 

@@ -86,14 +86,17 @@ struct ContentView: View {
                 if !shown { model.taskDraft = nil; model.selectedTaskID = nil }
             }
         )) {
-            Group {
+            ZStack {
                 if let draft = model.taskDraft {
                     NewTaskSheet(model: model, draft: draft)
+                        .transition(.opacity)
                 } else if let task = model.selectedTask {
                     TaskPanel(model: model, task: task)
-                        .frame(width: 760, height: 700)
+                        .frame(width: 820)
+                        .transition(.opacity)
                 }
             }
+            .animation(.easeInOut(duration: 0.22), value: model.taskDraft != nil)
             .preferredColorScheme(appearance.colorScheme)
             .environment(\.colorScheme, appearance.colorScheme ?? colorScheme)
         }

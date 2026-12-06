@@ -346,10 +346,10 @@ private struct LaneHeader: View {
                 Button {
                     model.addingTaskInLaneID = lane.id
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: "plus").font(.body)
                 }
                 .glassButton(circle: true)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .help("Add a task to \(lane.name)")
                 Menu {
                     LaneMenu(model: model, lane: lane)

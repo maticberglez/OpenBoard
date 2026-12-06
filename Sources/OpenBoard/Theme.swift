@@ -436,14 +436,6 @@ struct GlassDatePicker: View {
         // Open above the chip, keeping the calendar clear of a sheet's bottom action row.
         .appKitPopover(isPresented: $isPicking, arrowEdge: .top) {
             VStack(spacing: 14) {
-                HStack {
-                    Text("Due date").font(.headline)
-                    Spacer()
-                    DatePicker("Due date", selection: date, displayedComponents: .date)
-                        .datePickerStyle(.field)
-                        .labelsHidden()
-                }
-                Divider()
                 MonthCalendar(selection: date) { pick(Day.string(from: $0)) }
                 HStack {
                     Button("Today") { pick(Day.today) }
@@ -483,7 +475,19 @@ private struct MonthCalendar: View {
         let offset = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
         VStack(spacing: 8) {
             HStack {
-                Text(start.formatted(.dateTime.month(.wide).year())).font(.headline)
+                Menu {
+                    let year = calendar.component(.year, from: start)
+                    ForEach((year - 12)...(year + 12), id: \.self) { choice in
+                        Button(choice.formatted(.number.grouping(.never))) {
+                            displayedMonth = calendar.date(byAdding: .year, value: choice - year, to: start) ?? start
+                        }
+                    }
+                } label: {
+                    Label(start.formatted(.dateTime.month(.wide).year()), systemImage: "chevron.down")
+                        .font(.headline)
+                }
+                .glassMenu()
+                .accessibilityLabel("Choose year")
                 Spacer()
                 monthButton(-1, symbol: "chevron.left", title: "Previous month")
                 monthButton(1, symbol: "chevron.right", title: "Next month")

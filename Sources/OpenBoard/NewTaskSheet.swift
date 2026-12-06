@@ -154,6 +154,14 @@ struct NewTaskSheet: View {
         .foregroundStyle(Color(nsColor: .labelColor))
         .padding(24)
         .frame(width: 820)
+        .overlay {
+            if isEditing {
+                RoundedRectangle(cornerRadius: 13)
+                    .strokeBorder(Color.accentColor.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [7, 4]))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
         .onExitCommand { dismiss() }
 
     }

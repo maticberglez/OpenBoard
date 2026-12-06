@@ -28,7 +28,7 @@ extension AppModel {
     var emptyProjectDraft: Project {
         Project(
             id: SpacePager.draftID, name: "", notes: "", archived: false, sortOrder: 0, createdAt: 0,
-            key: "", icon: "folder", color: Palette.tokens[projects.count % Palette.tokens.count],
+            key: "", icon: "folder", color: "gray",
             themeColors: [], themeMode: .auto, themeIntensity: 50, themeGrain: 0
         )
     }

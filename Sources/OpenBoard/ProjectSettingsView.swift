@@ -122,6 +122,7 @@ private struct LabelRow: View {
     let label: TaskLabel
     @ViewState private var name: String
     @ViewState private var color: String
+    @ViewState private var confirmsDeletion = false
 
     init(model: AppModel, label: TaskLabel) {
         self.model = model
@@ -143,13 +144,19 @@ private struct LabelRow: View {
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Button(role: .destructive) {
-                model.deleteLabel(label)
+                confirmsDeletion = true
             } label: {
                 Image(systemName: "trash")
             }
             .glassButton(circle: true)
             .controlSize(.small)
             .help("Delete label")
+        }
+        .confirmationDialog("Delete “\(label.name)”?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+            Button("Delete Label", role: .destructive) { model.deleteLabel(label) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes the label from tasks that use it.")
         }
         .onChange(of: color) { save() }
     }
