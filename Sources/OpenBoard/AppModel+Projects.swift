@@ -33,11 +33,11 @@ extension AppModel {
         )
     }
 
-    /// Called when a slide comes to rest on a page: opens that project, or the New Project form.
+    /// Called when a slide comes to rest on a page. The New Project page first lands on its + prompt;
+    /// the form opens only when the prompt or a New Project command is activated.
     /// Leaving the form cancels it.
     func landPager(on id: String) {
         if id == SpacePager.draftID {
-            if projectDraft == nil { startProjectDraft() }
             return
         }
         if projectDraft != nil {

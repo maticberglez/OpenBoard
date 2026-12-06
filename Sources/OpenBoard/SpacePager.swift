@@ -284,7 +284,7 @@ final class SpacePager {
         generation += 1
         withoutAnimation {
             model.landPager(on: target)
-            anchorID = nil
+            anchorID = target == Self.draftID && model.projectDraft == nil ? target : nil
             offset = 0
             setNeighbor(nil, side: neighborSide)
             leadingID = nil

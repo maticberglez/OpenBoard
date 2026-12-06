@@ -104,7 +104,7 @@ private struct PagerPages: View {
                         Group {
                             if page.id == SpacePager.draftID {
                                 if model.projectDraft == nil {
-                                    NewProjectPrompt()
+                                    NewProjectPrompt(model: model)
                                 } else {
                                     NewProjectPage(model: model)
                                 }
@@ -147,18 +147,26 @@ private struct PagerPages: View {
     }
 }
 
-/// A lightweight preview at the end of the project strip. The form only appears after a committed
-/// swipe or when the user clicks New Project.
+/// A lightweight prompt at the end of the project strip. Activate its plus to open the form.
 private struct NewProjectPrompt: View {
+    @Bindable var model: AppModel
+
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "plus")
-                .font(.system(size: 19, weight: .medium))
-                .frame(width: 44, height: 44)
-                .liquidGlass(in: Circle())
+            Button {
+                model.beginNewProject()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: 44, height: 44)
+            }
+            .glassButton(circle: true)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityLabel("New Project")
+            .help("New Project (Return)")
             Text("New Project")
                 .font(.headline)
-            Text("Swipe farther to create a space.")
+            Text("Select + or press Return to set up a project.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

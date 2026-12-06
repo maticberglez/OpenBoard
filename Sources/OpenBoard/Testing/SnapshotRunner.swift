@@ -657,7 +657,7 @@ enum SnapshotRunner {
 
     /// Holds the sidebar halfway between the first two projects, so the shot shows both pages and the
     /// blended theme, then the second project after the slide settles.
-    /// The "+" page past the last project, the New Project form with a theme, Cancel, and Create.
+    /// The "+" prompt past the last project, Return activation, then the form, theme, Cancel, and Create.
     private static func checkNewProject(model: AppModel, window: NSWindow, output: URL) async {
         guard let last = model.projects.last else { return }
         let pager = model.pager
@@ -669,7 +669,21 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .milliseconds(400))
             capture(window, to: output.appending(path: "new-project-swipe-\(mode).png"))
             pager.pose(neighbor: nil, side: 1, offset: 0)
-            model.beginNewProject()
+            pager.show(SpacePager.draftID, model: model)
+            try? await Task.sleep(for: .milliseconds(500))
+            let promptReady = model.projectDraft == nil && pager.currentID(model: model) == SpacePager.draftID
+            log("NEWPROJECT \(mode) plus prompt -> visible \(promptReady), draft \(model.projectDraft != nil)")
+            capture(window, to: output.appending(path: "new-project-prompt-\(mode).png"))
+            if let enter = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                isARepeat: false, keyCode: 36
+            ) {
+                window.sendEvent(enter)
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            log("NEWPROJECT \(mode) Return activates plus -> form \(model.projectDraft != nil)")
+            guard model.projectDraft != nil else { return }
             try? await Task.sleep(for: .milliseconds(800))
             model.projectDraft?.name = "Garden Plans"
             model.projectDraft?.icon = "leaf"
