@@ -5,47 +5,53 @@ import SwiftUI
 struct TaskPanel: View {
     let model: AppModel
     let task: TaskItem
-    @ViewState private var tab = Tab.details
-
-    enum Tab: String, CaseIterable {
-        case details = "Details"
-        case history = "History"
-    }
+    @ViewState private var showsHistory = false
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                GlassTabs(selection: $tab, options: Tab.allCases.map { ($0, $0.rawValue) }, tabHeight: 32)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if let project = model.project(of: task) {
+                    ProjectTile(icon: project.icon, size: 16)
+                    Text(project.name)
+                        .font(.body)
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button { showsHistory.toggle() } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                }
+                .glassButton(circle: true)
+                .accessibilityLabel("Task history")
+                .help("Task history")
+                .appKitPopover(isPresented: $showsHistory, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Task History")
+                            .font(.headline)
+                            .padding(.horizontal, 12)
+                        TaskHistoryView(model: model, task: task)
+                    }
+                    .padding(.top, 12)
+                    .frame(width: 350, height: 325)
+                }
                 Button { model.openInSheet(task) } label: {
-                    Label("Edit task", systemImage: "square.and.pencil")
-                        .fixedSize()
+                    Image(systemName: "square.and.pencil")
                 }
-                .glassButton(prominent: true)
-                .controlSize(.regular)
+                .glassButton(prominent: true, circle: true)
+                .accessibilityLabel("Edit task")
                 .help("Edit Task (⌘O)")
-                Button {
-                    model.selectedTaskID = nil
-                } label: {
+                Button { model.selectedTaskID = nil } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 26, height: 26)
-                        .contentShape(Circle())
-                        .liquidGlass(in: Circle(), interactive: true)
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
+                .glassButton(circle: true)
+                .accessibilityLabel("Close task")
                 .help("Close (Escape)")
             }
+            .controlSize(.regular)
             .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 4)
-            switch tab {
-            case .details:
-                TaskDetailView(model: model, task: task)
-            case .history:
-                TaskHistoryView(model: model, task: task)
-                    .frame(height: 340)
-            }
+            .padding(.top, 14)
+
+            TaskDetailView(model: model, task: task)
         }
         .onExitCommand { model.selectedTaskID = nil }
     }
@@ -65,13 +71,10 @@ struct TaskDetailView: View {
         ScrollView {
             GlassGroup {
                 VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        breadcrumb
-                        Text(task.title)
-                            .font(.system(size: 28, weight: .semibold))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    Text(task.title)
+                        .font(.system(size: 28, weight: .semibold))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Divider()
 
                     FlowLayout(spacing: 8) {
@@ -157,22 +160,6 @@ struct TaskDetailView: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(property)
             .help(property)
-    }
-
-    private var breadcrumb: some View {
-        HStack(spacing: 6) {
-            if let project = model.project(of: task) {
-                ProjectTile(icon: project.icon, size: 16)
-                Text(project.name)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            Text("Task details")
-            Spacer()
-        }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
     }
 
     static func timestamp(_ millis: Int64) -> String {
