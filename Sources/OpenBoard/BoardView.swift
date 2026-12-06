@@ -63,6 +63,12 @@ struct BoardView: View {
             if !selection.isEmpty { boardHasFocus = true }
         }
         .focusEffectDisabled()
+        .onKeyPress(.return) {
+            guard model.renamingTaskID == nil, model.boardSelection.count == 1,
+                  let id = model.boardSelection.first else { return .ignored }
+            model.selectedTaskID = id
+            return .handled
+        }
         .onDeleteCommand {
             if model.renamingTaskID == nil { model.requestDeleteSelection() }
         }
@@ -285,7 +291,6 @@ private struct BoardCard: View {
             module: model.module(of: task),
             isSelected: model.selectedTaskID == task.id || model.boardSelection.contains(task.id),
             isRenaming: model.renamingTaskID == task.id,
-            onTitleClick: select,
             onRename: { title in
                 if let title { model.renameTask(task, to: title) } else { model.renamingTaskID = nil }
             }
@@ -301,6 +306,10 @@ private struct BoardCard: View {
         }
         .frame(height: isCollapsed ? 0 : nil, alignment: .top)
         .clipped()
+        .onTapGesture(count: 2) {
+            select()
+            if !NSEvent.modifierFlags.contains(.shift) { model.selectedTaskID = task.id }
+        }
         .onTapGesture(perform: select)
         .gesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))

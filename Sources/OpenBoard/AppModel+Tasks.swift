@@ -207,7 +207,6 @@ extension AppModel {
         } else {
             boardSelection = [task.id]
             boardSelectionAnchor = task.id
-            selectedTaskID = task.id
         }
     }
 

@@ -49,8 +49,9 @@ struct TaskPanel: View {
                 .glassButton(circle: true)
                 .accessibilityLabel("Delete task")
                 .help("Delete task")
-                .confirmationDialog("Delete “\(task.title)”?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+                .alert("Delete “\(task.title)”?", isPresented: $confirmsDeletion) {
                     Button("Delete Task", role: .destructive) { model.deleteTasks([task]) }
+                        .keyboardShortcut(.defaultAction)
                     Button("Cancel", role: .cancel) {}
                 } message: { Text("You can’t undo this.") }
                 Button { model.selectedTaskID = nil } label: {

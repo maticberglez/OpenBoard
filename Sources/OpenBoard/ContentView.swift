@@ -416,12 +416,14 @@ private struct TaskAndErrorPrompts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog(
+            .alert(
                 deletionTitle,
                 isPresented: isPresent(model, \.taskPendingDeletion),
                 presenting: model.taskPendingDeletion
             ) { tasks in
                 Button(tasks.count == 1 ? "Delete Task" : "Delete Tasks", role: .destructive) { model.deleteTasks(tasks) }
+                    .keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text("You can’t undo this.")
             }

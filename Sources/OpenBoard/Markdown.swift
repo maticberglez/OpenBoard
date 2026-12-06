@@ -78,13 +78,15 @@ struct MarkdownEditor: NSViewRepresentable {
         guard let view = scroll.documentView as? NSTextView, let layout = view.layoutManager, let container = view.textContainer,
               let width = proposal.width, width > 0
         else { return nil }
-        container.size = NSSize(width: width - view.textContainerInset.width * 2, height: .greatestFiniteMagnitude)
+        // The editable viewport is fixed. AppKit grows the document view inside it.
+        if isEditable { return CGSize(width: width, height: 420) }
+        container.size = NSSize(width: max(1, width - view.textContainerInset.width * 2), height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let height = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
-        if !isEditable, abs(view.frame.height - ceil(height)) > 1 {
+        if abs(view.frame.height - ceil(height)) > 1 {
             view.setFrameSize(NSSize(width: width, height: ceil(height)))
         }
-        return CGSize(width: width, height: isEditable ? max(290, min(490, ceil(height))) : ceil(height))
+        return CGSize(width: width, height: ceil(height))
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -789,7 +791,15 @@ final class MarkdownTextView: NSTextView {
         } else {
             fragment = layout.extraLineFragmentRect
         }
-        let origin = NSPoint(x: textContainerOrigin.x + fragment.minX,
+        let x: CGFloat
+        if let window {
+            let caretRect = firstRect(forCharacterRange: caret, actualRange: nil)
+            let localCaret = convert(window.convertFromScreen(caretRect), from: nil)
+            x = max(textContainerOrigin.x + fragment.minX, localCaret.maxX) + 3
+        } else {
+            x = textContainerOrigin.x + fragment.minX + 3
+        }
+        let origin = NSPoint(x: x,
                              y: textContainerOrigin.y + fragment.minY + baseline - font.ascender)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
@@ -808,6 +818,15 @@ final class MarkdownTextView: NSTextView {
         let source = string as NSString
         let paragraph = source.paragraphRange(for: selection)
         let prefix = source.substring(with: NSRange(location: paragraph.location, length: selection.location - paragraph.location))
+        let currentLine = source.substring(with: paragraph).trimmingCharacters(in: .newlines)
+        if currentLine.hasPrefix(">") {
+            if currentLine.dropFirst().trimmingCharacters(in: .whitespaces).isEmpty {
+                insertText("", replacementRange: NSRange(location: paragraph.location, length: (currentLine as NSString).length))
+            } else {
+                insertText("\n> ", replacementRange: selection)
+            }
+            return
+        }
         let pattern = #"^(\s*)(?:([-*+])\s+(\[[ xX]\]\s+)?|(\d+)([.)])\s+)"#
         let regex = try! NSRegularExpression(pattern: pattern)
         guard let match = regex.firstMatch(in: prefix, range: NSRange(location: 0, length: (prefix as NSString).length)) else {
@@ -1052,6 +1071,7 @@ private struct MarkdownLinkPopover: View {
                 if !inserting { Button("Open", action: open).glassButton() }
                 if canEdit {
                     Button(inserting ? "Insert Link" : "Save") { save(label, url) }
+                        .keyboardShortcut(.defaultAction)
                         .glassButton()
                         .disabled(label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                   || URLComponents(string: MarkdownTextView.normalizedLinkURL(url))?.host?.isEmpty != false)
@@ -1220,7 +1240,14 @@ enum MarkdownStyler {
                     // Away from the caret a fence takes little room: a small language label on top, or
                     // just the panel's edge when there's nothing to show.
                     let label = (raw as NSString).substring(from: NSMaxRange(match.range(at: 1))).trimmingCharacters(in: .whitespaces)
-                    storage.addAttributes(label.isEmpty ? fenceGap : fenceLabel, range: paragraph)
+                    let attributes = label.isEmpty ? fenceGap : fenceLabel
+                    storage.addAttributes(attributes, range: paragraph)
+                    if let base = attributes[.paragraphStyle] as? NSParagraphStyle,
+                       let spacing = base.mutableCopy() as? NSMutableParagraphStyle {
+                        spacing.paragraphSpacingBefore = inFence ? 10 : 0
+                        spacing.paragraphSpacing = inFence ? 0 : 10
+                        storage.addAttribute(.paragraphStyle, value: spacing, range: paragraph)
+                    }
                 }
                 return
             }
@@ -1346,8 +1373,8 @@ enum MarkdownStyler {
             style.headIndent = 12
             style.tailIndent = -12
             style.lineSpacing = 5
-            style.paragraphSpacingBefore = quotePadding
-            style.paragraphSpacing = quotePadding + 4
+            style.paragraphSpacingBefore = quotePadding + 5
+            style.paragraphSpacing = quotePadding + 7
             storage.addAttribute(.paragraphStyle, value: style, range: line)
             storage.addAttribute(.foregroundColor, value: NSColor.clear, range: absolute(marker))
             contentStart = match.range.length
