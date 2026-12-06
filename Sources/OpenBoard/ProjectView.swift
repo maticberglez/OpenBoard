@@ -427,6 +427,9 @@ struct ListLayoutView: View {
         }
         .listStyle(.inset)
         .onChange(of: model.selectedProject?.id) { selectedRowID = nil }
+        .onChange(of: model.taskDraft != nil && model.taskDraft?.editingTaskID == nil) { _, isCreating in
+            if isCreating { selectedRowID = nil }
+        }
         .onKeyPress(.return) {
             guard let selectedRowID else { return .ignored }
             model.selectedTaskID = selectedRowID

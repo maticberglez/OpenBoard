@@ -396,7 +396,14 @@ enum SnapshotRunner {
     /// Types a title into the New work item sheet and presses Return: the work item is created and
     /// the sheet closes. Logs a `CREATE` line.
     private static func checkReturnCreates(model: AppModel, window: NSWindow) async {
+        if let task = model.tasks.first, let lane = model.lanes(forProject: task.projectId).first {
+            model.selectTaskOnBoard(task, extending: false, visibleOrder: [])
+            model.addingTaskInLaneID = lane.id
+            precondition(model.boardSelection.isEmpty && model.boardSelectionAnchor == nil)
+            model.selectTaskOnBoard(task, extending: false, visibleOrder: [])
+        }
         model.beginNewTask()
+        precondition(model.boardSelection.isEmpty && model.boardSelectionAnchor == nil && model.addingTaskInLaneID == nil)
         try? await Task.sleep(for: .milliseconds(900))
         guard let firstSheet = window.attachedSheet else {
             log("CREATE no sheet")

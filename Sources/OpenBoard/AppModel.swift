@@ -92,10 +92,8 @@ final class AppModel {
     var destination: Destination? = .home {
         didSet {
             guard destination != oldValue else { return }
-            selectedTaskID = nil
+            clearTaskSelection()
             addingTaskInLaneID = nil
-            boardSelection = []
-            boardSelectionAnchor = nil
             clearFilters()
             if case .project(let id) = destination {
                 defaults.set(id, forKey: SettingKey.lastProjectID)
@@ -121,7 +119,9 @@ final class AppModel {
     }
     /// The task whose title is being edited in place on its card or row.
     var renamingTaskID: String?
-    var addingTaskInLaneID: String?
+    var addingTaskInLaneID: String? {
+        didSet { if addingTaskInLaneID != nil { clearTaskSelection() } }
+    }
     var dragging: DraggedTask?
     /// The task that was just dropped; its card skips the move animation for a moment.
     var settlingTaskID: String?

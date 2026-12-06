@@ -56,11 +56,7 @@ struct BoardView: View {
             drag.cancel(model: model)
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-            model.selectedTaskID = nil
-            model.boardSelection = []
-            model.boardSelectionAnchor = nil
-        }
+        .onTapGesture { model.clearTaskSelection() }
         .focusable()
         .focused($boardHasFocus)
         .onChange(of: model.boardSelection) { _, selection in

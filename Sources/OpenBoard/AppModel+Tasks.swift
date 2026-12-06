@@ -25,7 +25,15 @@ extension AppModel {
         if projectID == selectedProject?.id {
             draft.moduleID = moduleFilter
         }
+        clearTaskSelection()
+        addingTaskInLaneID = nil
         taskDraft = draft
+    }
+
+    func clearTaskSelection() {
+        selectedTaskID = nil
+        boardSelection = []
+        boardSelectionAnchor = nil
     }
 
     /// Creates the task described by `draft`. Returns `false` and shows the error when the store refuses.

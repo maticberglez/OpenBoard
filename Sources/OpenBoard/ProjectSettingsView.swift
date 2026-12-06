@@ -188,6 +188,8 @@ struct ColorSwatches: View {
                 }
                 .buttonStyle(.plain)
                 .help(token.capitalized)
+                .accessibilityLabel(token.capitalized)
+                .accessibilityAddTraits(selection == token ? .isSelected : [])
             }
         }
         .padding(.vertical, 4)

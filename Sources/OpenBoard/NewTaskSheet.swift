@@ -215,13 +215,21 @@ private struct PropertyMenu<Content: View>: View {
             .font(.body)
             .controlSize(.regular)
             .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) { content }
-                        .labelStyle(BoardFilterLabelStyle())
-                        .font(.body)
-                        .padding(12)
+                ViewThatFits(in: .vertical) {
+                    choices.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { choices }
+                        .frame(height: 205)
                 }
-                .frame(width: 220, height: 205)
+                .frame(width: 220)
+                .frame(maxHeight: 205, alignment: .top)
             }
+    }
+
+    private var choices: some View {
+        VStack(alignment: .leading, spacing: 8) { content }
+            .labelStyle(BoardFilterLabelStyle())
+            .font(.body)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
     }
 }
