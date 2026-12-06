@@ -16,53 +16,75 @@ struct CreateLabelMenuItem: View {
         }
     }
 
-    static func present(model: AppModel, project: Project, onCreate: (TaskLabel) -> Void = { _ in }) {
-        let width: CGFloat = 284
-        let name = NSTextField(string: "")
-        name.placeholderString = "Label name"
-        name.setAccessibilityLabel("Label name")
-        var color = Palette.tokens[0]
-        let colors = NSHostingView(rootView: NewLabelColors { color = $0 })
-        let fields = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 62))
-        name.frame = NSRect(x: 0, y: 38, width: width, height: 24)
-        name.autoresizingMask = [.width]
-        colors.frame = NSRect(x: 0, y: 0, width: width, height: 28)
-        colors.autoresizingMask = [.width]
-        fields.addSubview(name)
-        fields.addSubview(colors)
+    static func present(model: AppModel, project: Project, onCreate: @escaping (TaskLabel) -> Void = { _ in }) {
+        guard var parent = NSApp.mainWindow ?? NSApp.keyWindow else { return }
+        while let child = parent.attachedSheet { parent = child }
 
-        let alert = NSAlert()
-        alert.messageText = "New Label"
-        alert.informativeText = "Add a label to \(project.name)."
-        alert.accessoryView = fields
-        alert.addButton(withTitle: "Create")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = name
-
-        while alert.runModal() == .alertFirstButtonReturn {
-            let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty else {
-                alert.informativeText = "Enter a name for the label."
-                continue
-            }
-            guard let label = model.createLabel(named: title, color: color, in: project)
-            else { return }
-            onCreate(label)
-            return
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 174),
+                            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        panel.title = "New Label"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isReleasedWhenClosed = false
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            panel.standardWindowButton(button)?.isHidden = true
         }
+        let dialog = NewLabelDialog(projectName: project.name, create: { [weak panel, weak parent] name, color in
+            guard let panel, let parent else { return }
+            let label = model.createLabel(named: name, color: color, in: project)
+            parent.endSheet(panel)
+            if let label { onCreate(label) }
+        }, cancel: { [weak panel, weak parent] in
+            if let panel, let parent { parent.endSheet(panel) }
+        })
+        panel.contentViewController = NSHostingController(
+            rootView: dialog.modifier(Themed()).defaultAppStorage(Launch.defaults)
+        )
+        parent.beginSheet(panel)
     }
 }
 
-private struct NewLabelColors: View {
-    @ViewState private var selection = Palette.tokens[0]
-    let onSelect: (String) -> Void
+private struct NewLabelDialog: View {
+    @ViewState private var name = ""
+    @ViewState private var color = Palette.tokens[0]
+    @FocusState private var nameFocused: Bool
+    let projectName: String
+    let create: (String, String) -> Void
+    let cancel: () -> Void
+
+    private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        ColorSwatches(selection: Binding(
-            get: { selection },
-            set: { selection = $0; onSelect($0) }
-        ))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Label color")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("New Label").font(.headline)
+            Text("Add a label to \(projectName).").foregroundStyle(.secondary)
+            TextField("Label name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: .infinity)
+                .focused($nameFocused)
+                .onSubmit(submit)
+            ColorSwatches(selection: $color)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Label color")
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .glassButton()
+                    .keyboardShortcut(.cancelAction)
+                Button("Create", action: submit)
+                    .glassButton(prominent: true)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(title.isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 340)
+        .ignoresSafeArea()
+        .onAppear { nameFocused = true }
+        .onExitCommand(perform: cancel)
+    }
+
+    private func submit() {
+        if !title.isEmpty { create(title, color) }
     }
 }

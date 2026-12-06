@@ -258,6 +258,12 @@ enum SnapshotRunner {
         precondition(legacyFont?.fontDescriptor.symbolicTraits.contains(.bold) == true)
         precondition(legacyFont?.fontDescriptor.symbolicTraits.contains(.italic) == false)
         precondition(combinedFont?.fontDescriptor.symbolicTraits.contains([.bold, .italic]) == true)
+        let nested = NSTextStorage(string: "this is a <em>t<em>es</em>t</em>")
+        MarkdownStyler.style(nested, active: nil)
+        let nestedText = nested.string as NSString
+        let closing = nestedText.range(of: "</em>", options: .backwards)
+        precondition(nested.attribute(.markdownHidden, at: closing.location, effectiveRange: nil) != nil)
+        precondition(nested.attribute(.foregroundColor, at: closing.location, effectiveRange: nil) as? NSColor == .clear)
         for (mode, appearance) in modes {
             setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(500))
@@ -271,6 +277,8 @@ enum SnapshotRunner {
         slashStorage.addLayoutManager(slashLayout)
         slashLayout.addTextContainer(slashContainer)
         let slashView = MarkdownTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 180), textContainer: slashContainer)
+        let menus = NoteMenuPresentation()
+        slashView.menuPresentation = menus
         let slashCoordinator = MarkdownEditor.Coordinator(MarkdownEditor(text: .constant("")))
         slashView.coordinator = slashCoordinator
         slashView.delegate = slashCoordinator
@@ -283,6 +291,7 @@ enum SnapshotRunner {
         slashCoordinator.restyle()
         slashView.updateBlockMenu()
         let menuOpened = slashView.blockMenuShownForTesting
+        precondition(menus.item?.kind == .blocks)
         if let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: editorWindow.windowNumber,
                                        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
@@ -409,6 +418,8 @@ enum SnapshotRunner {
             log("CREATE no sheet")
             return
         }
+        let controls = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+        precondition(controls.allSatisfy { window.standardWindowButton($0)?.isHidden == true })
         let title = "Typed in the sheet"
         func key(_ sheet: NSWindow, _ characters: String, code: UInt16 = 0) {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -427,6 +438,9 @@ enum SnapshotRunner {
         let dismissed = window.attachedSheet == nil && model.taskDraft == nil
         log("CREATE Escape closes new item \(dismissed)")
         precondition(dismissed)
+        if model.isSidebarVisible {
+            precondition(controls.allSatisfy { window.standardWindowButton($0)?.isHidden == false })
+        }
 
         model.beginNewTask()
         try? await Task.sleep(for: .milliseconds(900))

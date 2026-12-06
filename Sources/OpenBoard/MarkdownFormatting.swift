@@ -2,14 +2,58 @@ import AppKit
 import SwiftUI
 
 @MainActor @Observable
-final class NoteFormattingPresentation {
+final class NoteMenuPresentation {
+    enum Kind { case formatting, blocks, link, image }
+
     struct Item {
-        let toolbar: NoteFormattingToolbar
+        let owner: ObjectIdentifier
+        let kind: Kind
+        let content: AnyView
         let frame: CGRect
         let position: CGPoint
     }
 
     var item: Item?
+}
+
+private struct NoteMenuKey: EnvironmentKey {
+    static let defaultValue: NoteMenuPresentation? = nil
+}
+
+extension EnvironmentValues {
+    var noteMenu: NoteMenuPresentation? {
+        get { self[NoteMenuKey.self] }
+        set { self[NoteMenuKey.self] = newValue }
+    }
+}
+
+struct NoteMenus: ViewModifier {
+    @ViewState private var menu = NoteMenuPresentation()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.noteMenu, menu)
+            .overlay {
+                if let item = menu.item {
+                    item.content
+                        .noteMenuSurface()
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .id(item.kind)
+                        .position(item.position)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: menu.item?.kind)
+    }
+}
+
+private extension View {
+    func noteMenuSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9)
+        return background(.regularMaterial, in: shape)
+            .overlay { shape.strokeBorder(.separator).allowsHitTesting(false) }
+            .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+    }
 }
 
 enum NoteTextColor: String, CaseIterable {
@@ -81,44 +125,49 @@ enum NoteInlineFormat: CaseIterable {
 struct NoteFormattingToolbar: View {
     static let size = CGSize(width: 300, height: 40)
     @ViewState private var showsColors = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let active: Set<NoteInlineFormat>
     let apply: (NoteInlineFormat) -> Void
     let color: (NoteTextColor?) -> Void
     let link: () -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
+        ZStack {
             if showsColors {
-                tool("chevron.left", "Back to formatting") { showsColors = false }
-                tool("circle.slash", "Default text color") { color(nil) }
-                ForEach(NoteTextColor.allCases, id: \.self) { ink in
-                    Button { color(ink) } label: {
-                        Circle()
-                            .fill(Color(nsColor: ink.color))
-                            .overlay { Circle().strokeBorder(.primary.opacity(0.20)) }
-                            .frame(width: 17, height: 17)
-                            .frame(width: 29, height: 28)
-                            .contentShape(Rectangle())
+                HStack(spacing: 2) {
+                    tool("chevron.left", "Back to formatting") { showsColors = false }
+                    tool("circle.slash", "Default text color") { color(nil) }
+                    ForEach(NoteTextColor.allCases, id: \.self) { ink in
+                        Button { color(ink) } label: {
+                            Circle()
+                                .fill(Color(nsColor: ink.color))
+                                .overlay { Circle().strokeBorder(.primary.opacity(0.20)) }
+                                .frame(width: 17, height: 17)
+                                .frame(width: 29, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(ink.title)
+                        .accessibilityLabel(ink.title)
                     }
-                    .buttonStyle(.plain)
-                    .help(ink.title)
-                    .accessibilityLabel(ink.title)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .transition(.opacity.combined(with: .offset(x: 4)))
             } else {
-                ForEach(NoteInlineFormat.allCases, id: \.self) { format in
-                    tool(format.symbol, format.title, active: active.contains(format)) { apply(format) }
+                HStack(spacing: 2) {
+                    ForEach(NoteInlineFormat.allCases, id: \.self) { format in
+                        tool(format.symbol, format.title, active: active.contains(format)) { apply(format) }
+                    }
+                    Divider().frame(height: 18).padding(.horizontal, 3)
+                    tool("link", "Add link", action: link)
+                    tool("paintpalette", "Text color") { showsColors = true }
                 }
-                Divider().frame(height: 18).padding(.horizontal, 3)
-                tool("link", "Add link", action: link)
-                tool("paintpalette", "Text color") { showsColors = true }
+                .transition(.opacity.combined(with: .offset(x: -4)))
             }
         }
         .padding(6)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.separator) }
-        .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: showsColors)
     }
 
     private func tool(_ symbol: String, _ title: String, active: Bool = false, action: @escaping () -> Void) -> some View {

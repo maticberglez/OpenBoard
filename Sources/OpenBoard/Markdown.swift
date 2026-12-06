@@ -20,7 +20,7 @@ struct MarkdownEditor: NSViewRepresentable {
     var checklistColor: NSColor = .controlAccentColor
     var isEditable = true
     var onChecklistToggle: ((String) -> Void)?
-    var formattingPresentation: NoteFormattingPresentation?
+    @Environment(\.noteMenu) private var menuPresentation: NoteMenuPresentation?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -57,7 +57,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.attachmentData = attachmentData
         view.onDropImage = onDropImage
         view.onChecklistToggle = onChecklistToggle
-        view.formattingPresentation = formattingPresentation
+        view.menuPresentation = menuPresentation
         view.checklistColor = checklistColor
         view.string = text
         view.typingAttributes = MarkdownStyler.baseAttributes
@@ -102,7 +102,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.attachmentData = attachmentData
         view.onDropImage = onDropImage
         view.onChecklistToggle = onChecklistToggle
-        view.formattingPresentation = formattingPresentation
+        view.menuPresentation = menuPresentation
         view.checklistColor = checklistColor
         if view.string != text {
             let selection = view.selectedRanges
@@ -226,6 +226,7 @@ struct MarkdownEditor: NSViewRepresentable {
                 let character = characterIndexes[index]
                 guard character < storage.length else { continue }
                 if storage.attribute(.markdownHidden, at: character, effectiveRange: nil) != nil {
+                    newGlyphs[index] = 0
                     newProperties[index] = .null
                     changed = true
                 } else if let symbol = storage.attribute(.markdownSymbol, at: character, effectiveRange: nil) as? String {
@@ -274,16 +275,18 @@ final class MarkdownTextView: NSTextView {
         return accepted
     }
 
-    private var blockPopover: NSPopover?
     private var blockMenuUpdatePending = false
     private var blockRange: NSRange?
     private var blockCommands: [MarkdownBlockCommand] = []
     private var selectedBlock = 0
     private var dismissedSlash: Int?
-    private var linkPopover: NSPopover?
     private var linkRange: NSRange?
-    weak var formattingPresentation: NoteFormattingPresentation?
-    private var formattingMonitor: Any?
+    weak var menuPresentation: NoteMenuPresentation?
+    private var menuMonitor: Any?
+    private var presentedMenuKind: NoteMenuPresentation.Kind? {
+        guard let item = menuPresentation?.item, item.owner == ObjectIdentifier(self) else { return nil }
+        return item.kind
+    }
     private weak var zoomOverlay: ImageZoomOverlay?
     private static let linkPattern = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
 
@@ -314,27 +317,14 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func showBlockMenu() {
-        guard let window else { return }
-        let popover = blockPopover ?? NSPopover()
-        popover.behavior = .applicationDefined
-        popover.animates = !popover.isShown
+        guard menuPresentation != nil, let range = blockRange, let anchor = blockAnchor(at: range.location),
+              visibleRect.intersects(anchor), window != nil else { return }
         let content = MarkdownBlockMenu(commands: blockCommands, selection: selectedBlock, choose: { [weak self] command in
             self?.insertBlock(command)
         }, close: { [weak self] in self?.dismissBlockMenu() })
-        if let host = popover.contentViewController as? NSHostingController<MarkdownBlockMenu> {
-            host.rootView = content
-        } else {
-            popover.contentViewController = NSHostingController(rootView: content)
-        }
         let size = NSSize(width: 260, height: MarkdownBlockMenu.height(for: blockCommands.count))
-        if popover.contentSize != size { popover.contentSize = size }
-        blockPopover = popover
-        guard !popover.isShown else { return }
-        guard let range = blockRange, let anchor = blockAnchor(at: range.location) else { return }
-        popover.show(relativeTo: popoverAnchor(anchor, width: 260), of: self, preferredEdge: isFlipped ? .maxY : .minY)
-        enclosingScrollView?.hasVerticalScroller = false
-        // The text view keeps the keyboard while the list responds to arrows and Return.
-        window.makeFirstResponder(self)
+        if presentedMenuKind != .blocks { enclosingScrollView?.hasVerticalScroller = false }
+        showMenu(.blocks, content: content, at: anchor, size: size)
     }
 
     private func blockAnchor(at character: Int) -> NSRect? {
@@ -347,13 +337,6 @@ final class MarkdownTextView: NSTextView {
         let row = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
         return NSRect(x: textContainerOrigin.x + glyph.minX, y: textContainerOrigin.y + row.maxY,
                       width: max(glyph.width, 1), height: 1)
-    }
-
-    private func popoverAnchor(_ anchor: NSRect, width: CGFloat) -> NSRect {
-        let frame = visibleRect
-        let halfWidth = min(frame.width / 2, width / 2 + 8)
-        let center = anchor.midX.clamped(to: (frame.minX + halfWidth)...(frame.maxX - halfWidth))
-        return NSRect(x: center - 0.5, y: anchor.minY, width: 1, height: anchor.height)
     }
 
     private func insertBlock(_ command: MarkdownBlockCommand) {
@@ -376,10 +359,10 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func closeBlockMenu() {
-        if blockPopover?.isShown == true {
+        if presentedMenuKind == .blocks {
             enclosingScrollView?.hasVerticalScroller = isEditable
         }
-        blockPopover?.close()
+        closeMenu(.blocks)
         blockRange = nil
         blockCommands = []
     }
@@ -392,7 +375,7 @@ final class MarkdownTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode != 51 { selectImage(nil) }
-        if blockPopover?.isShown == true {
+        if presentedMenuKind == .blocks {
             switch event.keyCode {
             case 125, 126:
                 if !blockCommands.isEmpty {
@@ -409,13 +392,13 @@ final class MarkdownTextView: NSTextView {
             default: break
             }
         }
-        if imagePicker?.isShown == true {
+        if presentedMenuKind == .image {
             closeImagePicker()
             if event.keyCode == 53 { return }
         }
         if event.keyCode == 53 {
-            if linkPopover?.isShown == true { closeLinkPopover(); return }
-            if formattingPresentation?.item != nil { closeFormattingToolbar(); return }
+            if presentedMenuKind == .link { closeLinkPopover(); return }
+            if presentedMenuKind == .formatting { closeFormattingToolbar(); return }
         }
         if !isEditable {
             if event.keyCode == 53 { onEscape(); return }
@@ -443,6 +426,7 @@ final class MarkdownTextView: NSTextView {
             closeLinkPopover()
             closeFormattingToolbar()
             closeImagePicker()
+            stopMenuMonitoring()
             zoomOverlay?.removeFromSuperview()
             imageTasks.values.forEach { $0.cancel() }
             attemptedImages.subtract(imageTasks.keys)
@@ -567,45 +551,31 @@ final class MarkdownTextView: NSTextView {
         } catch { return nil }
     }
 
-    private var imagePicker: NSPopover?
     private var imageInsertionRange: NSRange?
 
     private func closeImagePicker() {
-        guard let picker = imagePicker else { return }
-        picker.performClose(nil)
-        imagePicker = nil
+        closeMenu(.image)
         imageInsertionRange = nil
     }
 
     private func showImagePicker(replacing range: NSRange) {
-        guard let window, let anchor = blockAnchor(at: range.location) else { return }
-        closeImagePicker()
-        let picker = NSPopover()
-        picker.behavior = .applicationDefined
-        picker.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard let anchor = blockAnchor(at: range.location) else { return }
         imageInsertionRange = range
-        imagePicker = picker
-        picker.contentViewController = NSHostingController(rootView:
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Choose an image").font(.headline)
-                    Spacer()
-                    Button { [weak self] in self?.closeImagePicker() } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.cancelAction)
-                        .accessibilityLabel("Close image chooser")
-                }
-                Button { [weak self] in self?.chooseImage() } label: {
-                    Label("Upload file", systemImage: "photo.badge.plus")
-                }
-                .glassButton()
+        let content = VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Choose an image").font(.headline)
+                Spacer()
+                Button { [weak self] in self?.closeImagePicker() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close image chooser")
             }
-            .padding(16)
-            .frame(width: 260)
-        )
-        picker.contentSize = NSSize(width: 260, height: 92)
-        picker.show(relativeTo: popoverAnchor(anchor, width: 260), of: self, preferredEdge: isFlipped ? .maxY : .minY)
-        window.makeFirstResponder(self)
+            Button { [weak self] in self?.chooseImage() } label: {
+                Label("Upload file", systemImage: "photo.badge.plus")
+            }
+            .glassButton()
+        }
+        .padding(12)
+        showMenu(.image, content: content, at: anchor, size: NSSize(width: 240, height: 74))
     }
 
     private func chooseImage() {
@@ -708,7 +678,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     var imagePreviewCountForTesting: Int { imagePanels.count }
-    var blockMenuShownForTesting: Bool { blockPopover?.isShown == true }
+    var blockMenuShownForTesting: Bool { presentedMenuKind == .blocks }
     #endif
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -1676,8 +1646,8 @@ final class MarkdownTextView: NSTextView {
     fileprivate func updateFormattingToolbar() {
         guard !preservingViewport else { return }
         let range = selectedRange()
-        guard isFocused, canFormat(range), let anchor = selectionAnchor(range),
-              let windowContent = window?.contentView, let formattingPresentation else {
+        guard presentedMenuKind != .link, isFocused, canFormat(range),
+              let anchor = selectionAnchor(range) else {
             closeFormattingToolbar()
             return
         }
@@ -1692,44 +1662,68 @@ final class MarkdownTextView: NSTextView {
                                   replacing: NoteTextColor.allCases.map { ($0.openingTag, NoteTextColor.closingTag) },
                                   toggles: false)
         }, link: { [weak self] in self?.linkSelection(range) })
-        let anchorInWindow = windowContent.convert(anchor, from: self)
+        showMenu(.formatting, content: content, at: anchor, size: NoteFormattingToolbar.size)
+    }
+
+    private func showMenu(_ kind: NoteMenuPresentation.Kind, content: some View, at anchor: NSRect, size: NSSize) {
+        guard let windowContent = window?.contentView, let menuPresentation else { return }
+        let anchor = windowContent.convert(anchor, from: self)
         let bounds = windowContent.bounds.insetBy(dx: 8, dy: 8)
-        let size = NoteFormattingToolbar.size
-        let x = min(max(bounds.minX, anchorInWindow.midX - size.width / 2), max(bounds.minX, bounds.maxX - size.width))
-        let gap: CGFloat = 5
-        let y: CGFloat
-        if windowContent.isFlipped {
-            let above = anchorInWindow.minY - gap - size.height
-            y = above >= bounds.minY ? above : anchorInWindow.maxY + gap
-        } else {
-            let above = anchorInWindow.maxY + gap
-            y = above + size.height <= bounds.maxY ? above : anchorInWindow.minY - gap - size.height
-        }
-        let frame = NSRect(origin: NSPoint(x: x, y: y), size: size)
-        let offset = CGPoint(x: frame.midX - windowContent.bounds.minX,
-                            y: windowContent.isFlipped ? frame.midY - windowContent.bounds.minY : windowContent.bounds.maxY - frame.midY)
-        formattingPresentation.item = .init(toolbar: content, frame: frame, position: offset)
-        if formattingMonitor == nil {
-            formattingMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
-                guard let self, let item = self.formattingPresentation?.item, let windowContent = window?.contentView else { return event }
-                if event.type == .keyDown {
-                    if event.window === window, event.keyCode == 53 { closeFormattingToolbar(); return nil }
-                } else if event.window !== window || event.type == .scrollWheel
-                            || !item.frame.contains(windowContent.convert(event.locationInWindow, from: nil)) {
-                    closeFormattingToolbar()
-                }
-                return event
+        let top = windowContent.isFlipped ? anchor.minY : windowContent.bounds.maxY - anchor.maxY
+        let bottom = top + anchor.height
+        let above = top - size.height - 5
+        let below = bottom + 5
+        let prefersAbove = kind == .formatting
+        let fitsAbove = above >= 8
+        let fitsBelow = below + size.height <= bounds.height + 8
+        let desiredY = (prefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove) ? above : below
+        let y = min(max(8, desiredY), max(8, bounds.height + 8 - size.height))
+        let x = min(max(bounds.minX, anchor.midX - size.width / 2), max(bounds.minX, bounds.maxX - size.width))
+        let frame = NSRect(x: x, y: windowContent.isFlipped ? y : windowContent.bounds.maxY - y - size.height,
+                           width: size.width, height: size.height)
+        let position = CGPoint(x: x - windowContent.bounds.minX + size.width / 2, y: y + size.height / 2)
+        menuPresentation.item = .init(owner: ObjectIdentifier(self), kind: kind,
+                                      content: AnyView(content.frame(width: size.width, height: size.height)),
+                                      frame: frame, position: position)
+        guard menuMonitor == nil else { return }
+        menuMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
+            guard let self, let item = self.menuPresentation?.item, item.owner == ObjectIdentifier(self),
+                  let windowContent = window?.contentView else { return event }
+            if event.type == .keyDown {
+                guard event.window === window, event.keyCode == 53 else { return event }
+                dismissMenu(item.kind)
+                if item.kind == .link { window?.makeFirstResponder(self) }
+                return nil
             }
+            let inside = event.window === window && item.frame.contains(windowContent.convert(event.locationInWindow, from: nil))
+            if !inside { dismissMenu(item.kind) }
+            return event
         }
     }
 
-    fileprivate func closeFormattingToolbar() {
-        if formattingPresentation?.item != nil { formattingPresentation?.item = nil }
-        if let formattingMonitor {
-            NSEvent.removeMonitor(formattingMonitor)
-            self.formattingMonitor = nil
+    private func dismissMenu(_ kind: NoteMenuPresentation.Kind) {
+        switch kind {
+        case .formatting: closeFormattingToolbar()
+        case .blocks: dismissBlockMenu()
+        case .link: closeLinkPopover()
+        case .image: closeImagePicker()
         }
     }
+
+    private func closeMenu(_ kind: NoteMenuPresentation.Kind) {
+        guard presentedMenuKind == kind else { return }
+        menuPresentation?.item = nil
+        stopMenuMonitoring()
+    }
+
+    private func stopMenuMonitoring() {
+        if let menuMonitor {
+            NSEvent.removeMonitor(menuMonitor)
+            self.menuMonitor = nil
+        }
+    }
+
+    fileprivate func closeFormattingToolbar() { closeMenu(.formatting) }
 
     private typealias Delimiters = (open: String, close: String)
 
@@ -1826,10 +1820,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func showLinkPopover(range: NSRange, label: String, url: String, anchor: NSRect) {
-        guard let window else { return }
-        let popover = linkPopover ?? NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
+        closeFormattingToolbar()
         let content = MarkdownLinkPopover(url: url, save: { [weak self] url in
             guard let self, let current = self.linkRange else { return }
             self.closeLinkPopover()
@@ -1849,12 +1840,8 @@ final class MarkdownTextView: NSTextView {
             self?.closeLinkPopover()
             self?.window?.makeFirstResponder(self)
         })
-        popover.contentViewController = NSHostingController(rootView: content)
-        popover.contentSize = NSSize(width: 326, height: 52)
-        linkPopover = popover
         linkRange = range
-        window.makeFirstResponder(self)
-        popover.show(relativeTo: popoverAnchor(anchor, width: 326), of: self, preferredEdge: isFlipped ? .maxY : .minY)
+        showMenu(.link, content: content, at: anchor, size: NSSize(width: 326, height: 46))
     }
 
     private func showZoom(for image: NSImage) {
@@ -1874,7 +1861,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func closeLinkPopover() {
-        linkPopover?.close()
+        closeMenu(.link)
         linkRange = nil
     }
 
@@ -1884,8 +1871,8 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if linkPopover?.isShown == true { closeLinkPopover(); return }
-        if formattingPresentation?.item != nil { closeFormattingToolbar(); return }
+        if presentedMenuKind == .link { closeLinkPopover(); return }
+        if presentedMenuKind == .formatting { closeFormattingToolbar(); return }
         super.cancelOperation(sender)
     }
 
@@ -1919,7 +1906,6 @@ final class MarkdownTextView: NSTextView {
 
 private struct MarkdownLinkPopover: View {
     @ViewState private var url: String
-    @FocusState private var urlFocused: Bool
     let save: (String) -> Void
     let open: () -> Void
     let canEdit: Bool
@@ -1939,10 +1925,12 @@ private struct MarkdownLinkPopover: View {
     var body: some View {
         HStack(spacing: 8) {
             if canEdit {
-                TextField("Enter a link", text: $url)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($urlFocused)
-                    .onSubmit(submit)
+                PlainTextField(placeholder: "Enter a link", text: $url, focusesOnAppear: true,
+                               onSubmit: submit, onCancel: dismiss)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator).allowsHitTesting(false) }
                 Button("Link", action: submit)
                     .keyboardShortcut(.defaultAction)
                     .glassButton()
@@ -1959,8 +1947,6 @@ private struct MarkdownLinkPopover: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(width: 326, height: 52)
-        .defaultFocus($urlFocused, true)
         .onExitCommand(perform: dismiss)
     }
 
@@ -2242,8 +2228,7 @@ enum MarkdownStyler {
     private static let boldItalic = regex(#"(\*{3}|_{3})(?=\S)(.+?)(?<=\S)\1"#)
     private static let italic = regex(#"((?<![*_\w])\*(?!\*)|(?<![_\w])_(?!_))(?=\S)(.+?)(?<=\S)\1(?![_\w])"#)
     private static let strike = regex(#"~~(?=\S)(.+?)(?<=\S)~~"#)
-    private static let strong = regex(#"<strong>(.*?)</strong>"#)
-    private static let emphasis = regex(#"<em>(.*?)</em>"#)
+    private static let emphasisTag = regex(#"<(/?)(em|strong)>"#)
     private static let underline = regex(#"<u>(.*?)</u>"#)
     private static let subscriptText = regex(#"<sub>(.*?)</sub>"#)
     private static let superscriptText = regex(#"<sup>(.*?)</sup>"#)
@@ -2446,17 +2431,22 @@ enum MarkdownStyler {
         func outsideCode(_ range: NSRange) -> Bool {
             !codeRanges.contains { NSIntersectionRange($0, range).length > 0 }
         }
+        func hideMarker(_ marker: NSRange) {
+            storage.addAttribute(.foregroundColor, value: NSColor.clear, range: absolute(marker))
+            hide(marker)
+        }
+        func markPair(_ open: NSRange, _ close: NSRange) {
+            let span = InlineFormatSpan(opening: absolute(open), closing: absolute(close))
+            storage.addAttribute(.markdownFormatMarker, value: span, range: span.opening)
+            storage.addAttribute(.markdownFormatMarker, value: span, range: span.closing)
+            hideMarker(open)
+            hideMarker(close)
+        }
         func markers(_ match: NSTextCheckingResult, inner: Int) {
             let body = match.range(at: inner)
             let open = NSRange(location: match.range.location, length: body.location - match.range.location)
             let close = NSRange(location: NSMaxRange(body), length: NSMaxRange(match.range) - NSMaxRange(body))
-            let span = InlineFormatSpan(opening: absolute(open), closing: absolute(close))
-            storage.addAttribute(.markdownFormatMarker, value: span, range: span.opening)
-            storage.addAttribute(.markdownFormatMarker, value: span, range: span.closing)
-            for marker in [open, close] {
-                dim(marker)
-                hide(marker)
-            }
+            markPair(open, close)
         }
         func addTrait(_ trait: NSFontTraitMask, to range: NSRange) {
             storage.enumerateAttribute(.font, in: absolute(range)) { value, subrange, _ in
@@ -2487,10 +2477,16 @@ enum MarkdownStyler {
             addTrait(.italicFontMask, to: match.range(at: 2))
             markers(match, inner: 2)
         }
-        for (pattern, trait) in [(strong, NSFontTraitMask.boldFontMask), (emphasis, NSFontTraitMask.italicFontMask)] {
-            for match in pattern.matches(in: raw, range: content) where delimitersOutsideCode(match.range) {
-                addTrait(trait, to: match.range(at: 1))
-                markers(match, inner: 1)
+        var openTags: [String: [NSRange]] = [:]
+        for token in emphasisTag.matches(in: raw, range: content) where outsideCode(token.range) {
+            let tag = (raw as NSString).substring(with: token.range(at: 2))
+            hideMarker(token.range)
+            if token.range(at: 1).length == 0 {
+                openTags[tag, default: []].append(token.range)
+            } else if let open = openTags[tag]?.popLast() {
+                let body = NSRange(location: NSMaxRange(open), length: token.range.location - NSMaxRange(open))
+                addTrait(tag == "em" ? .italicFontMask : .boldFontMask, to: body)
+                markPair(open, token.range)
             }
         }
         for match in strike.matches(in: raw, range: content) where outsideCode(match.range) {
@@ -2530,6 +2526,9 @@ enum MarkdownStyler {
                 storage.addAttribute(.foregroundColor, value: color.color, range: absolute(match.range(at: 2)))
                 markers(match, inner: 2)
             }
+        }
+        storage.enumerateAttribute(.markdownHidden, in: line) { value, range, _ in
+            if value != nil { storage.addAttribute(.foregroundColor, value: NSColor.clear, range: range) }
         }
     }
 }

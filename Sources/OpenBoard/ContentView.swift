@@ -62,8 +62,7 @@ struct ContentView: View {
         .animation(.snappy(duration: 0.22), value: isPeeking)
         .onChange(of: model.isSidebarVisible) { isPeeking = false }
         // The traffic lights belong to the sidebar: they hide with it and come back while it peeks.
-        .background(WindowControls(isHidden: !model.isSidebarVisible && !isPeeking))
-        .background(MainWindowSetup())
+        .background(MainWindowSetup(hidesControls: !model.isSidebarVisible && !isPeeking))
         .background { WindowBackground(model: model) }
         .ignoresSafeArea()
         .overlay {
@@ -97,6 +96,7 @@ struct ContentView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.28), value: model.taskDraft != nil)
+            .modifier(NoteMenus())
             .preferredColorScheme(appearance.colorScheme)
             .environment(\.colorScheme, appearance.colorScheme ?? colorScheme)
         }

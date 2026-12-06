@@ -3,33 +3,17 @@ import SwiftUI
 
 // The main window's AppKit side: its traffic lights, and its frame saved without Resume.
 
-/// Shows or hides the window's close, minimize, and zoom buttons.
-struct WindowControls: NSViewRepresentable {
-    let isHidden: Bool
-
-    func makeNSView(context: Context) -> NSView {
-        NSView()
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        let hidden = isHidden
-        DispatchQueue.main.async {
-            guard let window = view.window else { return }
-            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                window.standardWindowButton(kind)?.isHidden = hidden
-            }
-            // Showing the buttons makes AppKit lay them out again, including the zoom button.
-            NotificationCenter.default.post(name: TrafficLights.visibilityChanged, object: window)
-        }
-    }
-}
-
 /// Keeps the window out of macOS's Resume: AppKit would otherwise photograph the whole window after
 /// every state change to save with it (a 19 MB image plus a 19 MB copy each time, which left the app
 /// 40 to 80 MB heavier after a while). The window's frame is saved by name instead.
 struct MainWindowSetup: NSViewRepresentable {
+    let hidesControls: Bool
+
     final class Probe: NSView {
         private var lights: TrafficLights?
+        var hidesControls = false {
+            didSet { lights?.setHidden(hidesControls) }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -37,6 +21,7 @@ struct MainWindowSetup: NSViewRepresentable {
             guard let window, lights == nil else { return }
             window.isRestorable = false
             lights = TrafficLights(window: window)
+            lights?.setHidden(hidesControls)
             if !Launch.isTest {
                 window.setFrameUsingName("Main")
                 window.setFrameAutosaveName("Main")
@@ -45,7 +30,9 @@ struct MainWindowSetup: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) {}
+    func updateNSView(_ view: Probe, context: Context) {
+        DispatchQueue.main.async { view.hidesControls = hidesControls }
+    }
 }
 
 /// Sets the close, minimize, and zoom buttons further in from the corner, where macOS's own apps with
@@ -58,22 +45,26 @@ final class TrafficLights {
     static let center = CGPoint(x: 22, y: 24)
     /// From one button's center to the next.
     static let spacing = 22.0
-    static let visibilityChanged = Notification.Name("OpenBoardWindowControlsVisibilityChanged")
 
     private weak var window: NSWindow?
     // Read in deinit to remove them; only touched on the main thread.
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     private var isPlacing = false
     private var appearance: NSKeyValueObservation?
+    private var sidebarHidden = false
+    private var presentingSheet = false
 
     init(window: NSWindow) {
         self.window = window
         let center = NotificationCenter.default
-        for name in [Self.visibilityChanged, NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification,
+        for name in [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification,
                      NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                     NSWindow.didBecomeMainNotification, NSWindow.didChangeScreenNotification] {
+                     NSWindow.didBecomeMainNotification, NSWindow.didChangeScreenNotification,
+                     NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] {
             observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    if name == NSWindow.willBeginSheetNotification { self?.presentingSheet = true }
+                    if name == NSWindow.didEndSheetNotification { self?.presentingSheet = false }
                     self?.place()
                     // AppKit may finish its title bar layout on the next run-loop turn.
                     DispatchQueue.main.async { self?.place() }
@@ -103,13 +94,23 @@ final class TrafficLights {
 
     private static let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
 
+    func setHidden(_ hidden: Bool) {
+        sidebarHidden = hidden
+        place()
+    }
+
     func place() {
-        guard !isPlacing, let window, !window.styleMask.contains(.fullScreen),
+        guard !isPlacing, let window else { return }
+        isPlacing = true
+        defer { isPlacing = false }
+        let hidden = sidebarHidden || presentingSheet || window.attachedSheet != nil
+        for kind in Self.kinds {
+            if let button = window.standardWindowButton(kind), button.isHidden != hidden { button.isHidden = hidden }
+        }
+        guard !window.styleMask.contains(.fullScreen),
               let close = window.standardWindowButton(.closeButton),
               let bar = close.superview, let container = bar.superview
         else { return }
-        isPlacing = true
-        defer { isPlacing = false }
         // The title bar grows to hold the buttons at their new height, so they stay clickable.
         let height = Self.center.y * 2
         var frame = container.frame
