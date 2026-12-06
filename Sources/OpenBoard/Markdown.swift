@@ -37,6 +37,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.delegate = context.coordinator
         view.coordinator = context.coordinator
         view.isRichText = false
+        view.selectedTextAttributes = [.backgroundColor: NSColor.controlAccentColor.withAlphaComponent(0.28)]
         view.isEditable = isEditable
         view.isSelectable = isEditable
         view.allowsUndo = true
@@ -68,6 +69,7 @@ struct MarkdownEditor: NSViewRepresentable {
         scroll.contentView.clipsToBounds = true
         scroll.hasVerticalScroller = isEditable
         scroll.hasHorizontalScroller = false
+        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         context.coordinator.view = view
         context.coordinator.restyle()
@@ -111,7 +113,7 @@ struct MarkdownEditor: NSViewRepresentable {
             let length = (text as NSString).length
             view.selectedRanges = selection.map { NSValue(range: NSRange(location: min($0.rangeValue.location, length), length: 0)) }
             context.coordinator.restyle()
-            view.updateBlockMenu()
+            view.scheduleBlockMenuUpdate()
         }
     }
 
@@ -127,7 +129,7 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let view else { return }
             parent.text = view.string
             restyle()
-            view.updateBlockMenu()
+            view.scheduleBlockMenuUpdate()
             if view.selectedRange().length == 0 { view.closeFormattingToolbar() }
         }
 
@@ -148,6 +150,11 @@ struct MarkdownEditor: NSViewRepresentable {
                     else { position = NSMaxRange(line) }
                 }
                 guard position < source.length else { return position }
+                var formatMarker = NSRange()
+                if storage.attribute(.markdownFormatMarker, at: position, effectiveRange: &formatMarker) != nil,
+                   position > formatMarker.location {
+                    return backward ? formatMarker.location : NSMaxRange(formatMarker)
+                }
                 let line = source.paragraphRange(for: NSRange(location: position, length: 0))
                 guard storage.attribute(.markdownCodeBlock, at: line.location, effectiveRange: nil) == nil,
                       let marker = MarkdownTextView.blockPrefix(in: source.substring(with: line)) else { return position }
@@ -167,7 +174,7 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let view else { return }
             if currentActiveRange(view) != activeRange { restyle() }
             view.needsDisplay = true
-            view.updateBlockMenu()
+            view.scheduleBlockMenuUpdate()
             if NSEvent.pressedMouseButtons & 1 == 0 { view.updateFormattingToolbar() }
         }
 
@@ -268,6 +275,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     private var blockPopover: NSPopover?
+    private var blockMenuUpdatePending = false
     private var blockRange: NSRange?
     private var blockCommands: [MarkdownBlockCommand] = []
     private var selectedBlock = 0
@@ -278,6 +286,17 @@ final class MarkdownTextView: NSTextView {
     private var formattingMonitor: Any?
     private weak var zoomOverlay: ImageZoomOverlay?
     private static let linkPattern = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
+
+    fileprivate func scheduleBlockMenuUpdate() {
+        guard !blockMenuUpdatePending else { return }
+        blockMenuUpdatePending = true
+        // AppKit can run its layout loop when a popover changes size. Let TextKit finish editing first.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            blockMenuUpdatePending = false
+            updateBlockMenu()
+        }
+    }
 
     func updateBlockMenu() {
         guard isEditable, isFocused, codeBlockRange(at: selectedRange().location) == nil,
@@ -298,7 +317,7 @@ final class MarkdownTextView: NSTextView {
         guard let window else { return }
         let popover = blockPopover ?? NSPopover()
         popover.behavior = .applicationDefined
-        popover.animates = true
+        popover.animates = !popover.isShown
         let content = MarkdownBlockMenu(commands: blockCommands, selection: selectedBlock, choose: { [weak self] command in
             self?.insertBlock(command)
         }, close: { [weak self] in self?.dismissBlockMenu() })
@@ -307,12 +326,13 @@ final class MarkdownTextView: NSTextView {
         } else {
             popover.contentViewController = NSHostingController(rootView: content)
         }
-        popover.contentSize = NSSize(width: 260, height: min(350, CGFloat(max(1, blockCommands.count)) * 34 + 51))
+        let size = NSSize(width: 260, height: MarkdownBlockMenu.height(for: blockCommands.count))
+        if popover.contentSize != size { popover.contentSize = size }
         blockPopover = popover
         guard !popover.isShown else { return }
         guard let range = blockRange, let anchor = blockAnchor(at: range.location) else { return }
         popover.show(relativeTo: popoverAnchor(anchor, width: 260), of: self, preferredEdge: isFlipped ? .maxY : .minY)
-        enclosingScrollView?.verticalScroller?.alphaValue = 0
+        enclosingScrollView?.hasVerticalScroller = false
         // The text view keeps the keyboard while the list responds to arrows and Return.
         window.makeFirstResponder(self)
     }
@@ -356,8 +376,10 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func closeBlockMenu() {
+        if blockPopover?.isShown == true {
+            enclosingScrollView?.hasVerticalScroller = isEditable
+        }
         blockPopover?.close()
-        enclosingScrollView?.verticalScroller?.alphaValue = 1
         blockRange = nil
         blockCommands = []
     }
@@ -943,6 +965,19 @@ final class MarkdownTextView: NSTextView {
             let start = max(0, affectedCharRange.location - 1)
             let end = min(source.length, NSMaxRange(affectedCharRange) + 1)
             var allowed = true
+            storage.enumerateAttribute(.markdownFormatMarker, in: NSRange(location: start, length: end - start)) { value, hit, stop in
+                guard let marker = value as? InlineFormatSpan else { return }
+                let changeStart = affectedCharRange.location
+                let changeEnd = NSMaxRange(affectedCharRange)
+                let delimiter = NSLocationInRange(hit.location, marker.opening) ? marker.opening : marker.closing
+                if affectedCharRange.length == 0 {
+                    allowed = !(changeStart > delimiter.location && changeStart < NSMaxRange(delimiter))
+                } else if NSIntersectionRange(affectedCharRange, delimiter).length > 0 {
+                    allowed = changeStart <= marker.opening.location && changeEnd >= NSMaxRange(marker.closing)
+                }
+                if !allowed { stop.pointee = true }
+            }
+            if !allowed { return false }
             storage.enumerateAttribute(.markdownRule, in: NSRange(location: start, length: end - start)) { rule, hit, stop in
                 guard rule != nil, let paragraph = divider(at: hit.location) else { return }
                 var separator = NSRange()
@@ -973,6 +1008,7 @@ final class MarkdownTextView: NSTextView {
     override func deleteBackward(_ sender: Any?) {
         let selection = selectedRange()
         let source = string as NSString
+        if deleteInlineFormatting(selection, backward: true) { return }
         if selection.length == 0, selection.location > 0 {
             let previous = selection.location - 1
             if let block = divider(at: previous) ?? divider(at: previous - 1),
@@ -1052,6 +1088,7 @@ final class MarkdownTextView: NSTextView {
     override func deleteForward(_ sender: Any?) {
         let selection = selectedRange()
         let source = string as NSString
+        if deleteInlineFormatting(selection, backward: false) { return }
         let line = source.paragraphRange(for: selection)
         let nextStart = NSMaxRange(line)
         if selection.length == 0, selection.location < source.length,
@@ -1074,6 +1111,48 @@ final class MarkdownTextView: NSTextView {
             }
         }
         super.deleteForward(sender)
+    }
+
+    /// Delete visible text across a formatting boundary without leaving half of the stored markup.
+    private func deleteInlineFormatting(_ selection: NSRange, backward: Bool) -> Bool {
+        guard let storage = textStorage, storage.length > 0 else { return false }
+        let source = storage.string as NSString
+        var target = selection
+        var skippedMarkup = false
+        if target.length == 0 {
+            var character = selection.location - (backward ? 1 : 0)
+            while character >= 0, character < storage.length {
+                var boundary = NSRange()
+                guard storage.attribute(.markdownFormatMarker, at: character, effectiveRange: &boundary) != nil else { break }
+                skippedMarkup = true
+                character = backward ? boundary.location - 1 : NSMaxRange(boundary)
+            }
+            guard character >= 0, character < storage.length else { return skippedMarkup }
+            target = source.rangeOfComposedCharacterSequence(at: character)
+        }
+        let search = source.paragraphRange(for: target)
+        let removals = NSMutableIndexSet(indexesIn: target)
+        var removesMarkup = false
+        storage.enumerateAttribute(.markdownFormatMarker, in: search) { value, _, _ in
+            guard let marker = value as? InlineFormatSpan,
+                  NSIntersectionRange(target, marker.opening).length > 0
+                    || NSIntersectionRange(target, marker.closing).length > 0
+                    || (target.location <= NSMaxRange(marker.opening) && NSMaxRange(target) >= marker.closing.location)
+            else { return }
+            removesMarkup = true
+            removals.add(in: marker.opening)
+            removals.add(in: marker.closing)
+        }
+        guard removesMarkup || skippedMarkup else { return false }
+        let changed = NSRange(location: removals.firstIndex, length: removals.lastIndex - removals.firstIndex + 1)
+        let replacement = NSMutableString(string: source.substring(with: changed))
+        removals.enumerateRanges(options: .reverse) { removed, _ in
+            replacement.deleteCharacters(in: NSRange(location: removed.location - changed.location, length: removed.length))
+        }
+        let originalPrefix = NSRange(location: changed.location, length: target.location - changed.location)
+        let caret = target.location - removals.countOfIndexes(in: originalPrefix)
+        replaceKeepingSelection(replacement as String, range: changed, selection: NSRange(location: caret, length: 0))
+        return true
     }
 
     private func codeBlockRange(at index: Int) -> NSRange? {
@@ -1258,8 +1337,8 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func resizeHandle(in rect: NSRect, edge: Int) -> NSRect {
-        let height = min(44, max(8, rect.height - 8))
-        return NSRect(x: edge < 0 ? rect.minX + 6 : rect.maxX - 13, y: rect.midY - height / 2, width: 7, height: height)
+        let height = min(36, max(8, rect.height - 8))
+        return NSRect(x: edge < 0 ? rect.minX + 6 : rect.maxX - 12, y: rect.midY - height / 2, width: 6, height: height)
     }
 
     private func selectImage(_ block: NSRange?) {
@@ -1603,9 +1682,11 @@ final class MarkdownTextView: NSTextView {
             return
         }
         let source = string as NSString
-        let active = Set(NoteInlineFormat.allCases.filter { enclosed(range, in: source, by: $0.delimiters) != nil })
+        let active = Set(NoteInlineFormat.allCases.filter { format in
+            format.supportedDelimiters.contains { enclosed(range, in: source, by: $0) != nil }
+        })
         let content = NoteFormattingToolbar(active: active, apply: { [weak self] format in
-            self?.formatSelection(range, with: format.delimiters, replacing: [format.delimiters])
+            self?.formatSelection(range, with: format.delimiters, replacing: format.supportedDelimiters)
         }, color: { [weak self] color in
             self?.formatSelection(range, with: color.map { ($0.openingTag, NoteTextColor.closingTag) },
                                   replacing: NoteTextColor.allCases.map { ($0.openingTag, NoteTextColor.closingTag) },
@@ -1656,10 +1737,17 @@ final class MarkdownTextView: NSTextView {
         let prefix = pair.open.utf16.count
         let suffix = pair.close.utf16.count
         let selected = source.substring(with: range)
-        if range.length > prefix + suffix, selected.hasPrefix(pair.open), selected.hasSuffix(pair.close) {
+        func exactOpening(at location: Int) -> Bool {
+            guard pair.open == "_" || pair.open == "*" else { return true }
+            return location + 1 < source.length
+                && source.substring(with: NSRange(location: location + 1, length: 1)) != pair.open
+                && (location == 0 || source.substring(with: NSRange(location: location - 1, length: 1)) != pair.open)
+        }
+        if range.length > prefix + suffix, selected.hasPrefix(pair.open), selected.hasSuffix(pair.close),
+           exactOpening(at: range.location) {
             return (range, NSRange(location: range.location + prefix, length: range.length - prefix - suffix))
         }
-        if range.location >= prefix, NSMaxRange(range) + suffix <= source.length,
+        if range.location >= prefix, NSMaxRange(range) + suffix <= source.length, exactOpening(at: range.location - prefix),
            source.substring(with: NSRange(location: range.location - prefix, length: prefix)) == pair.open,
            source.substring(with: NSRange(location: NSMaxRange(range), length: suffix)) == pair.close {
             return (NSRange(location: range.location - prefix, length: range.length + prefix + suffix), range)
@@ -1733,11 +1821,11 @@ final class MarkdownTextView: NSTextView {
         } else {
             let label = source.substring(with: range)
             guard !label.contains(where: \.isNewline) else { return }
-            showLinkPopover(range: range, label: label, url: "", anchor: anchor, inserting: true)
+            showLinkPopover(range: range, label: label, url: "", anchor: anchor)
         }
     }
 
-    private func showLinkPopover(range: NSRange, label: String, url: String, anchor: NSRect, inserting: Bool = false) {
+    private func showLinkPopover(range: NSRange, label: String, url: String, anchor: NSRect) {
         guard let window else { return }
         let popover = linkPopover ?? NSPopover()
         popover.behavior = .transient
@@ -1745,19 +1833,19 @@ final class MarkdownTextView: NSTextView {
         let content = MarkdownLinkPopover(url: url, save: { [weak self] url in
             guard let self, let current = self.linkRange else { return }
             self.closeLinkPopover()
+            if url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.replaceKeepingSelection(label, range: current,
+                                             selection: NSRange(location: current.location, length: label.utf16.count))
+                return
+            }
             let safeLabel = label.replacingOccurrences(of: "]", with: "\\]").replacingOccurrences(of: "\n", with: " ")
             let safeURL = Self.normalizedLinkURL(url).replacingOccurrences(of: ")", with: "%29").replacingOccurrences(of: " ", with: "%20")
             self.replaceKeepingSelection("[\(safeLabel)](\(safeURL))", range: current,
                                          selection: NSRange(location: current.location + 1, length: safeLabel.utf16.count))
-        }, remove: { [weak self] in
-            guard let self, let current = self.linkRange else { return }
-            self.closeLinkPopover()
-            self.replaceKeepingSelection(label, range: current,
-                                         selection: NSRange(location: current.location, length: label.utf16.count))
         }, open: { [weak self] in
             if let target = URL(string: Self.normalizedLinkURL(url)) { NSWorkspace.shared.open(target) }
             self?.closeLinkPopover()
-        }, canEdit: isEditable, inserting: inserting, dismiss: { [weak self] in
+        }, canEdit: isEditable, dismiss: { [weak self] in
             self?.closeLinkPopover()
             self?.window?.makeFirstResponder(self)
         })
@@ -1833,21 +1921,18 @@ private struct MarkdownLinkPopover: View {
     @ViewState private var url: String
     @FocusState private var urlFocused: Bool
     let save: (String) -> Void
-    let remove: () -> Void
     let open: () -> Void
     let canEdit: Bool
-    let inserting: Bool
+    let editsExistingLink: Bool
     let dismiss: () -> Void
 
-    init(url: String, save: @escaping (String) -> Void,
-         remove: @escaping () -> Void, open: @escaping () -> Void,
-         canEdit: Bool, inserting: Bool, dismiss: @escaping () -> Void) {
+    init(url: String, save: @escaping (String) -> Void, open: @escaping () -> Void,
+         canEdit: Bool, dismiss: @escaping () -> Void) {
         _url = State(initialValue: url)
         self.save = save
-        self.remove = remove
         self.open = open
         self.canEdit = canEdit
-        self.inserting = inserting
+        self.editsExistingLink = !url.isEmpty
         self.dismiss = dismiss
     }
 
@@ -1858,16 +1943,11 @@ private struct MarkdownLinkPopover: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($urlFocused)
                     .onSubmit(submit)
-                Button(inserting ? "Insert" : "Save", action: submit)
+                Button("Link", action: submit)
                     .keyboardShortcut(.defaultAction)
                     .glassButton()
                     .disabled(!canSubmit)
-                if !inserting {
-                    Button(action: remove) { Image(systemName: "link.badge.minus") }
-                        .glassButton(circle: true)
-                        .accessibilityLabel("Remove link")
-                        .help("Remove link")
-                }
+                    .help(editsExistingLink ? "Submit the address, or clear it to remove the link" : "Link the selected text")
             } else {
                 Text(url)
                     .font(.callout)
@@ -1885,7 +1965,8 @@ private struct MarkdownLinkPopover: View {
     }
 
     private var canSubmit: Bool {
-        URLComponents(string: MarkdownTextView.normalizedLinkURL(url))?.host?.isEmpty == false
+        if url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return editsExistingLink }
+        return URLComponents(string: MarkdownTextView.normalizedLinkURL(url))?.host?.isEmpty == false
     }
 
     private func submit() {
@@ -1996,55 +2077,35 @@ private final class ImageZoomScrollView: NSScrollView {
 
 private struct MarkdownBlockMenu: View {
     @ViewState private var scroll = CGRect.zero
+    @ViewState private var showsIndicator = false
     let commands: [MarkdownBlockCommand]
     let selection: Int
     let choose: (MarkdownBlockCommand) -> Void
     let close: () -> Void
+    private static let visibleRows = 8
+    private static let rowHeight: CGFloat = 32
+    private static let rowSpacing: CGFloat = 2
+
+    static func height(for count: Int) -> CGFloat {
+        rowsHeight(for: max(1, count)) + 56
+    }
+
+    private static func rowsHeight(for count: Int) -> CGFloat {
+        let rows = CGFloat(min(count, visibleRows))
+        return rows * rowHeight + max(0, rows - 1) * rowSpacing
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 2) {
-                        if commands.isEmpty {
-                            Text("No matching blocks").foregroundStyle(.secondary).padding(10)
-                        }
-                        ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
-                            HStack(spacing: 10) {
-                                Image(systemName: command.symbol)
-                                    .font(.system(size: command.iconSize))
-                                    .frame(width: 24)
-                                Text(command.title)
-                                Spacer()
-                            }
-                            .font(.system(size: 13))
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .background(index == selection ? Color.accentColor.opacity(0.15) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
-                            .contentShape(Rectangle())
-                            .onTapGesture { choose(command) }
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { choose(command) }
-                            .id(index)
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-                .onScrollGeometryChange(for: CGRect.self, of: { geometry in
-                    CGRect(x: 0, y: geometry.contentOffset.y, width: geometry.contentSize.height, height: geometry.containerSize.height)
-                }) { _, geometry in scroll = geometry }
-                .overlay(alignment: .topTrailing) {
-                    if scroll.width > scroll.height, scroll.height > 0 {
-                        let thumb = max(14, scroll.height * scroll.height / scroll.width)
-                        let fraction = (scroll.minY / (scroll.width - scroll.height)).clamped(to: 0...1)
-                        Capsule().fill(.secondary.opacity(0.55)).frame(width: 3, height: thumb)
-                            .offset(y: fraction * (scroll.height - thumb))
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .onChange(of: selection) { proxy.scrollTo(selection) }
+            if commands.isEmpty {
+                Text("No matching blocks")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(height: Self.rowHeight)
+            } else if commands.count > Self.visibleRows {
+                scrollingRows
+            } else {
+                rows
             }
             Divider()
             Button(action: close) {
@@ -2064,6 +2125,69 @@ private struct MarkdownBlockMenu: View {
         }
         .padding(8)
     }
+
+    private var scrollingRows: some View {
+        ScrollViewReader { proxy in
+            ScrollView { rows }
+                .frame(height: Self.rowsHeight(for: commands.count))
+                .scrollIndicators(.never)
+                .onScrollGeometryChange(for: CGRect.self, of: { geometry in
+                    CGRect(x: 0, y: geometry.contentOffset.y, width: geometry.contentSize.height, height: geometry.containerSize.height)
+                }) { old, geometry in
+                    scroll = geometry
+                    if old.height > 0, old.minY != geometry.minY { showsIndicator = true }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if showsIndicator, scroll.width > scroll.height, scroll.height > 0 {
+                        let thumb = max(14, scroll.height * scroll.height / scroll.width)
+                        let fraction = (scroll.minY / (scroll.width - scroll.height)).clamped(to: 0...1)
+                        Capsule().fill(.secondary.opacity(0.65)).frame(width: 3, height: thumb)
+                            .offset(y: fraction * (scroll.height - thumb))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .task(id: scroll.minY) {
+                    guard showsIndicator else { return }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    if !Task.isCancelled { withAnimation(.easeOut(duration: 0.15)) { showsIndicator = false } }
+                }
+                .onChange(of: selection) { proxy.scrollTo(selection) }
+                .onDisappear {
+                    showsIndicator = false
+                    scroll = .zero
+                }
+        }
+    }
+
+    private var rows: some View {
+        VStack(spacing: Self.rowSpacing) {
+            ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
+                HStack(spacing: 10) {
+                    Image(systemName: command.symbol)
+                        .font(.system(size: command.iconSize))
+                        .frame(width: 24)
+                    Text(command.title)
+                    Spacer()
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 10)
+                .frame(height: Self.rowHeight)
+                .background(index == selection ? Color.accentColor.opacity(0.15) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+                .onTapGesture { choose(command) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { choose(command) }
+                .id(index)
+            }
+        }
+    }
+}
+
+private struct InlineFormatSpan {
+    let opening: NSRange
+    let closing: NSRange
 }
 
 extension NSAttributedString.Key {
@@ -2082,6 +2206,7 @@ extension NSAttributedString.Key {
     static let markdownLink = NSAttributedString.Key("OAMarkdownLink")
     static let markdownRule = NSAttributedString.Key("OAMarkdownRule")
     static let markdownInlineCode = NSAttributedString.Key("OAMarkdownInlineCode")
+    static let markdownFormatMarker = NSAttributedString.Key("OAMarkdownFormatMarker")
     static let markdownQuote = NSAttributedString.Key("OAMarkdownQuote")
 }
 
@@ -2114,12 +2239,15 @@ enum MarkdownStyler {
     private static let fence = regex(#"^\s*(```)"#)
     private static let oneLineFence = regex(#"^\s*(```)(.+?)(```)\s*$"#)
     private static let bold = regex(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
-    private static let italic = regex(#"((?<![*_\w])\*(?!\*)|(?<![_\w])_)(?=\S)(.+?)(?<=\S)\1(?![_\w])"#)
+    private static let boldItalic = regex(#"(\*{3}|_{3})(?=\S)(.+?)(?<=\S)\1"#)
+    private static let italic = regex(#"((?<![*_\w])\*(?!\*)|(?<![_\w])_(?!_))(?=\S)(.+?)(?<=\S)\1(?![_\w])"#)
     private static let strike = regex(#"~~(?=\S)(.+?)(?<=\S)~~"#)
-    private static let underline = regex(#"<u>(.+?)</u>"#)
-    private static let subscriptText = regex(#"<sub>(.+?)</sub>"#)
-    private static let superscriptText = regex(#"<sup>(.+?)</sup>"#)
-    private static let textColor = regex(#"<span style="color: (red|orange|green|blue|purple)">(.+?)</span>"#)
+    private static let strong = regex(#"<strong>(.*?)</strong>"#)
+    private static let emphasis = regex(#"<em>(.*?)</em>"#)
+    private static let underline = regex(#"<u>(.*?)</u>"#)
+    private static let subscriptText = regex(#"<sub>(.*?)</sub>"#)
+    private static let superscriptText = regex(#"<sup>(.*?)</sup>"#)
+    private static let textColor = regex(#"<span style="color: (red|orange|green|blue|purple)">(.*?)</span>"#)
     private static let link = regex(#"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
 
     static func style(_ storage: NSTextStorage, active: NSRange?, projectColor: NSColor = .controlAccentColor) {
@@ -2322,6 +2450,9 @@ enum MarkdownStyler {
             let body = match.range(at: inner)
             let open = NSRange(location: match.range.location, length: body.location - match.range.location)
             let close = NSRange(location: NSMaxRange(body), length: NSMaxRange(match.range) - NSMaxRange(body))
+            let span = InlineFormatSpan(opening: absolute(open), closing: absolute(close))
+            storage.addAttribute(.markdownFormatMarker, value: span, range: span.opening)
+            storage.addAttribute(.markdownFormatMarker, value: span, range: span.closing)
             for marker in [open, close] {
                 dim(marker)
                 hide(marker)
@@ -2334,13 +2465,33 @@ enum MarkdownStyler {
             }
         }
 
-        for match in bold.matches(in: raw, range: content) where outsideCode(match.range) {
+        func delimitersOutsideCode(_ range: NSRange) -> Bool {
+            !codeRanges.contains { NSLocationInRange(range.location, $0) || NSLocationInRange(NSMaxRange(range) - 1, $0) }
+        }
+        let combined = boldItalic.matches(in: raw, range: content).filter { delimitersOutsideCode($0.range) }
+        for match in combined {
+            addTrait([.boldFontMask, .italicFontMask], to: match.range(at: 2))
+            markers(match, inner: 2)
+        }
+        let combinedRanges = combined.map(\.range)
+        func outsideCombined(_ range: NSRange) -> Bool {
+            !combinedRanges.contains { NSIntersectionRange($0, range).length > 0 }
+        }
+        for match in bold.matches(in: raw, range: content)
+            where delimitersOutsideCode(match.range) && outsideCombined(match.range) {
             addTrait(.boldFontMask, to: match.range(at: 2))
             markers(match, inner: 2)
         }
-        for match in italic.matches(in: raw, range: content) where outsideCode(match.range) {
+        for match in italic.matches(in: raw, range: content)
+            where delimitersOutsideCode(match.range) && outsideCombined(match.range) {
             addTrait(.italicFontMask, to: match.range(at: 2))
             markers(match, inner: 2)
+        }
+        for (pattern, trait) in [(strong, NSFontTraitMask.boldFontMask), (emphasis, NSFontTraitMask.italicFontMask)] {
+            for match in pattern.matches(in: raw, range: content) where delimitersOutsideCode(match.range) {
+                addTrait(trait, to: match.range(at: 1))
+                markers(match, inner: 1)
+            }
         }
         for match in strike.matches(in: raw, range: content) where outsideCode(match.range) {
             storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: absolute(match.range(at: 1)))
@@ -2359,15 +2510,12 @@ enum MarkdownStyler {
             }
             hide(NSRange(location: close.location, length: close.length - 1))
         }
-        func outsideInlineCode(_ range: NSRange) -> Bool {
-            !codeRanges.contains { NSLocationInRange(range.location, $0) || NSLocationInRange(NSMaxRange(range) - 1, $0) }
-        }
-        for match in underline.matches(in: raw, range: content) where outsideInlineCode(match.range) {
+        for match in underline.matches(in: raw, range: content) where delimitersOutsideCode(match.range) {
             storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: absolute(match.range(at: 1)))
             markers(match, inner: 1)
         }
         for (pattern, offset) in [(subscriptText, -3), (superscriptText, 4)] {
-            for match in pattern.matches(in: raw, range: content) where outsideInlineCode(match.range) {
+            for match in pattern.matches(in: raw, range: content) where delimitersOutsideCode(match.range) {
                 let body = absolute(match.range(at: 1))
                 storage.enumerateAttribute(.font, in: body) { value, range, _ in
                     let font = value as? NSFont ?? bodyFont
@@ -2377,7 +2525,7 @@ enum MarkdownStyler {
                 markers(match, inner: 1)
             }
         }
-        for match in textColor.matches(in: raw, range: content) where outsideInlineCode(match.range) {
+        for match in textColor.matches(in: raw, range: content) where delimitersOutsideCode(match.range) {
             if let color = NoteTextColor(rawValue: (raw as NSString).substring(with: match.range(at: 1))) {
                 storage.addAttribute(.foregroundColor, value: color.color, range: absolute(match.range(at: 2)))
                 markers(match, inner: 2)

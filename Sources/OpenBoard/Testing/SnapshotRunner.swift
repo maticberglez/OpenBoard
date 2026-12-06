@@ -248,6 +248,16 @@ enum SnapshotRunner {
         precondition(formatted.attribute(.underlineStyle, at: under, effectiveRange: nil) as? Int == NSUnderlineStyle.single.rawValue)
         precondition(formatted.attribute(.baselineOffset, at: down, effectiveRange: nil) as? Int == -3)
         precondition(formatted.attribute(.foregroundColor, at: ink, effectiveRange: nil) as? NSColor == .systemGreen)
+        let emphasis = NSTextStorage(string: "pre<em>view</em>post __legacy__ ***combined***")
+        MarkdownStyler.style(emphasis, active: nil)
+        let emphasisText = emphasis.string as NSString
+        let italicFont = emphasis.attribute(.font, at: emphasisText.range(of: "view").location, effectiveRange: nil) as? NSFont
+        let legacyFont = emphasis.attribute(.font, at: emphasisText.range(of: "legacy").location, effectiveRange: nil) as? NSFont
+        let combinedFont = emphasis.attribute(.font, at: emphasisText.range(of: "combined").location, effectiveRange: nil) as? NSFont
+        precondition(italicFont?.fontDescriptor.symbolicTraits.contains(.italic) == true)
+        precondition(legacyFont?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+        precondition(legacyFont?.fontDescriptor.symbolicTraits.contains(.italic) == false)
+        precondition(combinedFont?.fontDescriptor.symbolicTraits.contains([.bold, .italic]) == true)
         for (mode, appearance) in modes {
             setAppearance(appearance, model: model)
             try? await Task.sleep(for: .milliseconds(500))
@@ -291,6 +301,11 @@ enum SnapshotRunner {
         slashView.setSelectedRange(NSRange(location: 11, length: 0))
         slashView.deleteBackward(nil)
         precondition(slashView.string == "Before\nAfter")
+        slashView.string = "<em>x</em>"
+        slashCoordinator.restyle()
+        slashView.setSelectedRange(NSRange(location: 5, length: 0))
+        slashView.deleteBackward(nil)
+        precondition(slashView.string.isEmpty)
         editorWindow.makeFirstResponder(nil)
         slashView.undoManager?.removeAllActions(withTarget: slashView)
         slashView.removeFromSuperview()

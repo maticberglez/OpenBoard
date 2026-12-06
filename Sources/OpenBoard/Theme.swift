@@ -433,7 +433,7 @@ struct GlassDatePicker: View {
         .controlSize(.regular)
         .font(.body)
         .accessibilityLabel("Due date")
-        .appKitPopover(isPresented: $isPicking, arrowEdge: .bottom, animates: false) {
+        .appKitPopover(isPresented: $isPicking, arrowEdge: .bottom) {
             VStack(spacing: 14) {
                 MonthCalendar(selection: date) { pick(Day.string(from: $0)) }
                 HStack {

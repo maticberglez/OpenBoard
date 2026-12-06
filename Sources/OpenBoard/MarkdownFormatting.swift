@@ -59,13 +59,21 @@ enum NoteInlineFormat: CaseIterable {
 
     var delimiters: (open: String, close: String) {
         switch self {
-        case .bold: ("**", "**")
-        case .italic: ("_", "_")
+        case .bold: ("<strong>", "</strong>")
+        case .italic: ("<em>", "</em>")
         case .underline: ("<u>", "</u>")
         case .strike: ("~~", "~~")
         case .code: ("`", "`")
         case .subscriptText: ("<sub>", "</sub>")
         case .superscriptText: ("<sup>", "</sup>")
+        }
+    }
+
+    var supportedDelimiters: [(open: String, close: String)] {
+        switch self {
+        case .bold: [delimiters, ("**", "**"), ("__", "__")]
+        case .italic: [delimiters, ("_", "_"), ("*", "*")]
+        default: [delimiters]
         }
     }
 }
