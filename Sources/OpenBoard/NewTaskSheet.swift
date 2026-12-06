@@ -59,9 +59,13 @@ struct NewTaskSheet: View {
             FlowLayout(spacing: 6) {
                 BoardChoiceMenu(title: lanes.first { $0.id == draft.laneID }?.name ?? "Status",
                                 symbol: lanes.first { $0.id == draft.laneID }?.status.symbol ?? "circle",
-                                selection: $draft.laneID, options: lanes.map { ($0.id, $0.name, $0.status.symbol) })
+                                selection: $draft.laneID, options: lanes.map { ($0.id, $0.name, $0.status.symbol) },
+                                icon: { id in
+                                    AnyView(StatusIcon(status: lanes.first { $0.id == id }?.status ?? .backlog))
+                                })
                 BoardChoiceMenu(title: draft.kind.title, symbol: draft.kind.symbol, selection: $draft.kind,
-                                options: TaskKind.all.map { ($0, $0.title, $0.symbol) })
+                                options: TaskKind.all.map { ($0, $0.title, $0.symbol) },
+                                icon: { AnyView(KindIcon(kind: $0)) })
                 BoardChoiceMenu(title: draft.priority == .noPriority ? "Priority" : draft.priority.title,
                                 symbol: draft.priority.symbol, selection: $draft.priority,
                                 options: Priority.all.map { ($0, $0.title, $0.symbol) },

@@ -13,15 +13,14 @@ struct TaskPanel: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     if let project = model.project(of: task) {
-                        Text(project.name)
-                            .font(.body)
-                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                            .lineLimit(1)
-                            .overlay(alignment: .leading) {
-                                ProjectTile(icon: project.icon, size: 18)
-                                    .offset(x: -24)
-                                    .accessibilityHidden(true)
-                            }
+                        HStack(spacing: 6) {
+                            ProjectTile(icon: project.icon, size: 18)
+                                .accessibilityHidden(true)
+                            Text(project.name)
+                                .font(.body)
+                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                                .lineLimit(1)
+                        }
                     }
                     Text(task.title)
                         .font(.system(size: 28, weight: .semibold))
@@ -68,7 +67,7 @@ struct TaskPanel: View {
                 .accessibilityLabel("Close task")
                 .help("Close (Escape)")
             }
-            .controlSize(.large)
+            .controlSize(.regular)
             .padding(.horizontal, NewTaskSheet.editPadding)
             .padding(.top, NewTaskSheet.editPadding)
 
@@ -97,9 +96,9 @@ struct TaskDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 FlowLayout(spacing: 8) {
                     if let lane = lanes.first(where: { $0.id == task.laneId }) {
-                        detailChip("Status") { Label(lane.name, systemImage: lane.status.symbol) }
+                        detailChip("Status") { StatusIcon(status: lane.status); Text(lane.name) }
                     }
-                    detailChip("Type") { Label(task.kind.title, systemImage: task.kind.symbol) }
+                    detailChip("Type") { KindIcon(kind: task.kind); Text(task.kind.title) }
                     detailChip("Priority") {
                         PriorityIcon(priority: task.priority)
                         Text(task.priority.title)

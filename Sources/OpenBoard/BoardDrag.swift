@@ -37,6 +37,7 @@ final class BoardDrag {
     var viewportWidth: CGFloat = 0
     var scrollBy: ((CGFloat) -> Void)?
     private var autoScroll: Task<Void, Never>?
+    private var mouseMonitor: Any?
 
     /// A plain curve, not a spring: it ends exactly on time, so the real card takes over without a wait.
     private static let landingMotion = Animation.timingCurve(0.2, 0.9, 0.25, 1, duration: 0.17)
@@ -51,6 +52,7 @@ final class BoardDrag {
         if pointer.task == nil {
             guard pointer.landing == nil else { return }
             begin(task, at: start, model: model)
+            if pointer.task != nil { trackMouse(from: location, model: model) }
         }
         guard pointer.task?.id == task.id, pointer.landing == nil else { return }
         pointer.location = location
@@ -64,6 +66,7 @@ final class BoardDrag {
             retarget(model: model)
         }
         guard let dragging = model.dragging else { return }
+        stopTrackingMouse()
         autoScroll?.cancel()
         if let target = dragging.target, let lane = model.lanes.first(where: { $0.id == target.laneID }) {
             let landing = geometry.placeholders[lane.id]?.origin ?? estimatedSlotOrigin(of: target, model: model)
@@ -81,8 +84,38 @@ final class BoardDrag {
     /// The gesture was cut short (the window lost focus, the card went away): put the card back.
     func abandon(_ task: TaskItem, model: AppModel) {
         guard pointer.task?.id == task.id, pointer.landing == nil else { return }
+        // A lazy lane can remove the source card before mouse-up. Keep tracking that drag.
+        if mouseMonitor != nil, NSEvent.pressedMouseButtons & 1 != 0 { return }
         model.dragging?.target = nil
         end(task, model: model)
+    }
+
+    private func trackMouse(from point: CGPoint, model: AppModel) {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDragged, let window = event.window else { return }
+        let origin = window.convertPoint(toScreen: event.locationInWindow)
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self, weak model] event in
+            guard let self, let model, let task = self.pointer.task, self.pointer.landing == nil else { return event }
+            let cursor = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+            let location = CGPoint(x: point.x + cursor.x - origin.x, y: point.y + origin.y - cursor.y)
+            if event.type == .leftMouseUp {
+                self.end(task, at: location, model: model)
+                return event
+            }
+            self.pointer.location = location
+            self.retarget(model: model)
+            return event
+        }
+    }
+
+    private func stopTrackingMouse() {
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+    }
+
+    func cancel(model: AppModel) {
+        guard pointer.task != nil else { return }
+        model.endDrag()
+        reset()
     }
 
     private func begin(_ task: TaskItem, at start: CGPoint, model: AppModel) {
@@ -174,12 +207,14 @@ final class BoardDrag {
 
     /// The real card takes the lifted card's place without animating.
     private func finishLanding(_ taskID: String, model: AppModel) {
+        guard pointer.task?.id == taskID else { return }
         model.settle(taskID)
         model.endDrag()
         reset()
     }
 
     private func reset() {
+        stopTrackingMouse()
         autoScroll?.cancel()
         pointer.task = nil
         pointer.landing = nil

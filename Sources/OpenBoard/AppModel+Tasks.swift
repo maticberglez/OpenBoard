@@ -10,7 +10,7 @@ extension AppModel {
         defaults.choice(SettingKey.newTaskPosition, default: NewTaskPosition.bottom) == .top
     }
 
-    /// Opens the "New work item" sheet for `lane`, or the first To Do lane of the project on screen
+    /// Opens the "New work item" sheet for `lane`, or the first lane of the project on screen
     /// (from Home, the one whose page the sidebar shows).
     func beginNewTask(in lane: Lane? = nil) {
         let projectID = lane?.projectId ?? selectedProject?.id ?? spaceProject?.id ?? projects.first?.id
@@ -19,7 +19,7 @@ extension AppModel {
             return
         }
         let projectLanes = lanes(forProject: projectID)
-        let target = lane ?? projectLanes.first { $0.status == .todo } ?? projectLanes.first
+        let target = lane ?? projectLanes.first
         guard let target else { return }
         var draft = TaskDraft(projectID: projectID, laneID: target.id)
         if projectID == selectedProject?.id {

@@ -433,7 +433,7 @@ struct GlassDatePicker: View {
         .controlSize(.regular)
         .font(.body)
         .accessibilityLabel("Due date")
-        .appKitPopover(isPresented: $isPicking, arrowEdge: .bottom) {
+        .appKitPopover(isPresented: $isPicking, arrowEdge: .bottom, animates: false) {
             VStack(spacing: 14) {
                 MonthCalendar(selection: date) { pick(Day.string(from: $0)) }
                 HStack {
@@ -468,6 +468,12 @@ private struct MonthCalendar: View {
     @ViewState private var displayedMonth = Date()
     @ViewState private var isChoosingYear = false
     private let calendar = Calendar.current
+
+    init(selection: Binding<Date>, choose: @escaping (Date) -> Void) {
+        _selection = selection
+        _displayedMonth = State(initialValue: selection.wrappedValue)
+        self.choose = choose
+    }
 
     var body: some View {
         let start = calendar.dateInterval(of: .month, for: displayedMonth)?.start ?? displayedMonth
@@ -509,7 +515,7 @@ private struct MonthCalendar: View {
                         } else if let date = calendar.date(byAdding: .day, value: index - offset, to: start) {
                             let selected = calendar.isDate(date, inSameDayAs: selection)
                             Button { choose(date) } label: {
-                                Text(date.formatted(.dateTime.day()))
+                                Text((index - offset + 1).formatted())
                                     .font(.title3)
                                     .foregroundStyle(selected || calendar.isDateInToday(date) ? Color.accentColor : Color.primary)
                                     .frame(width: 40, height: 40)
@@ -524,7 +530,7 @@ private struct MonthCalendar: View {
                 }
             }
         }
-        .onAppear { displayedMonth = selection }
+
         .onChange(of: selection) { _, date in displayedMonth = date }
     }
 

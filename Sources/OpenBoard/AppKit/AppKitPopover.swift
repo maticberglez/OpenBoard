@@ -6,15 +6,16 @@ extension View {
     /// its content when it closes. SwiftUI's keeps every popover it ever showed alive (window, views, and
     /// state, 1 to 3 MB each), so opening one again and again slowly filled memory.
     func appKitPopover(
-        isPresented: Binding<Bool>, arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> some View
+        isPresented: Binding<Bool>, arrowEdge: Edge = .top, animates: Bool = true, @ViewBuilder content: @escaping () -> some View
     ) -> some View {
-        background(PopoverAnchor(isPresented: isPresented, edge: arrowEdge, content: content))
+        background(PopoverAnchor(isPresented: isPresented, edge: arrowEdge, animates: animates, content: content))
     }
 }
 
 private struct PopoverAnchor<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
     let edge: Edge
+    let animates: Bool
     let content: () -> Content
 
     func makeCoordinator() -> PopoverCoordinator { PopoverCoordinator() }
@@ -29,7 +30,7 @@ private struct PopoverAnchor<Content: View>: NSViewRepresentable {
                 hosting.rootView = root
             } else {
                 // Once the anchor is laid out and in the window.
-                DispatchQueue.main.async { coordinator.show(root, from: view, edge: edge.rectEdge) }
+                DispatchQueue.main.async { coordinator.show(root, from: view, edge: edge.rectEdge, animates: animates) }
             }
         } else {
             coordinator.popover?.close()
@@ -53,11 +54,11 @@ private final class PopoverCoordinator: NSObject, NSPopoverDelegate {
     var close: () -> Void = {}
     private var escapeMonitor: Any?
 
-    func show(_ root: AnyView, from view: NSView, edge: NSRectEdge) {
+    func show(_ root: AnyView, from view: NSView, edge: NSRectEdge, animates: Bool) {
         guard popover == nil, view.window != nil else { return }
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.animates = true
+        popover.animates = animates
         popover.delegate = self
         let hosting = NSHostingController(rootView: root)
         hosting.sizingOptions = .preferredContentSize

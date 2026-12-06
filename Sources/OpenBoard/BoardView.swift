@@ -51,6 +51,10 @@ struct BoardView: View {
         }
         .overlay(alignment: .topLeading) { LiftedCard(model: model, pointer: drag.pointer) }
         .onAppear { drag.scrollBy = scrollHorizontally(by:) }
+        .onDisappear { drag.cancel(model: model) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            drag.cancel(model: model)
+        }
         .contentShape(Rectangle())
         .onTapGesture {
             model.selectedTaskID = nil

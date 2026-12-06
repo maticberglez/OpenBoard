@@ -180,7 +180,7 @@ struct MarkdownEditor: NSViewRepresentable {
             let scroll = view.enclosingScrollView
             let previousOrigin = scroll?.contentView.bounds.origin
             activeRange = currentActiveRange(view)
-            MarkdownStyler.style(storage, active: nil)
+            MarkdownStyler.style(storage, active: nil, projectColor: view.checklistColor)
             if let layout = view.layoutManager {
                 let all = NSRange(location: 0, length: storage.length)
                 layout.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
@@ -740,7 +740,7 @@ final class MarkdownTextView: NSTextView {
             let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
                 .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
                 .insetBy(dx: -5, dy: -2)
-            NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
+            checklistColor.withAlphaComponent(0.10).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
         }
         storage.enumerateAttribute(.markdownRule, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
@@ -765,11 +765,11 @@ final class MarkdownTextView: NSTextView {
             let panel = NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y + first.minY - padding,
                                width: container.size.width, height: last.maxY - first.minY + 2 * padding)
             let shape = NSBezierPath(roundedRect: panel, xRadius: 7, yRadius: 7)
-            NSColor.systemBlue.withAlphaComponent(0.18).setFill()
+            checklistColor.withAlphaComponent(0.18).setFill()
             shape.fill()
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
-            NSColor.systemBlue.setFill()
+            checklistColor.setFill()
             NSBezierPath(rect: NSRect(x: panel.minX, y: panel.minY, width: 3, height: panel.height)).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
@@ -1532,7 +1532,7 @@ enum MarkdownStyler {
     private static let strike = regex(#"~~(?=\S)(.+?)(?<=\S)~~"#)
     private static let link = regex(#"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
 
-    static func style(_ storage: NSTextStorage, active: NSRange?) {
+    static func style(_ storage: NSTextStorage, active: NSRange?, projectColor: NSColor = .controlAccentColor) {
         let text = storage.string as NSString
         let all = NSRange(location: 0, length: text.length)
         storage.beginEditing()
@@ -1584,7 +1584,7 @@ enum MarkdownStyler {
                 }
                 return
             }
-            styleLine(storage, raw: raw, line: line, isActive: isActive)
+            styleLine(storage, raw: raw, line: line, isActive: isActive, projectColor: projectColor)
         }
         storage.endEditing()
     }
@@ -1602,7 +1602,7 @@ enum MarkdownStyler {
         return style
     }()
 
-    private static func styleLine(_ storage: NSTextStorage, raw: String, line: NSRange, isActive: Bool) {
+    private static func styleLine(_ storage: NSTextStorage, raw: String, line: NSRange, isActive: Bool, projectColor: NSColor) {
         let local = NSRange(location: 0, length: (raw as NSString).length)
         func absolute(_ range: NSRange) -> NSRange { NSRange(location: line.location + range.location, length: range.length) }
         func hide(_ range: NSRange) {
@@ -1755,7 +1755,7 @@ enum MarkdownStyler {
             if match.range.location > 0, (raw as NSString).substring(with: NSRange(location: match.range.location - 1, length: 1)) == "!" { continue }
             let label = match.range(at: 1)
             let target = (raw as NSString).substring(with: match.range(at: 2))
-            storage.addAttributes([.foregroundColor: NSColor.controlAccentColor, .markdownLink: target], range: absolute(label))
+            storage.addAttributes([.foregroundColor: projectColor, .underlineStyle: NSUnderlineStyle.single.rawValue, .markdownLink: target], range: absolute(label))
             let open = NSRange(location: match.range.location, length: 1)
             let close = NSRange(location: NSMaxRange(label), length: NSMaxRange(match.range) - NSMaxRange(label))
             let end = NSRange(location: NSMaxRange(close) - 1, length: 1)
