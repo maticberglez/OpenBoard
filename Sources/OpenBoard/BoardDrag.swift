@@ -34,7 +34,8 @@ final class DragPointer {
 final class BoardDrag {
     let pointer = DragPointer()
     let geometry = BoardGeometry()
-    var viewportWidth: CGFloat = 0
+    let axis: Axis
+    var viewportLength: CGFloat = 0
     var scrollBy: ((CGFloat) -> Void)?
     private var autoScroll: Task<Void, Never>?
     private var mouseMonitor: Any?
@@ -43,6 +44,10 @@ final class BoardDrag {
     private static let landingMotion = Animation.timingCurve(0.2, 0.9, 0.25, 1, duration: 0.17)
     private static let edgeZone: CGFloat = 64
     private static let maxScrollStep: CGFloat = 22
+
+    init(axis: Axis = .horizontal) {
+        self.axis = axis
+    }
 
     var isActive: Bool {
         pointer.task != nil
@@ -125,7 +130,7 @@ final class BoardDrag {
         pointer.size = frame.size
         pointer.grabOffset = CGSize(width: start.x - frame.minX, height: start.y - frame.minY)
         pointer.isLifted = false
-        model.selectedTaskID = nil
+        model.clearTaskSelection()
         withAnimation(Board.motion) {
             model.dragging = DraggedTask(taskID: task.id, height: frame.height)
         }
@@ -148,7 +153,7 @@ final class BoardDrag {
         let reach = Board.laneSpacing / 2
         let candidates = model.lanes.compactMap { lane -> (Lane, CGRect)? in
             guard let frame = geometry.lanes[lane.id],
-                  frame.insetBy(dx: -reach, dy: 0).contains(location) else { return nil }
+                  frame.insetBy(dx: axis == .horizontal ? -reach : 0, dy: 0).contains(location) else { return nil }
             return (lane, frame)
         }
         guard let (lane, frame) = candidates.min(by: { abs($0.1.midX - location.x) < abs($1.1.midX - location.x) })
@@ -157,14 +162,14 @@ final class BoardDrag {
 
         let others = otherCards(in: lane, without: dragging.taskID, model: model)
         let currentSlot = dragging.target?.laneID == lane.id ? dragging.target?.slot : nil
-        let spacing = density(model).spacing
-        let placeholderHeight = DropPlaceholder.height(for: dragging.height)
+        let spacing = itemSpacing(model)
+        let placeholderHeight = axis == .vertical ? dragging.height : DropPlaceholder.height(for: dragging.height)
         let y = location.y - content.minY
         var top: CGFloat = 0
         // Measured against the layout on screen, placeholder included, or the slot would flip back and forth.
         for (index, task) in others.enumerated() {
             if index == currentSlot { top += placeholderHeight + spacing }
-            let height = geometry.cards[task.id]?.height ?? 64
+            let height = height(of: task)
             if y < top + height / 2 { return DropTarget(laneID: lane.id, slot: index) }
             top += height + spacing
         }
@@ -175,9 +180,9 @@ final class BoardDrag {
         guard let lane = model.lanes.first(where: { $0.id == target.laneID }),
               let content = geometry.laneContents[lane.id]
         else { return pointer.origin }
-        let spacing = density(model).spacing
+        let spacing = itemSpacing(model)
         let above = otherCards(in: lane, without: pointer.task?.id, model: model).prefix(target.slot)
-        let offset = above.reduce(0) { $0 + (geometry.cards[$1.id]?.height ?? 64) + spacing }
+        let offset = above.reduce(0) { $0 + height(of: $1) + spacing }
         return CGPoint(x: content.minX, y: content.minY + offset)
     }
 
@@ -194,14 +199,11 @@ final class BoardDrag {
     /// the glide instead of after it. The real card sits invisible in its slot until the glide ends.
     private func land(_ taskID: String, in lane: Lane, at slot: Int, model: AppModel) {
         let others = otherCards(in: lane, without: taskID, model: model)
-        let all = model.tasks(in: lane).filter { $0.id != taskID }
-        let index = slot < others.count ? all.firstIndex { $0.id == others[slot].id } ?? all.count : all.count
         model.settle(taskID)
         withAnimation(Board.motion) {
             model.dragging?.target = nil
             model.dragging?.isLanding = true
-            model.taskSort = .manual
-            model.moveTask(taskID, to: lane, at: index)
+            model.moveTaskForDrop(taskID, to: lane, relativeTo: others.indices.contains(slot) ? others[slot].id : nil)
         }
     }
 
@@ -228,7 +230,7 @@ final class BoardDrag {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(16))
                 guard let self, pointer.task != nil, pointer.landing == nil else { continue }
-                let step = scrollStep(at: pointer.location.x)
+                let step = scrollStep(at: axis == .horizontal ? pointer.location.x : pointer.location.y)
                 guard step != 0 else { continue }
                 scrollBy?(step)
                 retarget(model: model)
@@ -236,13 +238,13 @@ final class BoardDrag {
         }
     }
 
-    private func scrollStep(at x: CGFloat) -> CGFloat {
+    private func scrollStep(at position: CGFloat) -> CGFloat {
         let zone = Self.edgeZone
         let depth: CGFloat
-        if x < zone {
-            depth = -(zone - x) / zone
-        } else if x > viewportWidth - zone {
-            depth = (x - (viewportWidth - zone)) / zone
+        if position < zone {
+            depth = -(zone - position) / zone
+        } else if position > viewportLength - zone {
+            depth = (position - (viewportLength - zone)) / zone
         } else {
             return 0
         }
@@ -254,8 +256,36 @@ final class BoardDrag {
         return model.visibleTasks(in: lane, doneCutoff: cutoff).filter { $0.id != taskID }
     }
 
-    private func density(_ model: AppModel) -> CardDensity {
-        model.defaults.choice(SettingKey.density, default: CardDensity.comfortable)
+    private func itemSpacing(_ model: AppModel) -> CGFloat {
+        axis == .vertical ? 4 : model.defaults.choice(SettingKey.density, default: CardDensity.comfortable).spacing
+    }
+
+    private func height(of task: TaskItem) -> CGFloat {
+        geometry.cards[task.id]?.height ?? (axis == .vertical ? 32 : 64)
+    }
+}
+
+struct WorkItemDragGesture: ViewModifier {
+    let model: AppModel
+    let task: TaskItem
+    let drag: BoardDrag
+    @GestureState private var isPressed = false
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))
+                    .updating($isPressed) { _, pressed, _ in pressed = true }
+                    .onChanged { drag.update(task, location: $0.location, start: $0.startLocation, model: model) }
+                    .onEnded { drag.end(task, at: $0.location, model: model) }
+            )
+            .onChange(of: isPressed) {
+                guard !isPressed else { return }
+                Task {
+                    await Task.yield()
+                    drag.abandon(task, model: model)
+                }
+            }
     }
 }
 

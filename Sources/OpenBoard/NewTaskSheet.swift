@@ -78,16 +78,16 @@ struct NewTaskSheet: View {
                                         modules.map { (Optional($0.id), $0.name, "shippingbox") })
                 }
                 PropertyMenu(title: labelSummary, colors: labels.filter { draft.labelIDs.contains($0.id) }.map { Palette.color($0.color) }) {
-                    if let project = model.project(withID: draft.projectID) {
-                        CreateLabelMenuItem(model: model, project: project) { draft.labelIDs.insert($0.id) }
-                            .glassButton()
-                        if !labels.isEmpty { Divider() }
-                    }
                     ForEach(labels, id: \.id) { label in
                         Toggle(isOn: Binding(
                             get: { draft.labelIDs.contains(label.id) },
                             set: { if $0 { draft.labelIDs.insert(label.id) } else { draft.labelIDs.remove(label.id) } }
                         )) { LabelMenuItem(label: label) }
+                    }
+                    if let project = model.project(withID: draft.projectID) {
+                        if !labels.isEmpty { Divider() }
+                        CreateLabelMenuItem(model: model, project: project) { draft.labelIDs.insert($0.id) }
+                            .glassButton()
                     }
                 }
             }

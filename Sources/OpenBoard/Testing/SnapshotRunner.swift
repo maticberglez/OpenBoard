@@ -340,6 +340,10 @@ enum SnapshotRunner {
         canvas.unlockFocus()
         log("MARKDOWN image preview panels \(imageView.imagePreviewCountForTesting)")
         precondition(imageView.imagePreviewCountForTesting == 1)
+        editorWindow.contentView?.addSubview(imageView)
+        imageView.checkImageZoomForTesting()
+        imageView.removeFromSuperview()
+        log("MARKDOWN image double-click and magnification passed")
         if let escape = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: editorWindow.windowNumber, context: nil, characters: "\u{1b}",
@@ -840,15 +844,24 @@ enum SnapshotRunner {
         await checkDrop("across", from: todo, at: 0, to: doing, slot: 1, model: model, window: window, output: output)
         await checkDrop("within", from: todo, at: 0, to: todo, slot: 2, model: model, window: window, output: output)
         await checkDrop("cancel", from: todo, at: 1, to: nil, slot: 0, model: model, window: window, output: output)
+        model.defaults.set(WorkLayout.list.rawValue, forKey: SettingKey.workLayout)
+        try? await Task.sleep(for: .milliseconds(500))
+        await checkDrop("list-across", from: todo, at: 0, to: doing, slot: 1,
+                        model: model, window: window, output: output, inList: true)
+        await checkDrop("list-within", from: doing, at: 0, to: doing, slot: 1,
+                        model: model, window: window, output: output, inList: true)
+        model.defaults.set(WorkLayout.kanban.rawValue, forKey: SettingKey.workLayout)
+        try? await Task.sleep(for: .milliseconds(300))
     }
 
     private static func checkDrop(
         _ name: String, from source: Lane, at index: Int, to lane: Lane?, slot: Int,
-        model: AppModel, window: NSWindow, output: URL
+        model: AppModel, window: NSWindow, output: URL, inList: Bool = false
     ) async {
-        let drag = model.boardDrag
+        let drag = inList ? model.listDrag : model.boardDrag
         let cards = model.visibleTasks(in: source)
         guard cards.indices.contains(index), let start = drag.geometry.cards[cards[index].id] else {
+            precondition(!inList, "List drag source was not laid out")
             log("DROP \(name): no card")
             return
         }
@@ -874,6 +887,7 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(400))
         drag.update(task, location: destination(), start: grab, model: model)
         try? await Task.sleep(for: .milliseconds(100))
+        if inList { precondition(model.dragging?.target == lane.map { DropTarget(laneID: $0.id, slot: slot) }) }
         capture(window, to: output.appending(path: "drop-\(name)-1-held.png"))
         drag.end(task, model: model)
         let landing = drag.pointer.landing
@@ -883,9 +897,13 @@ enum SnapshotRunner {
         capture(window, to: output.appending(path: "drop-\(name)-3-landed.png"))
         let landed = drag.geometry.cards[task.id]?.origin
         let gap = landing.flatMap { landing in landed.map { hypot($0.x - landing.x, $0.y - landing.y) } }
-        let lane = model.tasks.first { $0.id == task.id }.flatMap { moved in model.lanes.first { $0.id == moved.laneId } }
+        let landedLane = model.tasks.first { $0.id == task.id }.flatMap { moved in model.lanes.first { $0.id == moved.laneId } }
+        if inList, let lane {
+            precondition(model.tasks(in: lane).firstIndex { $0.id == task.id } == slot && model.dragging == nil)
+            precondition(gap.map { $0 < 1 } == true)
+        }
         log("DROP \(name): glide ended at \(landing.map { "\($0)" } ?? "-"), card at \(landed.map { "\($0)" } ?? "-"), "
-            + "gap \(gap.map { String(format: "%.2f", $0) } ?? "-") pt, lane \(lane?.name ?? "-"), still dragging: \(model.dragging != nil)")
+            + "gap \(gap.map { String(format: "%.2f", $0) } ?? "-") pt, lane \(landedLane?.name ?? "-"), still dragging: \(model.dragging != nil)")
     }
 
     private static let modes: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]

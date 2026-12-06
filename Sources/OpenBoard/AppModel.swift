@@ -126,6 +126,7 @@ final class AppModel {
     /// The task that was just dropped; its card skips the move animation for a moment.
     var settlingTaskID: String?
     @ObservationIgnored let boardDrag = BoardDrag()
+    @ObservationIgnored let listDrag = BoardDrag(axis: .vertical)
     @ObservationIgnored let pager = SpacePager()
     /// The project the sidebar showed last, kept while Home is open.
     private var lastSpaceID: String?

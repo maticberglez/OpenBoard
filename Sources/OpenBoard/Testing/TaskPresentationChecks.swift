@@ -60,16 +60,16 @@ enum TaskPresentationChecks {
             model.priorityFilter = [.urgent]
             // Every row is filtered out; placement still uses actual lane order.
             precondition(model.visibleTasks(in: lane).isEmpty)
-            precondition(model.moveTaskFromList(c.id, to: lane, relativeTo: b.id))
+            precondition(model.moveTaskForDrop(c.id, to: lane, relativeTo: b.id))
             precondition(model.tasks(in: lane).map(\.id) == [a.id, c.id, b.id])
             precondition(model.taskSort == .manual)
-            precondition(model.moveTaskFromList(c.id, to: lane, relativeTo: b.id, after: true))
+            precondition(model.moveTaskForDrop(c.id, to: lane, relativeTo: b.id, after: true))
             precondition(model.tasks(in: lane).map(\.id) == [a.id, b.id, c.id])
-            precondition(model.moveTaskFromList(c.id, to: other))
+            precondition(model.moveTaskForDrop(c.id, to: other))
             precondition(model.tasks(in: other).map(\.id) == [c.id])
-            precondition(!model.moveTaskFromList(c.id, to: foreignLane))
-            precondition(!model.moveTaskFromList(c.id, to: lane, relativeTo: "missing"))
-            precondition(!model.moveTaskFromList(c.id, to: other, relativeTo: c.id))
+            precondition(!model.moveTaskForDrop(c.id, to: foreignLane))
+            precondition(!model.moveTaskForDrop(c.id, to: lane, relativeTo: "missing"))
+            precondition(!model.moveTaskForDrop(c.id, to: other, relativeTo: c.id))
         } catch {
             preconditionFailure("List drop check failed: \(error)")
         }

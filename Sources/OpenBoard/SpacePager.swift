@@ -76,7 +76,7 @@ final class SpacePager {
             offset = 0
             crossfadesPages = targetID != Self.draftID && currentID != Self.draftID
         }
-        slide(to: targetID, model: model, duration: targetID == Self.draftID ? Self.clickDuration : 0.16)
+        slide(to: targetID, model: model, duration: targetID == Self.draftID ? Self.clickDuration : 0.24)
     }
 
     /// The project before or after the current one, if there is one.

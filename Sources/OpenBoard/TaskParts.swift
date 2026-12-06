@@ -167,17 +167,17 @@ struct TaskMenu: View {
         }
         if let project = model.project(withID: task.projectId) {
             Menu {
-                CreateLabelMenuItem(model: model, project: project) { label in
-                    if let current = model.tasks.first(where: { $0.id == task.id }) {
-                        model.toggle(label, on: current)
-                    }
-                }
-                if !labels.isEmpty { Divider() }
                 ForEach(labels, id: \.id) { label in
                     Toggle(isOn: Binding(
                         get: { task.labelIds.contains(label.id) },
                         set: { _ in model.toggle(label, on: task) }
                     )) { LabelMenuItem(label: label) }
+                }
+                if !labels.isEmpty { Divider() }
+                CreateLabelMenuItem(model: model, project: project) { label in
+                    if let current = model.tasks.first(where: { $0.id == task.id }) {
+                        model.toggle(label, on: current)
+                    }
                 }
             } label: {
                 Label("Labels", systemImage: "tag")

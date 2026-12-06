@@ -368,123 +368,13 @@ struct DisplayMenu: View {
     }
 }
 
-/// The list layout: one section per lane, one row per work item.
-struct ListLayoutView: View {
-    @Bindable var model: AppModel
-    @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
-    @ViewState private var selectedRowID: String?
-
-    var body: some View {
-        List(selection: $selectedRowID) {
-            ForEach(model.lanes, id: \.id) { lane in
-                let tasks = model.visibleTasks(in: lane, doneCutoff: doneWindow.cutoffMillis)
-                Section {
-                    ForEach(tasks, id: \.id) { task in
-                        DraggableWorkItemRow(model: model, task: task, lane: lane)
-                            .tag(task.id)
-                            .listRowBackground(model.boardSelection.contains(task.id) ? Color.accentColor.opacity(0.17) : Color.clear)
-                            .onTapGesture {
-                                selectedRowID = task.id
-                                let extending = NSEvent.modifierFlags.contains(.shift)
-                                let order = extending ? model.lanes.flatMap {
-                                    model.visibleTasks(in: $0, doneCutoff: doneWindow.cutoffMillis).map(\.id)
-                                } : []
-                                model.selectTaskOnBoard(task, extending: extending, visibleOrder: order)
-                            }
-                            .simultaneousGesture(TapGesture(count: 2).onEnded {
-                                guard !NSEvent.modifierFlags.contains(.shift) else { return }
-                                model.selectedTaskID = task.id
-                            })
-                            .contextMenu { TaskMenu(model: model, task: task) }
-                    }
-                } header: {
-                    HStack(spacing: 8) {
-                        StatusIcon(status: lane.status)
-                        Text(lane.name)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text("\(tasks.count)")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            model.beginNewTask(in: lane)
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .glassButton(circle: true)
-                        .controlSize(.small)
-                        .help("Add a work item to \(lane.name)")
-                    }
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .dropDestination(for: String.self) { ids, _ in
-                        drop(ids, in: lane)
-                    }
-                    .help("Drop a task here to move it to the end of this lane")
-                }
-            }
-        }
-        .listStyle(.inset)
-        .onChange(of: model.selectedProject?.id) { selectedRowID = nil }
-        .onChange(of: model.taskDraft != nil && model.taskDraft?.editingTaskID == nil) { _, isCreating in
-            if isCreating { selectedRowID = nil }
-        }
-        .onKeyPress(.return) {
-            guard let selectedRowID else { return .ignored }
-            model.selectedTaskID = selectedRowID
-            return .handled
-        }
-        .onDeleteCommand {
-            if !model.boardSelection.isEmpty { model.requestDeleteSelection() }
-            else if let task = model.tasks.first(where: { $0.id == selectedRowID }) { model.requestDelete(task) }
-        }
-    }
-
-    private func drop(_ ids: [String], in lane: Lane) -> Bool {
-        guard ids.count == 1, let id = ids.first else { return false }
-        return withAnimation(Board.motion) { model.moveTaskFromList(id, to: lane) }
-    }
-}
-
-/// Native dragging preserves List selection and scrolling; rows accept a drop on either half.
-private struct DraggableWorkItemRow: View {
-    let model: AppModel
-    let task: TaskItem
-    let lane: Lane
-    @ViewState private var isTargeted = false
-    @ViewState private var rowHeight: CGFloat = 32
-    @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
-
-    var body: some View {
-        WorkItemRow(model: model, task: task)
-            .padding(.vertical, density == .comfortable ? 4 : 0)
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .contentShape(Rectangle())
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
-            .draggable(task.id)
-            .dropDestination(for: String.self) { ids, location in
-                guard ids.count == 1, let id = ids.first else { return false }
-                return withAnimation(Board.motion) {
-                    model.moveTaskFromList(id, to: lane, relativeTo: task.id, after: location.y > rowHeight / 2)
-                }
-            } isTargeted: { isTargeted = $0 }
-            .overlay {
-                if isTargeted {
-                    RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(.tint, lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
-            }
-    }
-}
-
 struct WorkItemRow: View {
     let model: AppModel
     let task: TaskItem
     var showsProject = false
     /// For narrow cards: only the project icon and the due date next to the title.
     var isCompact = false
+    var doubleClickRenames = true
 
     var body: some View {
         if isCompact { compact } else { full }
@@ -523,7 +413,7 @@ struct WorkItemRow: View {
                     .lineLimit(1)
                     .foregroundStyle(task.status == .done ? .secondary : .primary)
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
-                        if !showsProject { model.renamingTaskID = task.id }
+                        if !showsProject && doubleClickRenames { model.renamingTaskID = task.id }
                     })
             }
             Spacer(minLength: 8)

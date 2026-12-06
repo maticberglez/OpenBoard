@@ -120,7 +120,9 @@ private struct PagerPages: View {
                             }
                         }
                         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                        .offset(x: pager.crossfadesPages ? 0 : (page.isCurrent ? 0 : pager.neighborSide * geometry.size.width))
+                        .offset(x: pager.crossfadesPages
+                            ? (page.isCurrent ? -pager.progress : 1 - pager.progress) * pager.neighborSide * 14
+                            : (page.isCurrent ? 0 : pager.neighborSide * geometry.size.width))
                         .opacity(pager.crossfadesPages ? (page.isCurrent ? 1 - pager.progress : pager.progress) : 1)
                         .allowsHitTesting(!pager.crossfadesPages || !page.isCurrent)
                     }

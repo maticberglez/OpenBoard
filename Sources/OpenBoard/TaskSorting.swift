@@ -89,9 +89,9 @@ enum DueFilter: String, CaseIterable, Identifiable {
 }
 
 extension AppModel {
-    /// A list drop is anchored to a real task, including while filters hide its neighbours.
+    /// A drop is anchored to a real task, including while filters hide its neighbours.
     @discardableResult
-    func moveTaskFromList(_ taskID: String, to lane: Lane, relativeTo targetID: String? = nil, after: Bool = false) -> Bool {
+    func moveTaskForDrop(_ taskID: String, to lane: Lane, relativeTo targetID: String? = nil, after: Bool = false) -> Bool {
         guard let task = tasks.first(where: { $0.id == taskID }), task.projectId == lane.projectId,
               targetID != taskID else { return false }
         let others = tasks(in: lane).filter { $0.id != taskID }

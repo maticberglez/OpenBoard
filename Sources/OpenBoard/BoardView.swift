@@ -4,10 +4,10 @@ import SwiftUI
 struct BoardView: View {
     let model: AppModel
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
+    @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
     @ViewState private var scrollPosition = ScrollPosition(edge: .leading)
     @ViewState private var scrollGeometry: ScrollGeometry?
     @ViewState private var viewportWidth: CGFloat = 0
-    @FocusState private var boardHasFocus: Bool
 
     private var drag: BoardDrag {
         model.boardDrag
@@ -25,6 +25,15 @@ struct BoardView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            board
+                .modifier(WorkItemKeyboard(model: model, grouped: true, groups: {
+                    columns.map { model.visibleTasks(in: $0, doneCutoff: doneWindow.cutoffMillis) }
+                }, reveal: { proxy.scrollTo($0) }))
+        }
+    }
+
+    private var board: some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: Board.laneSpacing) {
                 ForEach(columns, id: \.id) { lane in
@@ -40,7 +49,7 @@ struct BoardView: View {
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in scrollGeometry = geometry }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-            drag.viewportWidth = $0
+            drag.viewportLength = $0
             viewportWidth = $0
         }
         .coordinateSpace(.named(Board.space))
@@ -52,27 +61,15 @@ struct BoardView: View {
         .overlay(alignment: .topLeading) { LiftedCard(model: model, pointer: drag.pointer) }
         .onAppear { drag.scrollBy = scrollHorizontally(by:) }
         .onDisappear { drag.cancel(model: model) }
+        .onChange(of: model.destination) {
+            drag.cancel(model: model)
+            scrollPosition.scrollTo(edge: .leading)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             drag.cancel(model: model)
         }
         .contentShape(Rectangle())
         .onTapGesture { model.clearTaskSelection() }
-        .focusable()
-        .focused($boardHasFocus)
-        .onChange(of: model.boardSelection) { _, selection in
-            if !selection.isEmpty { boardHasFocus = true }
-        }
-        .focusEffectDisabled()
-        .onKeyPress(.return) {
-            guard model.renamingTaskID == nil, model.boardSelection.count == 1,
-                  let id = model.boardSelection.first else { return .ignored }
-            model.selectedTaskID = id
-            return .handled
-        }
-        .onDeleteCommand {
-            if model.renamingTaskID == nil { model.requestDeleteSelection() }
-        }
-        .onExitCommand { model.selectedTaskID = nil }
     }
 
     private func scrollHorizontally(by step: CGFloat) {
@@ -197,6 +194,7 @@ private struct LaneColumn: View {
                 let isCollapsed = dropSlot != nil && model.dragging?.taskID == task.id
                 BoardCard(model: model, task: task, drag: drag, isCollapsed: isCollapsed)
                     .padding(.bottom, isCollapsed ? 0 : density.spacing)
+                    .id(task.id)
             }
             if let dropSlot, dropSlot >= others.count {
                 spaced(placeholder)
@@ -268,7 +266,6 @@ private struct BoardCard: View {
     let task: TaskItem
     let drag: BoardDrag
     let isCollapsed: Bool
-    @GestureState private var isPressed = false
 
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
@@ -311,20 +308,7 @@ private struct BoardCard: View {
             guard !NSEvent.modifierFlags.contains(.shift) else { return }
             model.selectedTaskID = task.id
         })
-        .gesture(
-            DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))
-                .updating($isPressed) { _, isPressed, _ in isPressed = true }
-                .onChanged { drag.update(task, location: $0.location, start: $0.startLocation, model: model) }
-                .onEnded { drag.end(task, at: $0.location, model: model) }
-        )
-        .onChange(of: isPressed) {
-            guard !isPressed else { return }
-            // A gesture cut short ends without onEnded; a normal one has already landed by the next turn.
-            Task {
-                await Task.yield()
-                drag.abandon(task, model: model)
-            }
-        }
+        .modifier(WorkItemDragGesture(model: model, task: task, drag: drag))
         .contextMenu { TaskMenu(model: model, task: task) }
         .transaction { transaction in
             // The dropped card takes the lifted card's place at once; only the cards around it animate.
@@ -338,6 +322,7 @@ private struct BoardCard: View {
 struct DropPlaceholder: View {
     let height: CGFloat?
     var isOrigin = false
+    var minimumHeight: CGFloat = 44
 
     var body: some View {
         RoundedRectangle(cornerRadius: Board.cardCorner, style: .continuous)
@@ -346,7 +331,7 @@ struct DropPlaceholder: View {
                 isOrigin ? AnyShapeStyle(.secondary.opacity(0.6)) : AnyShapeStyle(.tint.opacity(0.7)),
                 style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
             )
-            .frame(height: isOrigin ? nil : Self.height(for: height))
+            .frame(height: isOrigin ? nil : max(height ?? 64, minimumHeight))
             .transition(.asymmetric(insertion: .opacity, removal: .identity))
     }
 
@@ -490,5 +475,66 @@ extension EnvironmentValues {
     var laneWidth: CGFloat {
         get { self[LaneWidthKey.self] }
         set { self[LaneWidthKey.self] = newValue }
+    }
+}
+
+/// Shared board keyboard behavior. Kanban arrows follow columns, while List follows row order.
+struct WorkItemKeyboard: ViewModifier {
+    let model: AppModel
+    let grouped: Bool
+    let groups: () -> [[TaskItem]]
+    let reveal: (String) -> Void
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focused($isFocused)
+            .focusEffectDisabled()
+            .onChange(of: model.boardSelection) { _, selection in
+                if !selection.isEmpty { isFocused = true }
+            }
+            .onKeyPress(.escape) {
+                guard model.renamingTaskID == nil, !model.boardSelection.isEmpty else { return .ignored }
+                model.clearTaskSelection()
+                return .handled
+            }
+            .onKeyPress(.return) {
+                guard model.renamingTaskID == nil, model.boardSelection.count == 1,
+                      let id = model.boardSelection.first else { return .ignored }
+                model.selectedTaskID = id
+                return .handled
+            }
+            .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow], phases: [.down, .repeat]) {
+                move($0.key)
+            }
+            .onDeleteCommand {
+                if model.renamingTaskID == nil { model.requestDeleteSelection() }
+            }
+    }
+
+    private func move(_ key: KeyEquivalent) -> KeyPress.Result {
+        guard model.renamingTaskID == nil, !model.boardSelection.isEmpty,
+              let id = model.boardSelectionAnchor else { return .ignored }
+        let columns = groups().filter { !$0.isEmpty }
+        guard let column = columns.firstIndex(where: { $0.contains { $0.id == id } }),
+              let row = columns[column].firstIndex(where: { $0.id == id }) else { return .ignored }
+        let next: TaskItem
+        switch key {
+        case .upArrow, .downArrow:
+            let index = row + (key == .upArrow ? -1 : 1)
+            guard columns[column].indices.contains(index) else { return .handled }
+            next = columns[column][index]
+        case .leftArrow, .rightArrow:
+            guard grouped else { return .ignored }
+            let index = column + (key == .leftArrow ? -1 : 1)
+            guard columns.indices.contains(index) else { return .handled }
+            next = columns[index][min(row, columns[index].count - 1)]
+        default:
+            return .ignored
+        }
+        model.selectTaskOnBoard(next, extending: false, visibleOrder: [])
+        reveal(next.id)
+        return .handled
     }
 }

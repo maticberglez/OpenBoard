@@ -192,8 +192,14 @@ private struct PageCard: View {
 
     var body: some View {
         let card = RoundedRectangle(cornerRadius: inset > 0 ? cornerRadius.clamped(to: PageFrame.cornerRadii) : 0, style: .continuous)
+        let animates = !reduceMotion
         ZStack { page }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: model.destination)
+            .keyframeAnimator(initialValue: 0.0, trigger: model.destination) { page, offset in
+                page.offset(x: animates ? offset : 0)
+            } keyframes: { _ in
+                MoveKeyframe(5)
+                CubicKeyframe(0, duration: 0.24)
+            }
             .animation(nil, value: showsNewProjectPage)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { cardFill }
@@ -231,12 +237,9 @@ private struct PageCard: View {
         case .project:
             if let project = model.selectedProject {
                 ProjectView(model: model, project: project)
-                    .id(project.id)
-                    .transition(.opacity)
             }
         case .home, nil:
             HomeView(model: model)
-                .transition(.opacity)
         }
     }
 
