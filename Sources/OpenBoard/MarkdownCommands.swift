@@ -9,10 +9,19 @@ struct MarkdownBlockCommand: Identifiable {
     let insertion: String
     var selection: NSRange? = nil
 
+    var iconSize: CGFloat {
+        switch id {
+        case "h1": 17
+        case "h2": 14
+        case "h3": 11
+        default: 13
+        }
+    }
+
     static let all: [Self] = [
-        .init(id: "h1", title: "Heading 1", symbol: "textformat.size.larger", keywords: "h1 title", insertion: "# "),
-        .init(id: "h2", title: "Heading 2", symbol: "textformat.size", keywords: "h2 subtitle", insertion: "## "),
-        .init(id: "h3", title: "Heading 3", symbol: "textformat.size.smaller", keywords: "h3", insertion: "### "),
+        .init(id: "h1", title: "Heading 1", symbol: "textformat", keywords: "h1 title", insertion: "# "),
+        .init(id: "h2", title: "Heading 2", symbol: "textformat", keywords: "h2 subtitle", insertion: "## "),
+        .init(id: "h3", title: "Heading 3", symbol: "textformat", keywords: "h3", insertion: "### "),
         .init(id: "bullet", title: "Bulleted list", symbol: "list.bullet", keywords: "unordered bullet list", insertion: "- "),
         .init(id: "number", title: "Numbered list", symbol: "list.number", keywords: "ordered list", insertion: "1. "),
         .init(id: "check", title: "Checklist", symbol: "checklist", keywords: "todo task check", insertion: "- [ ] "),

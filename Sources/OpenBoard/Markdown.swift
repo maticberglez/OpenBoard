@@ -255,9 +255,15 @@ final class MarkdownTextView: NSTextView {
         popover.contentSize = NSSize(width: 260, height: min(350, CGFloat(max(1, blockCommands.count)) * 34 + 64))
         blockPopover = popover
         guard !popover.isShown else { return }
-        var caret = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
-        caret = convert(window.convertFromScreen(caret), from: nil)
-        popover.show(relativeTo: caret, of: self, preferredEdge: .minY)
+        guard let range = blockRange, let layout = layoutManager, let container = textContainer else { return }
+        layout.ensureLayout(for: container)
+        let slash = layout.glyphRange(forCharacterRange: NSRange(location: range.location, length: 1), actualCharacterRange: nil)
+        guard slash.length > 0 else { return }
+        let glyph = layout.boundingRect(forGlyphRange: slash, in: container)
+        let row = layout.lineFragmentRect(forGlyphAt: slash.location, effectiveRange: nil)
+        let anchor = NSRect(x: textContainerOrigin.x + glyph.minX, y: textContainerOrigin.y + row.maxY,
+                            width: max(glyph.width, 1), height: 1)
+        popover.show(relativeTo: anchor, of: self, preferredEdge: isFlipped ? .maxY : .minY)
         // The text view keeps the keyboard while the list responds to arrows and Return.
         window.makeFirstResponder(self)
     }
@@ -1043,7 +1049,9 @@ private struct MarkdownBlockMenu: View {
                         }
                         ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
                             HStack(spacing: 10) {
-                                Image(systemName: command.symbol).frame(width: 24)
+                                Image(systemName: command.symbol)
+                                    .font(.system(size: command.iconSize))
+                                    .frame(width: 24)
                                 Text(command.title)
                                 Spacer()
                             }
