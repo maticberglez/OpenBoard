@@ -33,7 +33,17 @@ extension AppModel {
     func create(_ draft: TaskDraft) -> Bool {
         guard var task = attempt({ try store.createTask(laneId: draft.laneID, title: draft.title, atTop: newTasksGoOnTop) })
         else { return false }
-        task.notes = draft.notes
+        var notes = draft.notes
+        for pending in draft.pendingAttachments {
+            guard notes.contains("openboard-pending://\(pending.id)") else { continue }
+            if let attachment = addTaskAttachment(data: pending.data, name: pending.name, mimeType: pending.mimeType, taskID: task.id) {
+                notes = notes.replacingOccurrences(of: "openboard-pending://\(pending.id)",
+                                                   with: "openboard-attachment://\(attachment.id)")
+            } else {
+                notes = removingPendingImage(notes, id: pending.id)
+            }
+        }
+        task.notes = notes
         task.kind = draft.kind
         task.priority = draft.priority
         task.dueDate = draft.dueDate
@@ -44,6 +54,15 @@ extension AppModel {
         }
         reloadTasks()
         return true
+    }
+
+    func attachmentData(id: String) -> Data? {
+        attempt { Data(try store.attachmentData(id: id)) }
+    }
+
+    @discardableResult
+    func addTaskAttachment(data: Data, name: String, mimeType: String, taskID: String) -> TaskAttachment? {
+        attempt { try store.addTaskAttachment(taskId: taskID, name: name, mimeType: mimeType, data: data) }
     }
 
     /// Opens a work item in the large sheet, the one New work item uses.
@@ -57,14 +76,28 @@ extension AppModel {
         guard let id = draft.editingTaskID, let task = tasks.first(where: { $0.id == id }) else { return false }
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return false }
+        var notes = draft.notes
+        for pending in draft.pendingAttachments {
+            guard notes.contains("openboard-pending://\(pending.id)") else { continue }
+            if let attachment = addTaskAttachment(data: pending.data, name: pending.name, mimeType: pending.mimeType, taskID: id) {
+                notes = notes.replacingOccurrences(of: "openboard-pending://\(pending.id)",
+                                                   with: "openboard-attachment://\(attachment.id)")
+            } else {
+                notes = removingPendingImage(notes, id: pending.id)
+            }
+        }
         var edited = task
         edited.title = title
-        edited.notes = draft.notes
+        edited.notes = notes
         edited.kind = draft.kind
         edited.priority = draft.priority
         edited.dueDate = draft.dueDate
         edited.moduleId = draft.moduleID
-        save(edited)
+        if edited != task, !save(edited) { return false }
+        for attachment in attempt({ try store.taskAttachments(taskId: id) }) ?? [] where
+            !notes.contains("openboard-attachment://\(attachment.id)") {
+            attempt { try store.removeTaskAttachment(id: attachment.id) }
+        }
         if Set(task.labelIds) != draft.labelIDs {
             attempt { try store.setTaskLabels(taskId: id, labelIds: Array(draft.labelIDs)) }
         }
@@ -138,13 +171,15 @@ extension AppModel {
         }
     }
 
-    func save(_ task: TaskItem) {
+    @discardableResult
+    func save(_ task: TaskItem) -> Bool {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }),
               tasks[index] != task,
               !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let saved = attempt({ try store.updateTask(task: task) })
-        else { return }
+        else { return false }
         replaceLocally(saved, at: index)
+        return true
     }
 
     /// Marks a just-dropped task so its card skips the move animation while the board settles.
@@ -203,4 +238,10 @@ extension AppModel {
         reload()
         return summary
     }
+}
+
+private func removingPendingImage(_ notes: String, id: String) -> String {
+    let pattern = #"!\[[^\]\n]*\]\(openboard-pending://\#(NSRegularExpression.escapedPattern(for: id))\)"#
+    guard let expression = try? NSRegularExpression(pattern: pattern) else { return notes }
+    return expression.stringByReplacingMatches(in: notes, range: NSRange(notes.startIndex..., in: notes), withTemplate: "")
 }

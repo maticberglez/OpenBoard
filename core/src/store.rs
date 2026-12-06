@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
+use crate::attachment::{self, TaskAttachment};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
@@ -548,6 +549,40 @@ impl ProjectStore {
         let moved = move_task(&transaction, &id, &lane.id, 0)?;
         transaction.commit()?;
         Ok(moved)
+    }
+
+    /// Embeds an image in the task's database; notes can link to openboard-attachment://<id>.
+    pub fn add_task_attachment(
+        &self,
+        task_id: String,
+        name: String,
+        mime_type: String,
+        data: Vec<u8>,
+    ) -> Result<TaskAttachment, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let attached = attachment::add(&transaction, &task_id, &name, &mime_type, &data)?;
+        record(&transaction, &task_id, "attachment", "", &attached.name)?;
+        transaction.commit()?;
+        Ok(attached)
+    }
+
+    /// Lists metadata without loading the image bytes.
+    pub fn task_attachments(&self, task_id: String) -> Result<Vec<TaskAttachment>, CoreError> {
+        attachment::list(&self.connection(), &task_id)
+    }
+
+    pub fn attachment_data(&self, id: String) -> Result<Vec<u8>, CoreError> {
+        attachment::data(&self.connection(), &id)
+    }
+
+    pub fn remove_task_attachment(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let removed = attachment::remove(&transaction, &id)?;
+        record(&transaction, &removed.task_id, "attachment", &removed.name, "")?;
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {

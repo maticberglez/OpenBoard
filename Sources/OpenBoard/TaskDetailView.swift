@@ -1,7 +1,7 @@
 import OpenBoardCore
 import SwiftUI
 
-/// The selected work item in a centered panel. Details autosaves; History lists every change.
+/// A read-only work item preview in a centered panel, with its editor opened from the footer.
 struct TaskPanel: View {
     let model: AppModel
     let task: TaskItem
@@ -13,21 +13,9 @@ struct TaskPanel: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                GlassTabs(selection: $tab, options: Tab.allCases.map { ($0, $0.rawValue) })
-                Button {
-                    model.openInSheet(task)
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 26, height: 26)
-                        .contentShape(Circle())
-                        .liquidGlass(in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help("Edit Task (⌘O)")
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                GlassTabs(selection: $tab, options: Tab.allCases.map { ($0, $0.rawValue) }, tabHeight: 32)
                 Button {
                     model.selectedTaskID = nil
                 } label: {
@@ -41,16 +29,26 @@ struct TaskPanel: View {
                 .focusEffectDisabled()
                 .help("Close (Escape)")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
             switch tab {
             case .details:
-                // Kept across selections, not rebuilt per task: SwiftUI leaves a few observers behind
-                // each time a text field or scroll view joins the window.
                 TaskDetailView(model: model, task: task)
             case .history:
                 TaskHistoryView(model: model, task: task)
             }
+            HStack {
+                Spacer()
+                Button { model.openInSheet(task) } label: {
+                    Label("Edit task", systemImage: "square.and.pencil")
+                }
+                .glassButton()
+                .controlSize(.regular)
+                .help("Edit Task (⌘O)")
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 14)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .onExitCommand { model.selectedTaskID = nil }
@@ -60,53 +58,21 @@ struct TaskPanel: View {
 struct TaskDetailView: View {
     let model: AppModel
     let task: TaskItem
-    @ViewState private var draft: TaskItem
-    /// Title and notes save when you pause, press Return, click ✓, or leave the field, not per key.
-    @ViewState private var pendingTextSave: Task<Void, Never>?
-    /// How long typing must pause before the title or notes save on their own.
-    private static let typingPause = Duration.seconds(2)
 
-    init(model: AppModel, task: TaskItem) {
-        self.model = model
-        self.task = task
-        _draft = State(initialValue: task)
-    }
-
-    private var lanes: [Lane] {
-        model.lanes(forProject: task.projectId)
-    }
-
-    private var labels: [TaskLabel] {
-        model.labels(forProject: task.projectId)
-    }
+    private var lanes: [Lane] { model.lanes(forProject: task.projectId) }
+    private var labels: [TaskLabel] { model.labels(of: task) }
+    private var modules: [Module] { model.modules(forProject: task.projectId) }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            details
-                .onChange(of: task.id) { proxy.scrollTo(Self.top, anchor: .top) }
-        }
-    }
-
-    private static let top = "top"
-    private static let titleFont = NSFont.systemFont(
-        ofSize: 28, weight: .semibold
-    )
-
-    private var details: some View {
         ScrollView {
             VStack(spacing: 10) {
                 GlassGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         breadcrumb
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            PlainTextField(
-                                placeholder: "Title", text: $draft.title, font: Self.titleFont, wraps: true,
-                                onSubmit: saveText,
-                                onCancel: { saveText(); model.selectedTaskID = nil },
-                                onEndEditing: saveText
-                            )
-                            if isTitleUnsaved { SaveTextButton(action: saveText) }
-                        }
+                        Text(task.title)
+                            .font(.system(size: 28, weight: .semibold))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(12)
                 }
@@ -114,66 +80,51 @@ struct TaskDetailView: View {
                 GlassGroup {
                     VStack(spacing: 0) {
                         PropertyRow("Status", symbol: "circle.dashed") {
-                            GlassPicker("Status", selection: laneSelection) {
-                                ForEach(lanes, id: \.id) { lane in
-                                    Label(lane.name, systemImage: lane.status.symbol).tag(lane.id)
-                                }
-                            } current: {
-                                if let lane = lanes.first(where: { $0.id == task.laneId }) {
-                                    Label(lane.name, systemImage: lane.status.symbol)
-                                }
+                            if let lane = lanes.first(where: { $0.id == task.laneId }) {
+                                Label(lane.name, systemImage: lane.status.symbol)
                             }
                         }
                         PropertyRow("Type", symbol: "square.grid.2x2") {
-                            GlassPicker("Type", selection: $draft.kind) {
-                                ForEach(TaskKind.all, id: \.self) { kind in
-                                    Label(kind.title, systemImage: kind.symbol).tag(kind)
-                                }
-                            } current: {
-                                Label(draft.kind.title, systemImage: draft.kind.symbol)
-                            }
+                            Label(task.kind.title, systemImage: task.kind.symbol)
                         }
                         PropertyRow("Priority", symbol: "cellularbars") {
-                            GlassPicker("Priority", selection: $draft.priority) {
-                                ForEach(Priority.all, id: \.self) { priority in
-                                    Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }.tag(priority)
+                            HStack { PriorityIcon(priority: task.priority); Text(task.priority.title) }
+                        }
+                        PropertyRow("Labels", symbol: "tag") {
+                            if labels.isEmpty {
+                                Text("None").foregroundStyle(.secondary)
+                            } else {
+                                FlowLayout(spacing: 4) {
+                                    ForEach(labels, id: \.id) { LabelChip(label: $0) }
                                 }
-                            } current: {
-                                HStack { PriorityIcon(priority: draft.priority); Text(draft.priority.title) }
                             }
                         }
-                        PropertyRow("Labels", symbol: "tag") { labelEditor }
                         PropertyRow("Due date", symbol: "calendar") {
-                            GlassDatePicker(day: $draft.dueDate)
+                            if let dueDate = task.dueDate {
+                                DueChip(dueDate: dueDate, isDone: task.status == .done)
+                            } else {
+                                Text("None").foregroundStyle(.secondary)
+                            }
                         }
                         PropertyRow("Module", symbol: "shippingbox", isLast: true) {
-                            let modules = model.modules(forProject: task.projectId)
-                            GlassPicker("Module", selection: $draft.moduleId) {
-                                Text("None").tag(String?.none)
-                                ForEach(modules, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                            } current: {
-                                Text(modules.first { $0.id == draft.moduleId }?.name ?? "None")
-                            }
+                            Text(modules.first { $0.id == task.moduleId }?.name ?? "None")
+                                .foregroundStyle(task.moduleId == nil ? .secondary : .primary)
                         }
                     }
                 }
 
                 GlassGroup {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Notes")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            if draft.notes != task.notes { SaveTextButton(action: saveText) }
-                        }
-                        .frame(minHeight: 24)
-                        // Live Preview: the line being edited shows its Markdown, the rest shows formatted.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Notes")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(nsColor: .labelColor))
                         MarkdownEditor(
-                            text: $draft.notes, placeholder: "Add notes…",
-                            onFocusChange: { isFocused in if !isFocused { saveText() } },
-                            onEscape: { saveText(); model.selectedTaskID = nil }
+                            text: .constant(task.notes), placeholder: "Add notes…",
+                            onEscape: { model.selectedTaskID = nil },
+                            attachmentData: { model.attachmentData(id: $0) },
+                            isEditable: false
                         )
-                        .frame(minHeight: 150, alignment: .topLeading)
+                        .frame(minHeight: 100, alignment: .topLeading)
                     }
                     .padding(12)
                 }
@@ -195,54 +146,8 @@ struct TaskDetailView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
-            .id(Self.top)
         }
         .scrollIndicators(.never)
-        // Menus, switches, and dates save at once (with any typing so far); typing saves after a pause.
-        .onChange(of: draft) {
-            var others = draft
-            others.title = task.title
-            others.notes = task.notes
-            if others != task { saveText() } else { saveTextAfterPause() }
-        }
-        .onDisappear(perform: saveText)
-        // Edits from elsewhere (the board, an agent) show here. Words typed but not saved yet stay.
-        .onChange(of: task) { old, new in
-            // Another work item selected: save this one's typing, then show the new one.
-            if old.id != new.id {
-                saveText()
-                // Stop editing the title, so typing doesn't carry on into the next item's.
-                if let window = NSApp.keyWindow, (window.firstResponder as? NSTextView)?.isFieldEditor == true {
-                    window.makeFirstResponder(nil)
-                }
-                draft = new
-                return
-            }
-            var next = new
-            if draft.title != old.title { next.title = draft.title }
-            if draft.notes != old.notes { next.notes = draft.notes }
-            if next != draft { draft = next }
-        }
-    }
-
-    /// The store trims titles, so a trailing space being typed isn't an unsaved change.
-    private var isTitleUnsaved: Bool {
-        draft.title.trimmingCharacters(in: .whitespacesAndNewlines) != task.title
-    }
-
-    private func saveTextAfterPause() {
-        pendingTextSave?.cancel()
-        pendingTextSave = Task {
-            try? await Task.sleep(for: Self.typingPause)
-            guard !Task.isCancelled else { return }
-            model.save(draft)
-        }
-    }
-
-    private func saveText() {
-        pendingTextSave?.cancel()
-        pendingTextSave = nil
-        model.save(draft)
     }
 
     private var breadcrumb: some View {
@@ -258,47 +163,8 @@ struct TaskDetailView: View {
             Spacer()
         }
         .font(.caption.weight(.medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
     }
-
-    private var labelEditor: some View {
-        HStack(spacing: 6) {
-            let selected = model.labels(of: task)
-            if selected.isEmpty {
-                Text("None").foregroundStyle(.secondary)
-            } else {
-                FlowLayout(spacing: 4) {
-                    ForEach(selected, id: \.id) { LabelChip(label: $0) }
-                }
-            }
-            Menu {
-                ForEach(labels, id: \.id) { label in
-                    Toggle(isOn: Binding(
-                        get: { task.labelIds.contains(label.id) },
-                        set: { _ in model.toggle(label, on: task) }
-                    )) { LabelMenuItem(label: label) }
-                }
-                if !labels.isEmpty { Divider() }
-                Button("Manage Labels…") { model.projectBeingEdited = model.project(of: task) }
-            } label: {
-                Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
-            }
-            .glassMenu(circle: true)
-            .controlSize(.small)
-            .help("Add or remove labels")
-        }
-    }
-
-    private var laneSelection: Binding<String> {
-        Binding(
-            get: { task.laneId },
-            set: { laneID in
-                if let lane = lanes.first(where: { $0.id == laneID }) { model.moveTask(task.id, to: lane, at: 0) }
-            }
-        )
-    }
-
-
 
     static func timestamp(_ millis: Int64) -> String {
         Date(timeIntervalSince1970: Double(millis) / 1000).formatted(date: .abbreviated, time: .shortened)
@@ -347,6 +213,7 @@ private struct ChangeRow: View {
         case "labels": "tag"
         case "archived": "archivebox"
         case "restored": "arrow.uturn.backward"
+        case "attachment": "paperclip"
         default: "pencil"
         }
     }
@@ -493,7 +360,7 @@ private struct PropertyRow<Control: View>: View {
         }
         .foregroundStyle(Color(nsColor: .labelColor))
         .padding(.horizontal, 12)
-        .frame(minHeight: 38)
+        .frame(minHeight: 44)
         .overlay(alignment: .bottom) {
             if !isLast { Divider().padding(.leading, 38) }
         }

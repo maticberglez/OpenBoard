@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::attachment::{self, EmbeddedAttachment};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
@@ -12,11 +13,11 @@ use crate::model::{
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks, version 9 embedded image attachments.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ImportMode {
@@ -51,6 +52,8 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    #[serde(default)]
+    attachments: Vec<EmbeddedAttachment>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -65,6 +68,12 @@ pub(crate) fn export_project(connection: &Connection, project_id: &str) -> Resul
 
 fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String, CoreError> {
     let keep = |id: &str| only.is_none_or(|only| only == id);
+    let tasks: Vec<TaskItem> = db::all_tasks(connection)?.into_iter().filter(|task| keep(&task.project_id)).collect();
+    let task_ids: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    let history = db::task_changes(connection, None)?
+        .into_iter()
+        .filter(|change| task_ids.contains(change.task_id.as_str()))
+        .collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -74,13 +83,10 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         labels: db::all_labels(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         cycles: db::cycles(connection, only)?,
         modules: db::modules(connection, only)?,
-        tasks: db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect(),
+        tasks,
         pins: db::pins(connection, only)?,
-        history: {
-            let tasks: HashSet<String> =
-                db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
-            db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
-        },
+        attachments: attachment::export(connection, only)?,
+        history,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -170,6 +176,23 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     for task in &unnumbered {
         let number = db::take_task_number(&transaction, &task.project_id)?;
         place_task(&transaction, task, number)?;
+    }
+    // Version 9 snapshots replace attachments for their tasks. Older exports leave them intact on merge.
+    if file.version >= 9 {
+        for embedded in &file.attachments {
+            if let Ok(existing) = attachment::get(&transaction, &embedded.metadata.id)
+                && existing.task_id != embedded.metadata.task_id
+            {
+                return Err(CoreError::import("An attachment id already belongs to a different task."));
+            }
+        }
+        for task in &file.tasks {
+            transaction.execute("DELETE FROM task_attachment WHERE task_id = ?1", [&task.id])?;
+        }
+    }
+    for embedded in &file.attachments {
+        let bytes = embedded.decode().map_err(as_import_error)?;
+        attachment::insert(&transaction, &embedded.metadata, &bytes)?;
     }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
@@ -294,6 +317,19 @@ fn validate(file: &ExportFile) -> Result<(), CoreError> {
         if !task_ids.insert(task.id.as_str()) {
             return Err(CoreError::import(format!("Task id {} appears twice.", task.id)));
         }
+    }
+    if file.version < 9 && !file.attachments.is_empty() {
+        return Err(CoreError::import("Embedded attachments require export format version 9."));
+    }
+    let mut attachment_ids = HashSet::new();
+    for embedded in &file.attachments {
+        if !attachment_ids.insert(embedded.metadata.id.as_str()) {
+            return Err(CoreError::import(format!("Attachment id {} appears twice.", embedded.metadata.id)));
+        }
+        if !task_ids.contains(embedded.metadata.task_id.as_str()) {
+            return Err(CoreError::import("An attachment belongs to a task that is not in the file."));
+        }
+        embedded.decode().map_err(as_import_error)?;
     }
     Ok(())
 }

@@ -215,14 +215,26 @@ struct LabelChip: View {
     }
 }
 
-/// A label's own color stays visible in menus, where SF Symbol coloring is otherwise lost.
+/// Native menus recognise Label's icon slot; a precoloured image keeps the label's swatch there.
 struct LabelMenuItem: View {
     let label: TaskLabel
 
+    private var swatch: NSImage {
+        let color = NSColor(Palette.color(label.color))
+        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 4, dy: 4)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(Palette.color(label.color)).frame(width: 9, height: 9)
+        Label {
             Text(label.name)
+        } icon: {
+            Image(nsImage: swatch)
         }
     }
 }
@@ -367,6 +379,7 @@ struct GlassCapsuleButtonStyle: ButtonStyle {
 struct GlassTabs<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [(value: Value, title: String)]
+    var tabHeight: CGFloat = 22
     @Namespace private var thumb
 
     var body: some View {
@@ -380,7 +393,7 @@ struct GlassTabs<Value: Hashable>: View {
                         .font(.callout.weight(.medium))
                         .foregroundStyle(isSelected ? Color.white : Color(nsColor: .labelColor))
                         .frame(maxWidth: .infinity)
-                        .frame(height: 22)
+                        .frame(height: tabHeight)
                         .background {
                             if isSelected {
                                 Capsule().fill(Color.accentColor).matchedGeometryEffect(id: "thumb", in: thumb)
@@ -399,7 +412,7 @@ struct GlassTabs<Value: Hashable>: View {
     }
 }
 
-/// A date on a glass capsule; a click opens a calendar beside it, with Today and No Due Date.
+/// The same specific-date calendar in task creation and details, with optional quick clear/today actions.
 struct GlassDatePicker: View {
     @Binding var day: String?
     @ViewState private var isPicking = false
@@ -409,7 +422,8 @@ struct GlassDatePicker: View {
             isPicking = true
         } label: {
             HStack(spacing: 5) {
-                Text(day.map(Day.label(for:)) ?? "None")
+                Image(systemName: "calendar")
+                Text(day.map(Day.label(for:)) ?? "Due date")
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.secondary)
@@ -419,8 +433,8 @@ struct GlassDatePicker: View {
         .controlSize(.regular)
         .font(.callout)
         .accessibilityLabel("Due date")
-        // To the left: the date sits at the panel's right edge, so below would run off the window.
-        .appKitPopover(isPresented: $isPicking, arrowEdge: .leading) {
+        // Open above the chip, keeping the calendar clear of a sheet's bottom action row.
+        .appKitPopover(isPresented: $isPicking, arrowEdge: .top) {
             VStack(spacing: 10) {
                 DatePicker("Due date", selection: date, displayedComponents: .date)
                     .datePickerStyle(.graphical)
@@ -435,7 +449,7 @@ struct GlassDatePicker: View {
                 .glassButton()
                 .controlSize(.small)
             }
-            .padding(12)
+            .padding(16)
             .frame(width: 320)
         }
     }

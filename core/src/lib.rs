@@ -1,6 +1,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod agent;
+mod attachment;
 pub mod cli;
 mod db;
 mod error;
@@ -10,6 +11,7 @@ mod search;
 mod store;
 mod transfer;
 
+pub use attachment::TaskAttachment;
 pub use error::CoreError;
 pub use model::{
     Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,

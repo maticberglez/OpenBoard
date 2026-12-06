@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import OpenBoardCore
 import SwiftUI
 
@@ -51,6 +52,14 @@ struct TaskDraft: Identifiable {
     var moduleID: String?
     /// The work item being edited; `nil` for a new one.
     var editingTaskID: String?
+    var pendingAttachments: [PendingTaskAttachment] = []
+}
+
+struct PendingTaskAttachment: Identifiable {
+    let id: String
+    let name: String
+    let mimeType: String
+    let data: Data
 }
 
 extension TaskDraft {

@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_task_attachments,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -891,5 +892,21 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
 pub(crate) fn create_version_one_schema(conn: &Connection) -> Result<(), CoreError> {
     create_projects_and_tasks(conn)?;
     conn.pragma_update(None, "user_version", 1)?;
+    Ok(())
+}
+
+/// Image bytes are embedded in SQLite, independent of their original file path.
+fn add_task_attachments(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE TABLE task_attachment (
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            data BLOB NOT NULL CHECK (length(data) BETWEEN 1 AND 10485760),
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX attachment_by_task ON task_attachment (task_id, created_at, id);",
+    )?;
     Ok(())
 }

@@ -54,21 +54,6 @@ struct NewTaskSheet: View {
             )
             .frame(minHeight: 36, alignment: .topLeading)
 
-            Divider()
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Description").font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text("Type / for blocks")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                MarkdownEditor(text: $draft.notes, placeholder: "Add a description…", onEscape: { dismiss() })
-                    .frame(minHeight: 200, maxHeight: 360, alignment: .topLeading)
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            Divider()
-
             FlowLayout(spacing: 6) {
                 PropertyMenu(symbol: lanes.first { $0.id == draft.laneID }?.status.symbol ?? "circle",
                              title: lanes.first { $0.id == draft.laneID }?.name ?? "Status") {
@@ -102,16 +87,7 @@ struct NewTaskSheet: View {
                         )) { LabelMenuItem(label: label) }
                     }
                 }
-                PropertyMenu(symbol: "calendar", title: draft.dueDate.map(Day.label(for:)) ?? "Due date") {
-                    Button("Today") { draft.dueDate = Day.today }
-                    Button("Tomorrow") { draft.dueDate = Day.string(daysFromToday: 1) }
-                    Button("In a week") { draft.dueDate = Day.string(daysFromToday: 7) }
-                    Button("In two weeks") { draft.dueDate = Day.string(daysFromToday: 14) }
-                    if draft.dueDate != nil {
-                        Divider()
-                        Button("No due date") { draft.dueDate = nil }
-                    }
-                }
+                GlassDatePicker(day: $draft.dueDate)
                 if !modules.isEmpty {
                     PropertyMenu(symbol: "shippingbox", title: modules.first { $0.id == draft.moduleID }?.name ?? "Module") {
                         Picker("Module", selection: $draft.moduleID) {
@@ -122,7 +98,33 @@ struct NewTaskSheet: View {
                     }
                 }
             }
+            .padding(.top, 2)
+            .padding(.bottom, 8)
 
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Description").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("Type / for blocks")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                MarkdownEditor(
+                    text: $draft.notes, placeholder: "Add a description…", onEscape: { dismiss() },
+                    attachmentData: { id in
+                        if let pending = draft.pendingAttachments.first(where: { $0.id == id }) { return pending.data }
+                        return model.attachmentData(id: id)
+                    },
+                    onDropImage: { data, name, mimeType in
+                        let id = UUID().uuidString
+                        draft.pendingAttachments.append(PendingTaskAttachment(id: id, name: name, mimeType: mimeType, data: data))
+                        return "openboard-pending://\(id)"
+                    }
+                )
+                    .frame(minHeight: 200, maxHeight: 360, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             Divider()
             HStack(spacing: 12) {
                 if !isEditing {
@@ -168,6 +170,7 @@ struct NewTaskSheet: View {
         if createsMore {
             draft.title = ""
             draft.notes = ""
+            draft.pendingAttachments = []
             titleFocus = UUID()
         } else {
             dismiss()
