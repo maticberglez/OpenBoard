@@ -1,18 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Slides the sidebar from one project's page to the next, like Arc's Spaces: a two-finger swipe in the
-/// sidebar drags the pages and the theme colors under the fingers, and a click on a project icon plays
-/// the same slide. The model's current project is the page at `offset`; the neighbor page sits one
-/// sidebar width to its left or right.
-///
-/// The content area switches projects near the end of a slide, when the page has only a few points left
-/// to travel: switching rebuilds the board, and doing that early would drop frames while the page moves
-/// fast. The pages keep their own anchor until the spring has fully settled, and only then become the
-/// new project's page at offset zero, so nothing on screen jumps.
-///
-/// Only small views read `offset` (the pages and the theme backgrounds), so a scroll event redraws
-/// those and nothing else.
+/// Slides the sidebar with a trackpad swipe or project-icon click. The sidebar retains its anchor
+/// while the board changes, so each page lands in the same position as the slide ends.
 @Observable
 final class SpacePager {
     /// Horizontal shift of the current page, in points.
@@ -71,14 +61,9 @@ final class SpacePager {
 
     // MARK: Clicks and commands
 
-    /// Switches projects immediately. The New Project prompt still slides into view.
+    /// Slides toward the selected project.
     func show(_ targetID: String, model: AppModel) {
         finishPending(model: model)
-        if targetID != Self.draftID {
-            pendingTarget = targetID
-            finishPending(model: model)
-            return
-        }
         guard let currentID = currentID(model: model), targetID != currentID else {
             model.landPager(on: targetID)
             return
@@ -89,7 +74,7 @@ final class SpacePager {
             setNeighbor(targetID, side: forward ? 1 : -1)
             offset = 0
         }
-        slide(to: targetID, model: model)
+        slide(to: targetID, model: model, duration: targetID == Self.draftID ? Self.clickDuration : 0.20)
     }
 
     /// The project before or after the current one, if there is one.
@@ -240,15 +225,17 @@ final class SpacePager {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 didGiveFeedback = true
             }
-            slide(to: target, model: model, duration: Self.slideDuration(remaining: 1 - abs(offset) / max(1, width)))
+            let remaining = 1 - abs(offset) / max(1, width)
+            let duration = target == Self.draftID ? Self.slideDuration(remaining: remaining) : 0.14 + 0.09 * Double(remaining)
+            slide(to: target, model: model, duration: duration)
         } else {
             snapBack()
         }
     }
 
-    /// Commits a project swipe immediately. Only the New Project prompt animates into place.
+    /// Starts the sidebar motion, then brings in the new board during the slide.
     private func slide(to target: String, model: AppModel, duration: Double = SpacePager.clickDuration) {
-        if target != Self.draftID {
+        if target != Self.draftID && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             pendingTarget = target
             finishPending(model: model)
             return
@@ -263,6 +250,12 @@ final class SpacePager {
         withAnimation(Self.slide(duration: duration)) {
             offset = -neighborSide * width
             leadingID = target
+        }
+        if target != Self.draftID {
+            after(duration * 0.26, generation: sliding) {
+                guard self.pendingTarget == target else { return }
+                model.destination = .project(target)
+            }
         }
         after(duration + 0.02, generation: sliding) {
             self.finishPending(model: model)

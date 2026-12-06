@@ -4,6 +4,8 @@ import SwiftUI
 /// The work item sheet: title, description, and a row of property pickers. It creates a new work item,
 /// or edits one opened from the task panel (Save and Cancel instead of Create).
 struct NewTaskSheet: View {
+    static let editPadding: CGFloat = 34
+
     let model: AppModel
     @ViewState private var draft: TaskDraft
     @ViewState private var createsMore = false
@@ -140,7 +142,7 @@ struct NewTaskSheet: View {
             }
         }
         .foregroundStyle(Color(nsColor: .labelColor))
-        .padding(isEditing ? 34 : 24)
+        .padding(isEditing ? Self.editPadding : 24)
         .frame(width: 820)
         .overlay {
             if isEditing {

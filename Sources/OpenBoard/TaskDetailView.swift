@@ -17,6 +17,11 @@ struct TaskPanel: View {
                             .font(.body)
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                             .lineLimit(1)
+                            .overlay(alignment: .leading) {
+                                ProjectTile(icon: project.icon, size: 18)
+                                    .offset(x: -24)
+                                    .accessibilityHidden(true)
+                            }
                     }
                     Text(task.title)
                         .font(.system(size: 28, weight: .semibold))
@@ -64,8 +69,8 @@ struct TaskPanel: View {
                 .help("Close (Escape)")
             }
             .controlSize(.large)
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
+            .padding(.horizontal, NewTaskSheet.editPadding)
+            .padding(.top, NewTaskSheet.editPadding)
 
             TaskDetailView(model: model, task: task)
         }
@@ -155,8 +160,8 @@ struct TaskDetailView: View {
                 .font(.body)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 16)
+            .padding(.horizontal, NewTaskSheet.editPadding)
+            .padding(.bottom, NewTaskSheet.editPadding)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .frame(height: min(550, max(370, contentHeight)))

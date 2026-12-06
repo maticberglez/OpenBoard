@@ -380,7 +380,7 @@ private struct LaneHeader: View {
                     Image(systemName: "plus").font(.body)
                 }
                 .glassButton(circle: true)
-                .controlSize(.large)
+                .controlSize(.regular)
                 .help("Add a task to \(lane.name)")
                 Menu {
                     LaneMenu(model: model, lane: lane)
@@ -388,7 +388,7 @@ private struct LaneHeader: View {
                     Image(systemName: "ellipsis")
                 }
                 .glassMenu(circle: true)
-                .controlSize(.large)
+                .controlSize(.regular)
                 .font(.body)
                 .help("Lane options")
             }
