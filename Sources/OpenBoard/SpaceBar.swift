@@ -112,7 +112,7 @@ private struct SpaceIcon: View {
     @ViewState private var isTargeted = false
 
     private var isCurrent: Bool {
-        model.projectDraft == nil && model.spaceID == project.id
+        (model.pager.leadingID ?? model.pager.currentID(model: model)) == project.id
     }
 
     /// The icon shows for the current project and under the pointer; the rest are dots.

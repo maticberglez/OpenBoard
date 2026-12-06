@@ -65,15 +65,8 @@ private struct TabActions: View {
                 .glassButton()
         case .workItems:
             HStack(spacing: 10) {
-                Menu {
-                    Picker("Layout", selection: $layout) {
-                        ForEach(WorkLayout.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Label(layout.title, systemImage: layout.symbol)
-                }
-                .glassMenu()
+                BoardChoiceMenu(title: layout.title, symbol: layout.symbol, selection: $layout,
+                                options: WorkLayout.allCases.map { ($0, $0.title, $0.symbol) })
                 .help("Layout")
                 SortMenu(model: model)
                 FilterMenu(model: model)
@@ -166,6 +159,7 @@ struct FilterMenu: View {
                 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         }
         .glassButton()
+        .font(.body)
         .help("Filter by due date, priority, type, labels, or module")
         .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
             ScrollView {
@@ -218,7 +212,7 @@ struct FilterMenu: View {
                     .glassButton()
                     .disabled(!model.hasActiveFilters)
                 }
-                .labelStyle(.titleAndIcon)
+                .labelStyle(BoardFilterLabelStyle())
                 .font(.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
@@ -241,20 +235,62 @@ struct FilterMenu: View {
     }
 }
 
+private struct BoardFilterLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            configuration.icon.frame(width: 20)
+            configuration.title
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct SortMenu: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        Menu {
-            Picker("Sort within lanes", selection: $model.taskSort) {
-                ForEach(TaskSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+        BoardChoiceMenu(title: model.taskSort == .manual ? "Sort" : model.taskSort.title,
+                        symbol: "arrow.up.arrow.down", selection: $model.taskSort,
+                        options: TaskSort.allCases.map { ($0, $0.title, $0.symbol) })
+            .help("Sort within lanes")
+    }
+}
+
+private struct BoardChoiceMenu<Value: Hashable>: View {
+    let title: String
+    let symbol: String
+    @Binding var selection: Value
+    let options: [(value: Value, title: String, symbol: String)]
+    @ViewState private var isPresented = false
+
+    var body: some View {
+        Button { isPresented.toggle() } label: { Label(title, systemImage: symbol) }
+            .glassButton()
+            .font(.body)
+            .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
+                VStack(spacing: 4) {
+                    ForEach(options, id: \.value) { option in
+                        Button {
+                            selection = option.value
+                            isPresented = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: option.symbol).frame(width: 20)
+                                Text(option.title)
+                                Spacer()
+                                Image(systemName: "checkmark").opacity(selection == option.value ? 1 : 0)
+                            }
+                            .frame(minHeight: 28)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selection == option.value ? .isSelected : [])
+                    }
+                }
+                .font(.body)
+                .padding(12)
+                .frame(width: 220)
             }
-            .pickerStyle(.inline)
-        } label: {
-            Label(model.taskSort == .manual ? "Sort" : model.taskSort.title, systemImage: "arrow.up.arrow.down")
-        }
-        .glassMenu()
-        .help("Sort within each lane. Dragging a task switches back to manual order.")
     }
 }
 

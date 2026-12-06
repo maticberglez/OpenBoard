@@ -194,6 +194,7 @@ private struct PageCard: View {
         let card = RoundedRectangle(cornerRadius: inset > 0 ? cornerRadius.clamped(to: PageFrame.cornerRadii) : 0, style: .continuous)
         ZStack { page }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.30), value: model.destination)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showsNewProjectPage)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { cardFill }
             .clipShape(card)
@@ -211,8 +212,21 @@ private struct PageCard: View {
             .padding(inset)
     }
 
+    private var showsNewProjectPage: Bool {
+        (model.pager.leadingID ?? model.pager.currentID(model: model)) == SpacePager.draftID
+    }
+
     @ViewBuilder
     private var page: some View {
+        if showsNewProjectPage {
+            Color.clear.transition(.opacity)
+        } else {
+            destinationPage
+        }
+    }
+
+    @ViewBuilder
+    private var destinationPage: some View {
         switch model.destination {
         case .project:
             if let project = model.selectedProject {

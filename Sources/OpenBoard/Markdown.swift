@@ -80,7 +80,7 @@ struct MarkdownEditor: NSViewRepresentable {
         if abs(view.frame.height - ceil(height)) > 1 {
             view.setFrameSize(NSSize(width: width, height: ceil(height)))
         }
-        return CGSize(width: width, height: isEditable ? max(200, min(360, ceil(height))) : ceil(height))
+        return CGSize(width: width, height: isEditable ? max(290, min(490, ceil(height))) : ceil(height))
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -124,6 +124,7 @@ struct MarkdownEditor: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let view else { return }
             if currentActiveRange(view) != activeRange { restyle() }
+            view.needsDisplay = true
             view.updateBlockMenu()
         }
 
@@ -425,8 +426,12 @@ final class MarkdownTextView: NSTextView {
 
     private func showImagePicker(replacing range: NSRange) {
         guard let window else { return }
-        let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        picker.title = "Choose an image"
+        let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        picker.titleVisibility = .hidden
+        picker.titlebarAppearsTransparent = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            picker.standardWindowButton(button)?.isHidden = true
+        }
         picker.animationBehavior = .utilityWindow
         picker.isReleasedWhenClosed = false
         imageInsertionRange = range
@@ -434,12 +439,25 @@ final class MarkdownTextView: NSTextView {
         let uploads = recentImages()
         picker.contentViewController = NSHostingController(rootView:
             VStack(alignment: .leading, spacing: 12) {
-                Text("Choose an image").font(.headline)
+                HStack {
+                    Text("Choose an image").font(.headline)
+                    Spacer()
+                    Button { [weak picker] in picker?.close() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel("Close image chooser")
+                }
                 Button { [weak self] in self?.chooseImage() } label: {
                     Label("Drop an image or choose a file…", systemImage: "photo.badge.plus")
-                        .frame(maxWidth: .infinity, minHeight: 65)
+                        .frame(maxWidth: .infinity, minHeight: 84)
                 }
-                .glassButton()
+                .buttonStyle(.plain)
+                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .allowsHitTesting(false)
+                }
                 .onDrop(of: [.fileURL], delegate: ImageFileDrop { [weak self] url in
                     guard let self, self.insertImage(url, replacing: range) else { return }
                     self.imagePicker?.close()
@@ -463,7 +481,8 @@ final class MarkdownTextView: NSTextView {
                                         Image(systemName: "photo")
                                     }
                                 }
-                                .glassButton()
+                                .buttonStyle(.plain)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
                                 .help(image.name)
                                 .accessibilityLabel(image.name)
                             }
@@ -474,7 +493,7 @@ final class MarkdownTextView: NSTextView {
             .padding(16)
             .frame(width: 340)
         )
-        picker.setContentSize(NSSize(width: 340, height: uploads.isEmpty ? 124 : 225))
+        picker.setContentSize(NSSize(width: 340, height: uploads.isEmpty ? 148 : 238))
         picker.setFrameOrigin(NSPoint(x: window.frame.midX - picker.frame.width / 2,
                                       y: window.frame.midY - picker.frame.height / 2))
         picker.makeKeyAndOrderFront(nil)
@@ -587,6 +606,7 @@ final class MarkdownTextView: NSTextView {
     /// Each code block is one rounded panel across the editor's width, behind its text.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawBlockPlaceholder()
         codeBlocks = []
         imagePanels = []
         guard let layout = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else { return }
@@ -612,9 +632,9 @@ final class MarkdownTextView: NSTextView {
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
                 .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-                .insetBy(dx: -4, dy: -1)
+                .insetBy(dx: -5, dy: -2)
             NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
         }
         storage.enumerateAttribute(.markdownRule, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard value != nil else { return }
@@ -633,12 +653,10 @@ final class MarkdownTextView: NSTextView {
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let line = layout.boundingRect(forGlyphRange: glyphs, in: container)
                 .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-            NSColor.controlAccentColor.withAlphaComponent(0.65).setStroke()
-            let path = NSBezierPath()
-            path.lineWidth = 2
-            path.move(to: NSPoint(x: textContainerOrigin.x + 2, y: line.minY + 2))
-            path.line(to: NSPoint(x: textContainerOrigin.x + 2, y: line.maxY - 2))
-            path.stroke()
+            let panel = NSRect(x: textContainerOrigin.x, y: line.minY - 2,
+                               width: container.size.width, height: line.height + 4)
+            NSColor.systemBlue.withAlphaComponent(0.18).setFill()
+            NSBezierPath(roundedRect: panel, xRadius: 7, yRadius: 7).fill()
         }
         // A block's lines are separate runs (the newlines between them carry no attribute): join them.
         var ranges: [(block: Int, range: NSRange)] = []
@@ -670,6 +688,43 @@ final class MarkdownTextView: NSTextView {
             codeBlocks.append((panel, lines.joined(separator: "\n")))
         }
         window?.invalidateCursorRects(for: self)
+    }
+
+    private func drawBlockPlaceholder() {
+        guard isEditable, !placeholder.isEmpty, selectedRange().length == 0 else { return }
+        let source = string as NSString
+        let caret = selectedRange()
+        let line = source.substring(with: source.paragraphRange(for: caret))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let headings: [String: CGFloat] = ["#": 22, "##": 18, "###": 16]
+        let headingSize = headings[line]
+        let emptyBlocks = ["-", "*", "+", ">", "1.", "- [ ]", "- [x]"]
+        guard line.isEmpty || headingSize != nil || emptyBlocks.contains(line) else { return }
+        guard let layout = layoutManager, let container = textContainer else { return }
+        layout.ensureLayout(for: container)
+        let paragraph = source.paragraphRange(for: caret)
+        let fragment: NSRect
+        if paragraph.location < source.length {
+            let glyph = layout.glyphIndexForCharacter(at: paragraph.location)
+            fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        } else {
+            fragment = layout.extraLineFragmentRect
+        }
+        let prefix = source.substring(with: paragraph).trimmingCharacters(in: .newlines)
+        var x = fragment.minX
+        if !line.isEmpty {
+            let marker = NSRange(location: paragraph.location, length: (prefix as NSString).length)
+            let glyphs = layout.glyphRange(forCharacterRange: marker, actualCharacterRange: nil)
+            x = max(x, layout.boundingRect(forGlyphRange: glyphs, in: container).maxX) + 3
+        }
+        let origin = NSPoint(x: textContainerOrigin.x + x,
+                             y: textContainerOrigin.y + fragment.minY)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont,
+            .foregroundColor: NSColor.placeholderTextColor,
+        ]
+        ((headingSize == nil ? placeholder : "Heading") as NSString).draw(at: origin, withAttributes: attributes)
+
     }
 
     override func insertNewline(_ sender: Any?) {
@@ -861,32 +916,6 @@ final class MarkdownTextView: NSTextView {
                 image.draw(in: NSRect(x: button.midX - size.width / 2, y: button.midY - size.height / 2, width: size.width, height: size.height))
             }
         }
-        guard isEditable, !placeholder.isEmpty else { return }
-        let source = string as NSString
-        let caret = selectedRange()
-        let line = source.substring(with: source.paragraphRange(for: caret))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let headings: [String: CGFloat] = ["#": 22, "##": 18, "###": 16]
-        let headingSize = headings[line]
-        let emptyBlocks = ["-", "*", "+", ">", "1.", "- [ ]", "- [x]"]
-        guard line.isEmpty || headingSize != nil || emptyBlocks.contains(line) else { return }
-        guard let layout = layoutManager, let container = textContainer else { return }
-        layout.ensureLayout(for: container)
-        let paragraph = source.paragraphRange(for: caret)
-        let fragment: NSRect
-        if paragraph.location < source.length {
-            let glyph = layout.glyphIndexForCharacter(at: paragraph.location)
-            fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        } else {
-            fragment = layout.extraLineFragmentRect
-        }
-        let origin = NSPoint(x: textContainerOrigin.x + fragment.minX,
-                             y: textContainerOrigin.y + fragment.minY)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: headingSize.map { NSFont.systemFont(ofSize: $0, weight: .semibold) } ?? MarkdownStyler.bodyFont,
-            .foregroundColor: NSColor.placeholderTextColor,
-        ]
-        ((headingSize == nil ? placeholder : "Heading") as NSString).draw(at: origin, withAttributes: attributes)
 
     }
 }
@@ -1038,7 +1067,7 @@ enum MarkdownStyler {
     static let codeFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     static var baseAttributes: [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
+        paragraph.lineSpacing = 5
         paragraph.paragraphSpacing = 7
         return [.font: bodyFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
     }
@@ -1177,7 +1206,8 @@ enum MarkdownStyler {
             dim(box)
             // The marker remains formatted on the active line so it stays a visible click target.
             let marker = absolute(NSRange(location: box.location, length: 1))
-            storage.addAttribute(.markdownSymbol, value: isDone ? "✓" : "○", range: marker)
+            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: 17), range: marker)
+            storage.addAttribute(.markdownSymbol, value: isDone ? "◉" : "◯", range: marker)
             storage.addAttribute(.foregroundColor, value: isDone ? NSColor.controlAccentColor : NSColor.secondaryLabelColor, range: marker)
             let delimiterEnd = NSMaxRange(match.range(at: 3)) + 1
             storage.addAttribute(.markdownHidden, value: true, range: absolute(NSRange(
@@ -1219,10 +1249,11 @@ enum MarkdownStyler {
             hide(match.range)
             storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor, .markdownQuote: true], range: line)
             let style = NSMutableParagraphStyle()
-            style.firstLineHeadIndent = 10
-            style.headIndent = 10
-            style.lineSpacing = 3
-            style.paragraphSpacing = 6
+            style.firstLineHeadIndent = 12
+            style.headIndent = 12
+            style.tailIndent = -12
+            style.lineSpacing = 5
+            style.paragraphSpacing = 9
             storage.addAttribute(.paragraphStyle, value: style, range: line)
             contentStart = match.range.length
         } else if rule.firstMatch(in: raw, range: local) != nil {

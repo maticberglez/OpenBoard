@@ -143,7 +143,7 @@ struct TaskDetailView: View {
             .padding(.bottom, 12)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
-        .frame(height: min(520, contentHeight))
+        .frame(height: min(550, max(370, contentHeight)))
         .scrollIndicators(.automatic)
     }
 
