@@ -39,7 +39,7 @@ struct DropTarget: Equatable {
 
 /// What the work item sheet edits: a new work item before it exists, or an existing one opened from
 /// the task panel (`editingTaskID`).
-struct TaskDraft: Identifiable {
+struct TaskDraft: Identifiable, Equatable {
     let id = UUID()
     var projectID: String
     var laneID: String
@@ -55,7 +55,7 @@ struct TaskDraft: Identifiable {
     var pendingAttachments: [PendingTaskAttachment] = []
 }
 
-struct PendingTaskAttachment: Identifiable {
+struct PendingTaskAttachment: Identifiable, Equatable {
     let id: String
     let name: String
     let mimeType: String
@@ -77,12 +77,14 @@ final class AppModel {
     let store: ProjectStore
     let storePath: String
     let defaults: UserDefaults
+    let dueReminders: DueReminders
 
     private(set) var projects: [Project] = []
     /// Lanes of the selected project, backlog first.
     private(set) var lanes: [Lane] = []
     private(set) var labels: [TaskLabel] = []
     private(set) var modules: [Module] = []
+    private(set) var taskTypes: [TaskType] = []
     /// Tasks of the selected project, or of every active project on Home.
     private(set) var tasks: [TaskItem] = []
     private var tasksByLane: [String: [TaskItem]] = [:]
@@ -92,6 +94,7 @@ final class AppModel {
     var destination: Destination? = .home {
         didSet {
             guard destination != oldValue else { return }
+            archiveRequest = nil
             clearTaskSelection()
             addingTaskInLaneID = nil
             clearFilters()
@@ -111,8 +114,11 @@ final class AppModel {
     }
     var boardSelection: Set<String> = []
     var boardSelectionAnchor: String?
+    private var archivedTaskPreview: TaskItem?
     var selectedTaskID: String? {
         didSet {
+            if selectedTaskID != archivedTaskPreview?.id { archivedTaskPreview = nil }
+            if expandedTaskSheetID != taskSheetID { expandedTaskSheetID = nil }
             if renamingTaskID != nil && renamingTaskID != selectedTaskID { renamingTaskID = nil }
             if selectedTaskID != nil && selectedTaskID != oldValue { opened(.taskDetails) }
         }
@@ -146,12 +152,31 @@ final class AppModel {
 
     var isSearching = false {
         didSet {
-            if isSearching { opened(.search) } else { searchQuery = "" }
+            if isSearching {
+                expandedTaskSheetID = nil
+                opened(.search)
+            } else {
+                searchQuery = ""
+            }
         }
     }
     var searchQuery = ""
     var taskDraft: TaskDraft? {
-        didSet { if taskDraft != nil { opened(.newTask) } }
+        didSet {
+            if expandedTaskSheetID != taskSheetID { expandedTaskSheetID = nil }
+            if taskDraft != nil { opened(.newTask) }
+        }
+    }
+    private var expandedTaskSheetID: String?
+    var taskSheetID: String? {
+        if let taskDraft { return taskDraft.editingTaskID }
+        return showsInspector ? selectedTaskID : nil
+    }
+    var isTaskSheetExpanded: Bool {
+        taskSheetID != nil && expandedTaskSheetID == taskSheetID
+    }
+    func toggleTaskSheetSize() {
+        expandedTaskSheetID = isTaskSheetExpanded ? nil : taskSheetID
     }
     /// The project being set up on the sidebar's New Project page. Saved only by Create.
     var projectDraft: Project?
@@ -167,6 +192,11 @@ final class AppModel {
     var iconEditorProjectID: String? {
         didSet { if iconEditorProjectID != nil { opened(.iconEditor) } }
     }
+    var showsTrash = false {
+        didSet { if showsTrash { opened(.trash) } }
+    }
+    var trashRevision = 0
+
     var isManagingProjects = false {
         didSet { if isManagingProjects { opened(.manageProjects) } }
     }
@@ -174,10 +204,12 @@ final class AppModel {
     var isShowingProjectList = false {
         didSet { if isShowingProjectList { opened(.projectList) } }
     }
-    /// The project whose archived work items are listed in a sheet.
-    var archiveProjectID: String? {
-        didSet { if archiveProjectID != nil { opened(.archive) } }
+    struct ArchiveRequest: Equatable {
+        let projectID: String
+        let id = UUID()
     }
+
+    var archiveRequest: ArchiveRequest?
     var labelsProject: Project? {
         didSet { if labelsProject != nil { opened(.projectLabels) } }
     }
@@ -208,6 +240,7 @@ final class AppModel {
         self.store = store
         self.storePath = storePath
         self.defaults = defaults
+        dueReminders = DueReminders(store: store, defaults: defaults)
         projects = attempt { try store.projects(includeArchived: false) } ?? []
         lastSpaceID = defaults.string(forKey: SettingKey.lastProjectID)
         if defaults.choice(SettingKey.launchPage, default: LaunchPage.lastProject) == .lastProject,
@@ -215,8 +248,12 @@ final class AppModel {
            projects.contains(where: { $0.id == lastProject }) {
             destination = .project(lastProject)
         }
+        purgeExpiredTrash()
         reload()
         watchOutsideChanges()
+        watchTrashExpiration()
+        archiveCompletedTasksIfDue()
+        watchCompletedTasks()
     }
 
     @ObservationIgnored private var seenDataVersion: Int64 = 0
@@ -234,6 +271,43 @@ final class AppModel {
                 guard self.dragging == nil, self.renamingTaskID == nil, self.projectDraft == nil else { continue }
                 self.seenDataVersion = version
                 self.reload()
+                if self.showsTrash { self.trashRevision += 1 }
+            }
+        }
+    }
+
+    private func watchTrashExpiration() {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3600))
+                guard let self, !Task.isCancelled else { return }
+                self.purgeExpiredTrash()
+            }
+        }
+    }
+
+    func archiveCompletedTasksIfDue() {
+        guard dragging == nil, renamingTaskID == nil, taskDraft == nil, selectedTaskID == nil else { return }
+        let delay = DoneArchiveDelay(rawValue: defaults.integer(forKey: SettingKey.doneArchiveDelay)) ?? .threeDays
+        guard let cutoff = delay.cutoffMillis else { return }
+        if attempt({ try store.archiveCompletedTasks(through: cutoff) }) == true {
+            reloadTasks()
+            if !boardSelection.isEmpty {
+                boardSelection.formIntersection(tasks.lazy.map(\.id))
+                if let boardSelectionAnchor, !boardSelection.contains(boardSelectionAnchor) {
+                    self.boardSelectionAnchor = nil
+                }
+            }
+            reloadPins()
+        }
+    }
+
+    private func watchCompletedTasks() {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self, !Task.isCancelled else { return }
+                self.archiveCompletedTasksIfDue()
             }
         }
     }
@@ -257,7 +331,7 @@ final class AppModel {
     /// Selected tasks open in a centered detail panel; in-place renaming stays on the board.
     var showsInspector: Bool {
         guard case .project = destination else { return false }
-        return projectTab == .workItems && selectedTask != nil && renamingTaskID == nil && !isSearching
+        return projectTab == .workItems && previewedTask != nil && renamingTaskID == nil && !isSearching
     }
 
     func history(of task: TaskItem) -> [TaskChange] {
@@ -266,6 +340,17 @@ final class AppModel {
 
     var selectedTask: TaskItem? {
         tasks.first { $0.id == selectedTaskID }
+    }
+
+    var previewedTask: TaskItem? {
+        archivedTaskPreview ?? selectedTask
+    }
+
+    func openArchivedTask(_ task: TaskItem) {
+        guard task.archivedAt != nil, task.projectId == selectedProject?.id else { return }
+        clearTaskSelection()
+        archivedTaskPreview = task
+        selectedTaskID = task.id
     }
 
     var backlogLane: Lane? {
@@ -369,7 +454,36 @@ final class AppModel {
         tasks.filter { $0.moduleId == module.id }
     }
 
+    var taskKinds: [TaskKind] { taskTypes.map(\.kind) }
+    var defaultTaskKind: TaskKind { taskTypes.first?.kind ?? .task }
+
+    func kindStyle(_ kind: TaskKind) -> TaskKindStyle {
+        taskTypes.first { $0.kind == kind }?.style
+            ?? taskTypes.first?.style
+            ?? TaskKindStyle(title: "Task", symbol: "checkmark.square", color: .blue)
+    }
+
+    func saveTaskType(_ type: TaskType) -> TaskType? {
+        guard let saved = attempt({ try store.saveTaskType(item: type) }) else { return nil }
+        reloadTaskTypes()
+        return saved
+    }
+
+    func deleteTaskType(_ type: TaskType) {
+        attempt { try store.deleteTaskType(id: type.id) }
+        reloadTaskTypes()
+        reloadTasks()
+    }
+
+    private func reloadTaskTypes() {
+        guard let loaded = attempt({ try store.taskTypes() }), loaded != taskTypes else { return }
+        taskTypes = loaded
+        kindFilter.formIntersection(taskKinds)
+        if let kind = taskDraft?.kind, !taskKinds.contains(kind) { taskDraft?.kind = defaultTaskKind }
+    }
+
     func reload() {
+        reloadTaskTypes()
         projects = attempt { try store.projects(includeArchived: false) } ?? []
         reloadPins()
         if case .project(let id) = destination, !projects.contains(where: { $0.id == id }) {
@@ -394,9 +508,14 @@ final class AppModel {
         labelFilter = labelFilter.filter { id in labels.contains { $0.id == id } }
         if let moduleFilter, !modules.contains(where: { $0.id == moduleFilter }) { self.moduleFilter = nil }
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
-        if let selectedTaskID, !tasks.contains(where: { $0.id == selectedTaskID }) {
+        if let archivedTaskPreview {
+            self.archivedTaskPreview = archivedTasks(forProject: archivedTaskPreview.projectId)
+                .first { $0.id == archivedTaskPreview.id }
+            if self.archivedTaskPreview == nil { selectedTaskID = nil }
+        } else if let selectedTaskID, !tasks.contains(where: { $0.id == selectedTaskID }) {
             self.selectedTaskID = nil
         }
+        dueReminders.refresh()
     }
 
     /// Opens a task from anywhere (Home, search): its project's work items, with the task in the inspector.
@@ -467,12 +586,13 @@ final class AppModel {
     func replaceLocally(_ task: TaskItem, at index: Int) {
         tasks[index] = task
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
+        dueReminders.refresh()
     }
 
     // MARK: One thing open at a time
 
     enum Presentation {
-        case taskDetails, search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings, projectLabels
+        case taskDetails, search, newTask, themeEditor, iconEditor, manageProjects, projectSettings, projectLabels, trash
         case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
     }
 
@@ -490,8 +610,8 @@ final class AppModel {
         if kept != .newTask { taskDraft = nil }
         if kept != .themeEditor { themeEditorProjectID = nil }
         if kept != .iconEditor { iconEditorProjectID = nil }
+        if kept != .trash { showsTrash = false }
         if kept != .manageProjects { isManagingProjects = false }
-        if kept != .archive { archiveProjectID = nil }
         if kept != .projectLabels { labelsProject = nil }
         if kept != .projectSettings { projectBeingEdited = nil }
         if kept != .projectDeletion { projectPendingDeletion = nil }

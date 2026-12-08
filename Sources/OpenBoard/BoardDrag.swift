@@ -298,6 +298,7 @@ struct LiftedCard: View {
         if let task = pointer.task {
             TaskCard(
                 task: task,
+                kindStyle: model.kindStyle(task.kind),
                 labels: model.labels(of: task),
                 module: model.module(of: task),
                 isSelected: false

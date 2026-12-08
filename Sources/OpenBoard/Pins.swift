@@ -113,7 +113,7 @@ private struct PinnedRow: View {
         case .task(_, let task):
             SidebarRow(
                 title: task.title,
-                symbol: task.kind.symbol,
+                symbol: model.kindStyle(task.kind).symbol,
                 isSelected: isOpen && model.selectedTaskID == task.id
             ) {
                 model.open(task)

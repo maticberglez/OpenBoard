@@ -21,7 +21,7 @@ extension AppModel {
         let projectLanes = lanes(forProject: projectID)
         let target = lane ?? projectLanes.first
         guard let target else { return }
-        var draft = TaskDraft(projectID: projectID, laneID: target.id)
+        var draft = TaskDraft(projectID: projectID, laneID: target.id, kind: defaultTaskKind)
         if projectID == selectedProject?.id {
             draft.moduleID = moduleFilter
         }
@@ -75,42 +75,33 @@ extension AppModel {
 
     /// Opens a work item in the large sheet, the one New work item uses.
     func openInSheet(_ task: TaskItem) {
+        guard task.archivedAt == nil else { return }
         taskDraft = TaskDraft(editing: task)
     }
 
-    /// Saves the sheet's edits to the work item it opened. Returns `false` for an empty title.
-    @discardableResult
-    func apply(_ draft: TaskDraft) -> Bool {
-        guard let id = draft.editingTaskID, let task = tasks.first(where: { $0.id == id }) else { return false }
-        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
-        var notes = draft.notes
-        for pending in draft.pendingAttachments {
-            guard notes.contains("openboard-pending://\(pending.id)") else { continue }
-            if let attachment = addTaskAttachment(data: pending.data, name: pending.name, mimeType: pending.mimeType, taskID: id) {
-                notes = notes.replacingOccurrences(of: "openboard-pending://\(pending.id)",
-                                                   with: "openboard-attachment://\(attachment.id)")
-            } else {
-                notes = removingPendingImage(notes, id: pending.id)
-            }
+    /// Persists edited fields and newly referenced images in one transaction.
+    func apply(_ draft: TaskDraft, since previous: TaskDraft, pruneAttachments: Bool) -> Bool {
+        guard let id = draft.editingTaskID, var task = tasks.first(where: { $0.id == id }) else {
+            errorMessage = "This task is no longer available."
+            return false
         }
-        var edited = task
-        edited.title = title
-        edited.notes = notes
-        edited.kind = draft.kind
-        edited.priority = draft.priority
-        edited.dueDate = draft.dueDate
-        edited.moduleId = draft.moduleID
-        if edited != task, !save(edited) { return false }
-        for attachment in attempt({ try store.taskAttachments(taskId: id) }) ?? [] where
-            !notes.contains("openboard-attachment://\(attachment.id)") {
-            attempt { try store.removeTaskAttachment(id: attachment.id) }
+        let expected = task
+        if draft.title != previous.title { task.title = draft.title }
+        if draft.notes != previous.notes { task.notes = draft.notes }
+        if draft.kind != previous.kind { task.kind = draft.kind }
+        if draft.priority != previous.priority { task.priority = draft.priority }
+        if draft.dueDate != previous.dueDate { task.dueDate = draft.dueDate }
+        if draft.moduleID != previous.moduleID { task.moduleId = draft.moduleID }
+        if draft.labelIDs != previous.labelIDs { task.labelIds = Array(draft.labelIDs) }
+        if draft.laneID != previous.laneID { task.laneId = draft.laneID }
+        let images = draft.pendingAttachments.map {
+            PendingTaskImage(id: $0.id, name: $0.name, mimeType: $0.mimeType, data: $0.data)
         }
-        if Set(task.labelIds) != draft.labelIDs {
-            attempt { try store.setTaskLabels(taskId: id, labelIds: Array(draft.labelIDs)) }
-        }
-        if draft.laneID != task.laneId, let lane = lanes(forProject: task.projectId).first(where: { $0.id == draft.laneID }) {
-            moveTask(id, to: lane, at: 0)
+        guard attempt({
+            try store.saveTaskEdit(task: task, expected: expected, pendingImages: images, pruneAttachments: pruneAttachments)
+        }) != nil else {
+            reloadTasks()
+            return false
         }
         reloadTasks()
         return true
@@ -233,11 +224,12 @@ extension AppModel {
 
     func deleteTasks(_ items: [TaskItem]) {
         for task in items {
-            attempt { try store.deleteTask(id: task.id) }
+            attempt { try store.moveToTrash(kind: .task, id: task.id) }
             boardSelection.remove(task.id)
         }
         reloadTasks()
         reloadPins()
+        trashRevision += 1
     }
 
     /// Hides the task from the board; it waits in the project's archive until restored.
@@ -253,14 +245,18 @@ extension AppModel {
         reloadTasks()
     }
 
+    func showArchive(in project: Project) {
+        destination = .project(project.id)
+        projectTab = .workItems
+        archiveRequest = ArchiveRequest(projectID: project.id)
+    }
+
     func archivedTasks(forProject projectID: String) -> [TaskItem] {
         attempt { try store.archivedTasks(projectId: projectID) } ?? []
     }
 
     func deleteTask(_ task: TaskItem) {
-        attempt { try store.deleteTask(id: task.id) }
-        reloadTasks()
-        reloadPins()
+        deleteTasks([task])
     }
 
     // MARK: Export and import

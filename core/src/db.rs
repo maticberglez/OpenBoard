@@ -20,7 +20,20 @@ const MIGRATIONS: &[Migration] = &[
     add_task_history,
     add_task_archive,
     add_task_attachments,
+    add_task_types,
+    seed_task_types,
+    add_trash,
 ];
+
+fn add_trash(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "ALTER TABLE project ADD COLUMN trashed_at INTEGER;
+         ALTER TABLE task ADD COLUMN trashed_at INTEGER;
+         CREATE INDEX project_in_trash ON project(trashed_at) WHERE trashed_at IS NOT NULL;
+         CREATE INDEX task_in_trash ON task(trashed_at) WHERE trashed_at IS NOT NULL;",
+    )?;
+    Ok(())
+}
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
     ("Backlog", TaskStatus::Backlog),
@@ -377,6 +390,17 @@ pub(crate) fn pins(conn: &Connection, project_id: Option<&str>) -> Result<Vec<Pi
     Ok(pins)
 }
 
+pub(crate) fn visible_pins(conn: &Connection, project_id: &str) -> Result<Vec<Pin>, CoreError> {
+    let sql = format!(
+        "SELECT {PIN_COLUMNS} FROM pin WHERE project_id = ?1
+         AND project_id IN (SELECT id FROM project WHERE id = ?1 AND trashed_at IS NULL)
+         AND (task_id IS NULL OR task_id IN (SELECT id FROM task WHERE project_id = ?1 AND trashed_at IS NULL))
+         ORDER BY sort_order, id"
+    );
+    let pins = conn.prepare_cached(&sql)?.query_map([project_id], pin_from_row)?.collect::<Result<_, _>>()?;
+    Ok(pins)
+}
+
 pub(crate) fn pin_for_item(conn: &Connection, kind: PinKind, item_id: &str) -> Result<Option<Pin>, CoreError> {
     let column = pin_column(kind);
     let sql = format!("SELECT {PIN_COLUMNS} FROM pin WHERE {column} = ?1");
@@ -595,9 +619,20 @@ pub(crate) fn next_order(conn: &Connection, table: &str, project_id: &str) -> Re
 }
 
 pub(crate) fn projects(conn: &Connection, include_archived: bool) -> Result<Vec<Project>, CoreError> {
-    let sql = format!("SELECT {PROJECT_COLUMNS} FROM project WHERE archived = 0 OR ?1 ORDER BY sort_order, created_at");
+    read_projects(conn, include_archived, false)
+}
+
+pub(crate) fn read_projects(
+    conn: &Connection,
+    include_archived: bool,
+    include_trash: bool,
+) -> Result<Vec<Project>, CoreError> {
+    let sql = format!(
+        "SELECT {PROJECT_COLUMNS} FROM project
+        WHERE (archived = 0 OR ?1) AND (trashed_at IS NULL OR ?2) ORDER BY sort_order, created_at"
+    );
     let mut statement = conn.prepare_cached(&sql)?;
-    let rows = statement.query_map([include_archived], project_from_row)?;
+    let rows = statement.query_map([include_archived, include_trash], project_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -811,17 +846,33 @@ pub(crate) fn set_lane_order(conn: &Connection, ordered_ids: &[String]) -> Resul
 
 pub(crate) fn tasks_in_project(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
     let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order"
+        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NULL AND t.trashed_at IS NULL
+         AND t.project_id IN (SELECT id FROM project WHERE id = ?1 AND trashed_at IS NULL) ORDER BY t.sort_order"
     );
     let mut statement = conn.prepare_cached(&sql)?;
     let rows = statement.query_map([project_id], task_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+pub(crate) fn completed_tasks_to_archive(conn: &Connection, through: i64) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM task t
+         WHERE t.status = ?2 AND t.completed_at <= ?1 AND t.archived_at IS NULL AND t.trashed_at IS NULL
+           AND t.project_id IN (SELECT id FROM project WHERE archived = 0 AND trashed_at IS NULL)
+           AND NOT EXISTS (
+               SELECT 1 FROM task_change c WHERE c.task_id = t.id AND c.at > ?1 AND c.field = 'restored'
+           )"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map(params![through, TaskStatus::Done], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// The project's archived tasks, most recently archived first.
 pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
     let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC"
+        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL AND t.trashed_at IS NULL
+         AND t.project_id IN (SELECT id FROM project WHERE id = ?1 AND trashed_at IS NULL) ORDER BY t.archived_at DESC"
     );
     let mut statement = conn.prepare_cached(&sql)?;
     let rows = statement.query_map([project_id], task_from_row)?;
@@ -829,7 +880,8 @@ pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> 
 }
 
 pub(crate) fn task_ids_in_lane(conn: &Connection, lane_id: &str) -> Result<Vec<String>, CoreError> {
-    let mut statement = conn.prepare_cached("SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order")?;
+    let mut statement =
+        conn.prepare_cached("SELECT id FROM task WHERE lane_id = ?1 ORDER BY (trashed_at IS NOT NULL), sort_order")?;
     let rows = statement.query_map([lane_id], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -893,6 +945,15 @@ pub(crate) fn create_version_one_schema(conn: &Connection) -> Result<(), CoreErr
     create_projects_and_tasks(conn)?;
     conn.pragma_update(None, "user_version", 1)?;
     Ok(())
+}
+
+fn add_task_types(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("CREATE TABLE task_type (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, symbol TEXT NOT NULL, color TEXT NOT NULL);")?;
+    Ok(())
+}
+
+fn seed_task_types(conn: &Connection) -> Result<(), CoreError> {
+    crate::task_type::seed_built_ins(conn, |_| true)
 }
 
 /// Image bytes are embedded in SQLite, independent of their original file path.

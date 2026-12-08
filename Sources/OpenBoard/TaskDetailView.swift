@@ -5,6 +5,7 @@ import SwiftUI
 struct TaskPanel: View {
     let model: AppModel
     let task: TaskItem
+    @Environment(\.noteMenu) private var noteMenu
     @ViewState private var showsHistory = false
     @ViewState private var confirmsDeletion = false
 
@@ -13,16 +14,10 @@ struct TaskPanel: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     if let project = model.project(of: task) {
-                        HStack(spacing: 6) {
-                            ProjectTile(icon: project.icon, size: 18)
-                                .accessibilityHidden(true)
-                            Text(project.name)
-                                .font(.body)
-                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                                .lineLimit(1)
-                        }
+                        TaskProjectLabel(project: project)
                     }
                     Text(task.title)
+                        .textSelection(.enabled)
                         .font(.system(size: 28, weight: .semibold))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -43,23 +38,26 @@ struct TaskPanel: View {
                     .frame(width: 350, height: 325)
                     .onExitCommand { showsHistory = false }
                 }
-                Button { model.openInSheet(task) } label: {
-                    Image(systemName: "square.and.pencil")
+                if task.archivedAt == nil {
+                    Button { model.openInSheet(task) } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .glassButton(prominent: true, circle: true)
+                    .accessibilityLabel("Edit task")
+                    .help("Edit Task (⌘E)")
+                    Button(role: .destructive) { confirmsDeletion = true } label: {
+                        Image(systemName: "trash")
+                    }
+                    .glassButton(circle: true)
+                    .accessibilityLabel("Move task to Trash")
+                    .help("Move to Trash…")
+                    .alert("Move “\(task.title)” to Trash?", isPresented: $confirmsDeletion) {
+                        Button("Move to Trash", role: .destructive) { model.deleteTasks([task]) }
+                            .keyboardShortcut(.defaultAction)
+                        Button("Cancel", role: .cancel) {}
+                    } message: { Text("You can restore this task from Trash.") }
                 }
-                .glassButton(prominent: true, circle: true)
-                .accessibilityLabel("Edit task")
-                .help("Edit Task (⌘O)")
-                Button(role: .destructive) { confirmsDeletion = true } label: {
-                    Image(systemName: "trash")
-                }
-                .glassButton(circle: true)
-                .accessibilityLabel("Delete task")
-                .help("Delete task")
-                .alert("Delete “\(task.title)”?", isPresented: $confirmsDeletion) {
-                    Button("Delete Task", role: .destructive) { model.deleteTasks([task]) }
-                        .keyboardShortcut(.defaultAction)
-                    Button("Cancel", role: .cancel) {}
-                } message: { Text("You can’t undo this.") }
+                TaskSheetSizeButton(model: model)
                 Button { model.selectedTaskID = nil } label: {
                     Image(systemName: "xmark")
                 }
@@ -73,30 +71,69 @@ struct TaskPanel: View {
 
             TaskDetailView(model: model, task: task)
         }
-        .background(PreviewOutsideClick(close: {
-            guard model.taskDraft == nil else { return }
-            model.selectedTaskID = nil
-        }))
-        .onDeleteCommand { confirmsDeletion = true }
-        .onExitCommand {
-            if showsHistory { showsHistory = false }
-            else { model.selectedTaskID = nil }
+        .background(TaskPreviewEvents(close: close, escape: escape))
+        .onDeleteCommand { if task.archivedAt == nil { confirmsDeletion = true } }
+        .onExitCommand { _ = escape() }
+    }
+
+    private func close() -> Bool {
+        guard model.taskDraft == nil, model.selectedTaskID == task.id else { return false }
+        model.selectedTaskID = nil
+        return true
+    }
+
+    private func escape() -> Bool {
+        guard model.taskDraft == nil, !confirmsDeletion, noteMenu?.item == nil else { return false }
+        if showsHistory {
+            showsHistory = false
+            return true
+        }
+        return close()
+    }
+}
+
+struct TaskSheetSizeButton: View {
+    let model: AppModel
+
+    var body: some View {
+        let expanded = model.isTaskSheetExpanded
+        let title = expanded ? "Restore task view size" : "Expand task view"
+        Button(action: model.toggleTaskSheetSize) {
+            Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+        }
+        .glassButton(circle: true)
+        .accessibilityLabel(title)
+        .help("\(title) (⌥⌘U)")
+    }
+}
+
+struct TaskProjectLabel: View {
+    let project: Project
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ProjectTile(icon: project.icon, size: 18)
+                .accessibilityHidden(true)
+            Text(project.name)
+                .font(.body)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .lineLimit(1)
         }
     }
 }
 
-/// A native sheet blocks its parent, so watch for clicks outside the preview before AppKit dispatches them.
-private struct PreviewOutsideClick: NSViewRepresentable {
-    let close: () -> Void
+/// Watches for outside clicks and Escape even when the editor has just released keyboard focus.
+private struct TaskPreviewEvents: NSViewRepresentable {
+    let close: () -> Bool
+    let escape: () -> Bool
 
     func makeNSView(context: Context) -> MonitorView {
-        let view = MonitorView()
-        view.close = close
-        return view
+        MonitorView()
     }
 
     func updateNSView(_ view: MonitorView, context: Context) {
         view.close = close
+        view.escape = escape
     }
 
     static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
@@ -104,21 +141,27 @@ private struct PreviewOutsideClick: NSViewRepresentable {
     }
 
     final class MonitorView: NSView {
-        var close: () -> Void = {}
+        var close: () -> Bool = { false }
+        var escape: () -> Bool = { false }
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stopMonitoring()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                guard let self, let sheet = window, sheet.attachedSheet == nil,
-                      let parent = sheet.sheetParent, event.window === parent
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+                guard let self, let sheet = window, sheet.attachedSheet == nil else { return event }
+                if event.type == .keyDown {
+                    guard event.keyCode == 53, !event.isARepeat,
+                          (event.window ?? NSApp.keyWindow) === sheet
+                    else { return event }
+                    return escape() ? nil : event
+                }
+                guard let parent = sheet.sheetParent, event.window === parent
                 else { return event }
                 let location = parent.convertPoint(toScreen: event.locationInWindow)
                 guard !sheet.frame.contains(location) else { return event }
-                close()
-                return nil
+                return close() ? nil : event
             }
         }
 
@@ -136,17 +179,27 @@ struct TaskDetailView: View {
     private var lanes: [Lane] { model.lanes(forProject: task.projectId) }
     private var labels: [TaskLabel] { model.labels(of: task) }
     private var modules: [Module] { model.modules(forProject: task.projectId) }
+    private var checklistAction: ((String) -> Void)? {
+        guard task.archivedAt == nil else { return nil }
+        return { notes in updateChecklist(notes) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             FlowLayout(spacing: 8) {
+                if task.archivedAt != nil {
+                    detailChip("Archive") { Label("Archived", systemImage: "archivebox") }
+                }
                 if let lane = lanes.first(where: { $0.id == task.laneId }) {
                     detailChip("Status") { StatusIcon(status: lane.status); Text(lane.name) }
                 }
-                detailChip("Type") { KindIcon(kind: task.kind); Text(task.kind.title) }
-                detailChip("Priority") {
-                    PriorityIcon(priority: task.priority)
-                    Text(task.priority.title)
+                let kind = model.kindStyle(task.kind)
+                detailChip("Type") { KindIcon(style: kind); Text(kind.title) }
+                if task.priority != .noPriority {
+                    detailChip("Priority") {
+                        PriorityIcon(priority: task.priority)
+                        Text(task.priority.title)
+                    }
                 }
                 if let dueDate = task.dueDate {
                     detailChip("Due date") {
@@ -180,14 +233,8 @@ struct TaskDetailView: View {
                                     text: .constant(task.notes), placeholder: "",
                                     onEscape: { model.selectedTaskID = nil },
                                     attachmentData: { model.attachmentData(id: $0) },
-                                    checklistColor: NSColor(model.project(of: task).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray),
                                     isEditable: false,
-                                    onChecklistToggle: { notes in
-                                        guard var updated = model.tasks.first(where: { $0.id == task.id }),
-                                              updated.notes == task.notes else { return }
-                                        updated.notes = notes
-                                        model.save(updated)
-                                    }
+                                    onChecklistToggle: checklistAction
                                 )
                             }
                         }
@@ -212,6 +259,13 @@ struct TaskDetailView: View {
         }
         .padding(.horizontal, NewTaskSheet.editPadding)
         .padding(.bottom, NewTaskSheet.editPadding)
+    }
+
+    private func updateChecklist(_ notes: String) {
+        guard var updated = model.tasks.first(where: { $0.id == task.id }),
+              updated.notes == task.notes else { return }
+        updated.notes = notes
+        model.save(updated)
     }
 
     private func detailChip<Content: View>(_ property: String, @ViewBuilder content: () -> Content) -> some View {

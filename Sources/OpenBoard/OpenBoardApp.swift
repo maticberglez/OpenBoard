@@ -13,6 +13,12 @@ struct OpenBoardApp: App {
                 case .ready(let model):
                     ContentView(model: model)
                         .runsTestTools(model)
+                        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                            model.dueReminders.refresh()
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                            model.dueReminders.refresh()
+                        }
                 case .failed(let message):
                     ContentUnavailableView(
                         "Can’t Open Your Data",
@@ -34,6 +40,7 @@ struct OpenBoardApp: App {
 
         Settings {
             SettingsView(model: launch.model)
+                .projectTint(SpaceTheme.accent(of: launch.model?.selectedProject))
                 .modifier(Themed())
                 .defaultAppStorage(Launch.defaults)
         }

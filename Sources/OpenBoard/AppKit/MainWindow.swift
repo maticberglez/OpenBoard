@@ -8,9 +8,11 @@ import SwiftUI
 /// 40 to 80 MB heavier after a while). The window's frame is saved by name instead.
 struct MainWindowSetup: NSViewRepresentable {
     let hidesControls: Bool
+    let onAttach: (NSWindow) -> Void
 
     final class Probe: NSView {
         private var lights: TrafficLights?
+        var onAttach: (NSWindow) -> Void = { _ in }
         var hidesControls = false {
             didSet { lights?.setHidden(hidesControls) }
         }
@@ -26,10 +28,17 @@ struct MainWindowSetup: NSViewRepresentable {
                 window.setFrameUsingName("Main")
                 window.setFrameAutosaveName("Main")
             }
+            DispatchQueue.main.async { [weak self, weak window] in
+                if let window { self?.onAttach(window) }
+            }
         }
     }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.onAttach = onAttach
+        return view
+    }
     func updateNSView(_ view: Probe, context: Context) {
         DispatchQueue.main.async { view.hidesControls = hidesControls }
     }

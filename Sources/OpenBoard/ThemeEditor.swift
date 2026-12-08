@@ -13,7 +13,8 @@ import SwiftUI
 /// - Wave slider: how solid the sidebar is, from see-through to opaque (the wave grows with it). Dial: grain.
 /// - The editor itself turns light or dark with the chosen mode.
 struct ThemeEditor: View {
-    let model: AppModel
+    private let preview: (Project) -> Void
+    private let finish: (Project) -> Void
     @ViewState private var draft: Project
     @ViewState private var handles: [HSB]
     @ViewState private var selected = 0
@@ -26,7 +27,12 @@ struct ThemeEditor: View {
     }
 
     init(model: AppModel, project: Project) {
-        self.model = model
+        self.init(project: project, preview: model.previewTheme, finish: { model.saveTheme(of: $0.id) })
+    }
+
+    init(project: Project, preview: @escaping (Project) -> Void, finish: @escaping (Project) -> Void = { _ in }) {
+        self.preview = preview
+        self.finish = finish
         _draft = State(initialValue: project)
         _handles = State(initialValue: SpaceTheme.colors(of: project).map(HSB.init))
     }
@@ -62,8 +68,8 @@ struct ThemeEditor: View {
         .environment(\.colorScheme, editorScheme ?? systemScheme)
         .background(WindowAppearance(scheme: editorScheme))
         .onChange(of: handles) { publish() }
-        .onChange(of: draft) { model.previewTheme(draft) }
-        .onDisappear { model.saveTheme(of: draft.id) }
+        .onChange(of: draft) { preview(draft) }
+        .onDisappear { finish(draft) }
     }
 
     private func percent(_ keyPath: WritableKeyPath<Project, Int64>) -> Binding<Double> {

@@ -7,6 +7,7 @@ enum Board {
     static let laneSpacing: CGFloat = 12
     static let cardCorner: CGFloat = 8
     static let laneCorner: CGFloat = 12
+    static let taskTitleFont = Font.system(size: 13, weight: .medium)
     nonisolated static let space = "board"
     /// One curve for every board movement, so hover, drop, and reflow feel like one motion.
     static let motion = Animation.spring(duration: 0.28, bounce: 0.12)
@@ -43,6 +44,7 @@ struct DueChip: View {
 /// A board card: type, title, then a row of property chips. Which properties show is a display setting.
 struct TaskCard: View {
     let task: TaskItem
+    let kindStyle: TaskKindStyle
     let labels: [TaskLabel]
     var module: Module?
     let isSelected: Bool
@@ -77,14 +79,14 @@ struct TaskCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: density.spacing) {
             if isRenaming, let onRename {
-                TitleField(title: task.title, font: .system(size: 13, weight: .medium), commit: onRename)
+                TitleField(title: task.title, font: Board.taskTitleFont, commit: onRename)
             } else {
                 Label {
                     Text(task.title)
                 } icon: {
-                    KindIcon(kind: task.kind)
+                    KindIcon(style: kindStyle)
                 }
-                    .font(.system(size: 13, weight: .medium))
+                    .font(Board.taskTitleFont)
                     .foregroundStyle(isDone ? .secondary : .primary)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -163,7 +165,10 @@ struct TaskMenu: View {
             edited.kind = kind
             model.save(edited)
         })) {
-            ForEach(TaskKind.all, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            ForEach(model.taskKinds, id: \.self) { kind in
+                let style = model.kindStyle(kind)
+                Label { Text(style.title) } icon: { KindIcon(style: style) }.tag(kind)
+            }
         }
         if let project = model.project(withID: task.projectId) {
             Menu {
@@ -174,11 +179,11 @@ struct TaskMenu: View {
                     )) { LabelMenuItem(label: label) }
                 }
                 if !labels.isEmpty { Divider() }
-                CreateLabelMenuItem(model: model, project: project) { label in
+                CreateLabelMenuItem(model: model, project: project, onCreate: { label in
                     if let current = model.tasks.first(where: { $0.id == task.id }) {
                         model.toggle(label, on: current)
                     }
-                }
+                })
             } label: {
                 Label("Labels", systemImage: "tag")
             }
@@ -190,7 +195,7 @@ struct TaskMenu: View {
         }
         Divider()
         Button("Archive") { model.archiveTask(task) }
-        Button("Delete Task…", role: .destructive) { model.requestDelete(task) }
+        Button("Move to Trash…", role: .destructive) { model.requestDelete(task) }
     }
 }
 
@@ -250,18 +255,29 @@ private struct CardSurface: ViewModifier {
                         .shadow(color: .black.opacity(isHovered ? 0.10 : 0.04), radius: isHovered ? 4 : 1, y: 1)
                 )
                 .overlay(
-                    shape.strokeBorder(
-                        isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator.opacity(isHovered ? 1 : 0.7)),
-                        lineWidth: isSelected ? 1.5 : 1
-                    )
+                    shape.strokeBorder(.separator.opacity(isHovered ? 1 : 0.7), lineWidth: 1)
                 )
+                .overlay { TaskSelectionOutline(shape: shape, isSelected: isSelected) }
         case .glass:
             content
                 .liquidGlass(in: shape, interactive: true)
                 .overlay {
-                    if isSelected { shape.strokeBorder(.tint, lineWidth: 1.5) }
+                    TaskSelectionOutline(shape: shape, isSelected: isSelected)
                 }
         }
+    }
+}
+
+struct TaskSelectionOutline: View {
+    let shape: RoundedRectangle
+    let isSelected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        shape.strokeBorder(.tint, lineWidth: isSelected ? 1.5 : 0.5)
+            .opacity(isSelected ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isSelected)
+            .allowsHitTesting(false)
     }
 }
 

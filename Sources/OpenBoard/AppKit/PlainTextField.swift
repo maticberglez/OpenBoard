@@ -19,6 +19,7 @@ struct PlainTextField: NSViewRepresentable {
     var onMove: ((Int) -> Void)?
     var onCancel: (() -> Void)?
     var onEndEditing: () -> Void = {}
+    @Environment(\.projectTint) private var projectTint
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
@@ -105,6 +106,14 @@ struct PlainTextField: NSViewRepresentable {
             guard let field = notification.object as? NSTextField else { return }
             parent.text = field.stringValue
             if parent.wraps { field.invalidateIntrinsicContentSize() }
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField,
+                  let editor = field.currentEditor() as? NSTextView else { return }
+            let accent = NSColor(parent.projectTint)
+            editor.insertionPointColor = accent
+            editor.selectedTextAttributes[.backgroundColor] = accent.withAlphaComponent(0.28)
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {

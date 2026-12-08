@@ -6,6 +6,7 @@ import SwiftUI
 struct ManageProjectsView: View {
     let model: AppModel
     @ViewState private var all: [Project] = []
+    @ViewState private var editedProject: EditedProject?
     @ViewState private var pendingDeletion: Project?
     @Environment(\.dismiss) private var dismiss
 
@@ -51,9 +52,8 @@ struct ManageProjectsView: View {
             .listStyle(.inset(alternatesRowBackgrounds: false))
 
             HStack {
-                Text("Drag projects to change their order in the sidebar.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Button("Trash…", systemImage: "trash") { model.showsTrash = true }
+                    .glassButton()
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
@@ -62,14 +62,17 @@ struct ManageProjectsView: View {
         }
         .frame(width: 460, height: 440)
         .onAppear { all = model.allProjects() }
+        .sheet(item: $editedProject, onDismiss: { all = model.allProjects() }) { edited in
+            ProjectSettingsView(model: model, project: edited.project)
+        }
         .confirmationDialog(
-            "Delete “\(pendingDeletion?.name ?? "")”?",
+            "Move “\(pendingDeletion?.name ?? "")” to Trash?",
             isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
             presenting: pendingDeletion
         ) { project in
-            Button("Delete Project", role: .destructive) { change { model.deleteProject(project) } }
+            Button("Move to Trash", role: .destructive) { change { model.deleteProject(project) } }
         } message: { _ in
-            Text("Its lanes, labels, modules, and tasks are deleted too. You can’t undo this.")
+            Text("The project moves to Trash with its lanes, labels, modules, and tasks.")
         }
         .onChange(of: model.projects.map(\.id)) { all = model.allProjects() }
     }
@@ -81,6 +84,13 @@ struct ManageProjectsView: View {
                 Text(project.name)
             }
             Spacer()
+            Button { editedProject = EditedProject(project: project) } label: {
+                Image(systemName: "square.and.pencil")
+            }
+            .glassButton(circle: true)
+            .controlSize(.small)
+            .help("Edit Project…")
+            .accessibilityLabel("Edit \(project.name)")
             actions()
                 .controlSize(.small)
             Button {
@@ -90,7 +100,7 @@ struct ManageProjectsView: View {
             }
             .glassButton(circle: true)
             .controlSize(.small)
-            .help("Delete…")
+            .help("Move to Trash…")
         }
         .padding(.vertical, 2)
     }

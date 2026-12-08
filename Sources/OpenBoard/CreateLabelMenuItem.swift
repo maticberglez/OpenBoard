@@ -6,11 +6,17 @@ import SwiftUI
 struct CreateLabelMenuItem: View {
     let model: AppModel
     let project: Project
+    var beforePresent: (() -> Void)? = nil
     var onCreate: (TaskLabel) -> Void = { _ in }
 
     var body: some View {
         Button {
-            Self.present(model: model, project: project, onCreate: onCreate)
+            if let beforePresent {
+                beforePresent()
+                DispatchQueue.main.async { Self.present(model: model, project: project, onCreate: onCreate) }
+            } else {
+                Self.present(model: model, project: project, onCreate: onCreate)
+            }
         } label: {
             Label("New Label…", systemImage: "plus")
         }
@@ -38,7 +44,8 @@ struct CreateLabelMenuItem: View {
             if let panel, let parent { parent.endSheet(panel) }
         })
         panel.contentViewController = NSHostingController(
-            rootView: dialog.modifier(Themed()).defaultAppStorage(Launch.defaults)
+            rootView: dialog.projectTint(SpaceTheme.accent(of: project))
+                .modifier(Themed()).defaultAppStorage(Launch.defaults)
         )
         parent.beginSheet(panel)
     }

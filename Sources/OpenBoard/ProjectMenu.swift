@@ -25,11 +25,11 @@ struct ProjectMenu: View {
             Item(title: "New Module…") { model.newModule(in: project) },
             nil,
             Item(title: "Export Project…") { DataTransfer.exportProject(project, from: model) },
-            Item(title: "Archived Work Items…") { model.archiveProjectID = project.id },
+            Item(title: "Show Archived Work Items") { model.showArchive(in: project) },
             Item(title: "Manage Projects…") { model.isManagingProjects = true },
             nil,
             Item(title: "Archive") { model.archiveProject(project) },
-            Item(title: "Delete…", isDestructive: true) { model.projectPendingDeletion = project },
+            Item(title: "Move to Trash…", isDestructive: true) { model.projectPendingDeletion = project },
         ]
     }
 

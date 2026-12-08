@@ -5,6 +5,7 @@ struct BoardView: View {
     let model: AppModel
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var scrollPosition = ScrollPosition(edge: .leading)
     @ViewState private var scrollGeometry: ScrollGeometry?
     @ViewState private var viewportWidth: CGFloat = 0
@@ -17,6 +18,10 @@ struct BoardView: View {
         showsBacklog ? model.lanes : model.boardLanes
     }
 
+    private var archiveLaneID: String? {
+        columns.last(where: { $0.status == .done })?.id ?? columns.last?.id
+    }
+
     /// Lanes shrink a little (to `Board.minLaneWidth`) before the board scrolls sideways.
     private var laneWidth: CGFloat {
         let count = CGFloat(max(1, columns.count))
@@ -27,6 +32,14 @@ struct BoardView: View {
     var body: some View {
         ScrollViewReader { proxy in
             board
+                .task(id: model.archiveRequest) {
+                    guard model.archiveRequest != nil, let archiveLaneID else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+                        proxy.scrollTo(archiveLaneID)
+                    }
+                }
                 .modifier(WorkItemKeyboard(model: model, grouped: true, groups: {
                     columns.map { model.visibleTasks(in: $0, doneCutoff: doneWindow.cutoffMillis) }
                 }, reveal: { proxy.scrollTo($0) }))
@@ -37,7 +50,21 @@ struct BoardView: View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: Board.laneSpacing) {
                 ForEach(columns, id: \.id) { lane in
-                    LaneColumn(model: model, lane: lane, drag: drag)
+                    LaneColumn(model: model, lane: lane, drag: drag, showsArchive: lane.id == archiveLaneID)
+                        .id(lane.id)
+                }
+                if columns.isEmpty, let project = model.selectedProject {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            if model.archiveRequest?.projectID != project.id {
+                                Color.clear.containerRelativeFrame(.vertical)
+                            }
+                            ArchivedTasksView(model: model, project: project, scrollProxy: proxy,
+                                              titleFont: Board.taskTitleFont)
+                        }
+                        .scrollIndicators(.never)
+                    }
+                    .frame(width: laneWidth)
                 }
                 AddLaneColumn(model: model)
             }
@@ -111,6 +138,7 @@ private struct LaneColumn: View {
     let model: AppModel
     let lane: Lane
     let drag: BoardDrag
+    let showsArchive: Bool
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
     @AppStorage(SettingKey.newTaskPosition) private var newTaskPosition: NewTaskPosition = .bottom
     @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
@@ -142,6 +170,10 @@ private struct LaneColumn: View {
         model.addingTaskInLaneID == lane.id
     }
 
+    private var archiveIsExpanded: Bool {
+        showsArchive && model.archiveRequest?.projectID == lane.projectId
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             LaneHeader(model: model, lane: lane, count: tasks.count)
@@ -149,17 +181,26 @@ private struct LaneColumn: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-            ScrollView(.vertical) {
-                content
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Board.space)) } action: {
-                        drag.geometry.laneContents[lane.id] = $0
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        content
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Board.space)) } action: {
+                                drag.geometry.laneContents[lane.id] = $0
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 4)
+                            .frame(minHeight: archiveIsExpanded ? 0 : viewportHeight, alignment: .top)
+                        if showsArchive, let project = model.selectedProject {
+                            ArchivedTasksView(model: model, project: project, scrollProxy: proxy,
+                                              titleFont: Board.taskTitleFont)
+                                .padding(.horizontal, 8)
+                        }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 4)
-                    .frame(minHeight: viewportHeight, alignment: .top)
+                }
+                .scrollIndicators(.never)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
             }
-            .scrollIndicators(.never)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
         }
         .frame(width: laneWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -284,6 +325,7 @@ private struct BoardCard: View {
     var body: some View {
         TaskCard(
             task: task,
+            kindStyle: model.kindStyle(task.kind),
             labels: model.labels(of: task),
             module: model.module(of: task),
             isSelected: model.selectedTaskID == task.id || model.boardSelection.contains(task.id),
@@ -380,11 +422,14 @@ private struct LaneHeader: View {
                 .accessibilityLabel("Lane options")
                 .help("Lane options")
                 .appKitPopover(isPresented: $showsOptions, arrowEdge: .bottom, animates: !reduceMotion) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        LaneMenu(model: model, lane: lane, dismiss: { showsOptions = false })
+                    VStack(alignment: .leading, spacing: 6) {
+                        LaneMenu(model: model, lane: lane, inPopover: true, dismiss: { showsOptions = false })
                     }
+                    .labelStyle(BoardFilterLabelStyle())
+                    .font(.body)
                     .padding(12)
-                    .frame(minWidth: 170, alignment: .leading)
+                    .frame(width: 220)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .foregroundStyle(.secondary)
@@ -396,31 +441,69 @@ private struct LaneHeader: View {
 struct LaneMenu: View {
     let model: AppModel
     let lane: Lane
+    var inPopover = false
     var dismiss: () -> Void = {}
 
     var body: some View {
-        Button("Rename…") { dismiss(); model.laneBeingRenamed = lane }
+        action("Rename…", symbol: "pencil") { model.laneBeingRenamed = lane }
         if lane.status != .backlog {
-            Menu("Counts As") {
-                Picker("Counts As", selection: Binding(get: { lane.status }, set: {
-                    dismiss()
-                    model.setStatus($0, of: lane)
-                })) {
+            if inPopover {
+                FilterSection(title: "Counts As", symbol: "circle.lefthalf.filled", animatesLayout: false) {
                     ForEach(TaskStatus.boardKinds, id: \.self) { status in
-                        Label(status.title, systemImage: status.symbol).tag(status)
+                        Button { setStatus(status) } label: {
+                            HStack {
+                                Label(status.title, systemImage: status.symbol)
+                                if lane.status == status { Image(systemName: "checkmark") }
+                            }
+                            .frame(minHeight: 24)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(lane.status == status ? .isSelected : [])
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
+            } else {
+                Menu("Counts As") {
+                    Picker("Counts As", selection: Binding(get: { lane.status }, set: { setStatus($0) })) {
+                        ForEach(TaskStatus.boardKinds, id: \.self) { status in
+                            Label(status.title, systemImage: status.symbol).tag(status)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
             }
-            Divider()
-            Button("Move Left") { dismiss(); model.move(lane, by: -1) }
+            if !inPopover { Divider() }
+            action("Move Left", symbol: "arrow.left") { model.move(lane, by: -1) }
                 .disabled(!model.canMove(lane, by: -1))
-            Button("Move Right") { dismiss(); model.move(lane, by: 1) }
+            action("Move Right", symbol: "arrow.right") { model.move(lane, by: 1) }
                 .disabled(!model.canMove(lane, by: 1))
             Divider()
-            Button("Delete Lane…", role: .destructive) { dismiss(); model.lanePendingDeletion = lane }
+            action("Delete Lane…", symbol: "trash", role: .destructive) { model.lanePendingDeletion = lane }
         }
+    }
+
+    @ViewBuilder
+    private func action(_ title: String, symbol: String, role: ButtonRole? = nil, perform: @escaping () -> Void) -> some View {
+        if inPopover {
+            Button(role: role) {
+                dismiss()
+                perform()
+            } label: {
+                Label(title, systemImage: symbol)
+                    .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button(title, role: role, action: perform)
+        }
+    }
+
+    private func setStatus(_ status: TaskStatus) {
+        dismiss()
+        model.setStatus(status, of: lane)
     }
 }
 

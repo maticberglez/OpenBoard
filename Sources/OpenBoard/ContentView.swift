@@ -7,7 +7,6 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingKey.sidebarWidth) private var sidebarWidth = Sidebar.defaultWidth
     @AppStorage(SettingKey.pageFrame) private var showsFrame = true
     @AppStorage(SettingKey.pageFrameWidth) private var frameWidth = PageFrame.defaultWidth
@@ -17,6 +16,16 @@ struct ContentView: View {
     @AppStorage(SettingKey.appearance) private var appearance: AppAppearance = .system
     @ViewState private var isFullScreen = false
     @ViewState private var isPeeking = false
+    @ViewState private var windowNumber = 0
+    @ViewState private var windowSize: CGSize = .zero
+
+    private var taskSheetSize: CGSize {
+        let standard = CGSize(width: 820, height: 620)
+        guard windowSize.width > 0, windowSize.height > 0 else { return standard }
+        let expanded = CGSize(width: floor(windowSize.width * 0.9), height: floor(windowSize.height * 0.9))
+        if model.isTaskSheetExpanded { return expanded }
+        return CGSize(width: min(standard.width, expanded.width), height: min(standard.height, expanded.height))
+    }
 
     private var inset: CGFloat {
         guard showsFrame, !(isFullScreen && inFullScreen == .hide) else { return 0 }
@@ -63,7 +72,10 @@ struct ContentView: View {
         .animation(.snappy(duration: 0.22), value: isPeeking)
         .onChange(of: model.isSidebarVisible) { isPeeking = false }
         // The traffic lights belong to the sidebar: they hide with it and come back while it peeks.
-        .background(MainWindowSetup(hidesControls: !model.isSidebarVisible && !isPeeking))
+        .background(MainWindowSetup(hidesControls: !model.isSidebarVisible && !isPeeking) { window in
+            windowNumber = window.windowNumber
+            windowSize = window.frame.size
+        })
         .background { WindowBackground(model: model) }
         .ignoresSafeArea()
         .overlay {
@@ -73,6 +85,11 @@ struct ContentView: View {
             }
         }
         .animation(.snappy(duration: 0.18), value: model.isSearching)
+        .projectTint(SpaceTheme.accent(of: model.selectedProject))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { event in
+            guard let window = event.object as? NSWindow, window.windowNumber == windowNumber else { return }
+            windowSize = window.frame.size
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
             isFullScreen = true
         }
@@ -86,24 +103,14 @@ struct ContentView: View {
                 if !shown { model.taskDraft = nil; model.selectedTaskID = nil }
             }
         )) {
-            let editing = model.taskDraft?.editingTaskID != nil
-            let showsTask = editing || model.showsInspector
-            ZStack(alignment: .top) {
-                if let draft = model.taskDraft {
-                    NewTaskSheet(model: model, draft: draft)
-                        .zIndex(1)
-                        .transition(.opacity)
-                } else if let task = model.selectedTask {
-                    TaskPanel(model: model, task: task)
-                        .transition(.opacity)
-                }
-            }
-            // Hold the sheet's geometry while its contents crossfade.
-            .frame(width: 820, height: showsTask ? 620 : nil, alignment: .top)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: editing)
-            .modifier(NoteMenus())
-            .preferredColorScheme(appearance.colorScheme)
-            .environment(\.colorScheme, appearance.colorScheme ?? colorScheme)
+            let showsTask = model.taskSheetID != nil
+            let projectID = model.taskDraft?.projectID ?? model.previewedTask?.projectId
+            TaskSheetContent(model: model, draft: model.taskDraft, task: model.previewedTask,
+                             size: showsTask ? taskSheetSize : nil)
+                .modifier(NoteMenus())
+                .projectTint(SpaceTheme.accent(of: projectID.flatMap(model.project(withID:))))
+                .preferredColorScheme(appearance.colorScheme)
+                .environment(\.colorScheme, appearance.colorScheme ?? colorScheme)
         }
         .sheet(item: Binding(
             get: { model.projectBeingEdited.map(EditedProject.init) },
@@ -121,6 +128,88 @@ struct ContentView: View {
         .modifier(ProjectPrompts(model: model))
         .modifier(LanePrompts(model: model))
         .modifier(TaskAndErrorPrompts(model: model))
+    }
+}
+
+private struct TaskSheetContent: View {
+    let model: AppModel
+    let draft: TaskDraft?
+    let task: TaskItem?
+    let size: CGSize?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var displayedDraft: TaskDraft?
+    @ViewState private var showsPreview: Bool
+    @ViewState private var editProgress: Double
+    @ViewState private var displayedSize: CGSize?
+
+    init(model: AppModel, draft: TaskDraft?, task: TaskItem?, size: CGSize?) {
+        self.model = model
+        self.draft = draft
+        self.task = task
+        self.size = size
+        _displayedDraft = State(initialValue: draft)
+        _showsPreview = State(initialValue: draft == nil)
+        _editProgress = State(initialValue: draft == nil ? 0 : 1)
+        _displayedSize = State(initialValue: size)
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if showsPreview, let task {
+                TaskPanel(model: model, task: task)
+                    .opacity(1 - editProgress)
+                    .offset(y: -8 * editProgress)
+                    .allowsHitTesting(draft == nil)
+                    .accessibilityHidden(draft != nil)
+            }
+            if let displayedDraft {
+                NewTaskSheet(model: model, draft: displayedDraft, compact: (size?.height ?? 620) < 500)
+                    .id(displayedDraft.id)
+                    .opacity(editProgress)
+                    .offset(y: 8 * (1 - editProgress))
+                    .allowsHitTesting(draft != nil)
+                    .accessibilityHidden(draft == nil)
+            }
+        }
+        .frame(width: displayedSize?.width ?? 820, height: displayedSize?.height, alignment: .top)
+        .task(id: draft?.id) { await switchMode() }
+        .task(id: size) { await resize() }
+    }
+
+    private func resize() async {
+        guard !reduceMotion, let start = displayedSize, let size, start != size else {
+            displayedSize = size
+            return
+        }
+        // The native sheet snaps to SwiftUI's final layout size, so update its actual size each frame.
+        let started = ProcessInfo.processInfo.systemUptime
+        while !Task.isCancelled {
+            let elapsed = ProcessInfo.processInfo.systemUptime - started
+            let progress = min(elapsed / 0.36, 1)
+            let eased = progress * progress * (3 - 2 * progress)
+            displayedSize = CGSize(width: start.width + (size.width - start.width) * eased,
+                                   height: start.height + (size.height - start.height) * eased)
+            if progress == 1 { return }
+            do { try await Task.sleep(for: .milliseconds(16)) }
+            catch { return }
+        }
+    }
+
+    private func switchMode() async {
+        let target = draft == nil ? 0.0 : 1.0
+        if task != nil, editProgress != target, !reduceMotion {
+            // Mount both views before animating so the native sheet can't replace the outgoing view.
+            if let draft { displayedDraft = draft }
+            showsPreview = true
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+                withAnimation(.easeInOut(duration: 0.27)) { editProgress = target }
+                try await Task.sleep(for: .milliseconds(270))
+            } catch { return }
+        }
+        displayedDraft = draft
+        showsPreview = draft == nil
+        editProgress = target
     }
 }
 
@@ -210,16 +299,13 @@ private struct PageCard: View {
             .background { cardFill }
             .clipShape(card)
             .overlay {
-                if inset > 0 {
-                    card.strokeBorder(.separator.opacity(0.7), lineWidth: 0.5)
-                } else if model.isSidebarVisible {
+                if inset == 0 && model.isSidebarVisible {
                     HStack {
                         Rectangle().fill(.separator).frame(width: 1)
                         Spacer()
                     }
                 }
             }
-            .shadow(color: .black.opacity(inset > 0 ? 0.12 : 0), radius: 2, y: 1)
             .padding(inset)
     }
 
@@ -331,7 +417,7 @@ private struct SidebarMaterial: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-private struct EditedProject: Identifiable {
+struct EditedProject: Identifiable {
     let project: Project
     var id: String { project.id }
 }
@@ -369,20 +455,17 @@ private struct ProjectPrompts: ViewModifier {
             .sheet(isPresented: $model.isManagingProjects) {
                 ManageProjectsView(model: model)
             }
-            .sheet(item: Binding(
-                get: { model.archiveProjectID.flatMap(model.project(withID:)).map(EditedProject.init) },
-                set: { model.archiveProjectID = $0?.project.id }
-            )) { shown in
-                ArchivedTasksView(model: model, project: shown.project)
+            .sheet(isPresented: $model.showsTrash) {
+                TrashView(model: model)
             }
             .confirmationDialog(
-                "Delete “\(model.projectPendingDeletion?.name ?? "")”?",
+                "Move “\(model.projectPendingDeletion?.name ?? "")” to Trash?",
                 isPresented: isPresent(model, \.projectPendingDeletion),
                 presenting: model.projectPendingDeletion
             ) { project in
-                Button("Delete Project", role: .destructive) { model.deleteProject(project) }
+                Button("Move to Trash", role: .destructive) { model.deleteProject(project) }
             } message: { _ in
-                Text("Its lanes, labels, modules, and tasks are deleted too. You can’t undo this.")
+                Text("The project moves to Trash with its lanes, labels, modules, and tasks.")
             }
     }
 }
@@ -418,8 +501,8 @@ private struct TaskAndErrorPrompts: ViewModifier {
 
     private var deletionTitle: String {
         let tasks = model.taskPendingDeletion ?? []
-        if tasks.count == 1, let task = tasks.first { return "Delete “\(task.title)”?" }
-        return "Delete \(tasks.count) tasks?"
+        if tasks.count == 1, let task = tasks.first { return "Move “\(task.title)” to Trash?" }
+        return "Move \(tasks.count) tasks to Trash?"
     }
 
     func body(content: Content) -> some View {
@@ -429,11 +512,11 @@ private struct TaskAndErrorPrompts: ViewModifier {
                 isPresented: isPresent(model, \.taskPendingDeletion),
                 presenting: model.taskPendingDeletion
             ) { tasks in
-                Button(tasks.count == 1 ? "Delete Task" : "Delete Tasks", role: .destructive) { model.deleteTasks(tasks) }
+                Button("Move to Trash", role: .destructive) { model.deleteTasks(tasks) }
                     .keyboardShortcut(.defaultAction)
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("You can’t undo this.")
+                Text("You can restore work items from Trash.")
             }
             .alert("Something Went Wrong", isPresented: isPresent(model, \.errorMessage), presenting: model.errorMessage) { _ in
                 Button("OK") {}

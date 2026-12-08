@@ -1,81 +1,156 @@
 import OpenBoardCore
 import SwiftUI
 
-/// A project's archived work items, most recently archived first. Restore puts one back in the lane it
-/// left; delete removes it for good.
 struct ArchivedTasksView: View {
     let model: AppModel
     let project: Project
-    @ViewState private var tasks: [TaskItem] = []
+    let scrollProxy: ScrollViewProxy
+    let titleFont: Font
+
+    private static let pageSize = 10
+    @ViewState private var tasks: [TaskItem]?
+    @ViewState private var visibleCount = Self.pageSize
     @ViewState private var pendingDeletion: TaskItem?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isExpanded: Bool { model.archiveRequest?.projectID == project.id }
+    private var headingID: String { "archive-\(project.id)" }
+    private var animation: Animation? { reduceMotion ? nil : .smooth(duration: 0.3) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                ProjectTile(icon: project.icon, size: 20)
-                Text("Archived in \(project.name)").font(.headline)
-                Spacer()
-            }
-            .padding(14)
-            Divider()
-            if tasks.isEmpty {
-                ContentUnavailableView("Nothing Archived", systemImage: "archivebox",
-                                       description: Text("Archive a work item from its menu. It waits here until you restore it."))
-            } else {
-                List(tasks, id: \.id) { task in
-                    HStack(spacing: 10) {
-                        KindIcon(kind: task.kind)
-                        Text(task.title).lineLimit(1)
-                        Spacer(minLength: 8)
-                        if let archivedAt = task.archivedAt {
-                            Text(Date(timeIntervalSince1970: Double(archivedAt) / 1000), format: .relative(presentation: .named))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Button("Restore") {
-                            model.restoreTask(task)
-                            reload()
-                        }
-                        .glassButton()
-                        .controlSize(.small)
-                        Button {
-                            pendingDeletion = task
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .glassButton(circle: true)
-                        .controlSize(.small)
-                        .help("Delete for good…")
-                    }
-                    .padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if isExpanded {
+                    withAnimation(animation) { model.archiveRequest = nil }
+                } else {
+                    withAnimation(animation) { model.showArchive(in: project) }
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: false))
+            } label: {
+                Label(isExpanded ? "Hide Archive" : "View Archive", systemImage: "archivebox")
             }
-            HStack {
-                Text("Agents archive instead of deleting, so nothing is lost by accident.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+            .glassButton()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                content.opacity(phase.isIdentity ? 1 : 0)
             }
-            .padding(14)
+            .id(headingID)
+
+            if isExpanded, let tasks {
+                archiveRows(tasks)
+                    .transition(.opacity)
+            }
         }
-        .frame(width: 520, height: 420)
-        .onAppear(perform: reload)
-        .onChange(of: model.tasks) { reload() }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: model.archiveRequest) {
+            guard isExpanded else {
+                tasks = nil
+                visibleCount = Self.pageSize
+                return
+            }
+            withAnimation(animation) { reload() }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(animation) { scrollProxy.scrollTo(headingID, anchor: .top) }
+        }
+        .onChange(of: model.tasks) { if isExpanded { reload() } }
+        .onChange(of: visibleCount) { previousCount, count in
+            guard count > previousCount, let tasks, tasks.indices.contains(previousCount) else { return }
+            withAnimation(animation) { scrollProxy.scrollTo(tasks[previousCount].id, anchor: .top) }
+        }
         .confirmationDialog(
-            "Delete “\(pendingDeletion?.title ?? "")”?",
+            "Move “\(pendingDeletion?.title ?? "")” to Trash?",
             isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
             presenting: pendingDeletion
         ) { task in
-            Button("Delete Task", role: .destructive) {
-                model.deleteTask(task)
-                reload()
+            Button("Move to Trash", role: .destructive) {
+                withAnimation(animation) {
+                    model.deleteTask(task)
+                    reload()
+                }
             }
         } message: { _ in
-            Text("You can’t undo this.")
+            Text("You can restore this task from Trash.")
+        }
+    }
+
+    private func archiveRows(_ tasks: [TaskItem]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            if tasks.isEmpty {
+                Text("Nothing archived")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(8)
+            }
+            ForEach(tasks.prefix(visibleCount), id: \.id) { task in
+                row(task).id(task.id)
+            }
+            if tasks.count > visibleCount {
+                Button("Show More") {
+                    withAnimation(animation) { visibleCount += Self.pageSize }
+                }
+                .glassButton()
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func row(_ task: TaskItem) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Board.cardCorner)
+        return HStack(spacing: 8) {
+            Button {
+                model.openArchivedTask(task)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "archivebox")
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(task.title)
+                            .font(titleFont)
+                            .lineLimit(3)
+                        if let archivedAt = task.archivedAt {
+                            let date = Date(timeIntervalSince1970: Double(archivedAt) / 1000)
+                            Text(date, format: .relative(presentation: .named))
+                                .font(.caption)
+                        }
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open archived task")
+
+            Button {
+                withAnimation(animation) {
+                    model.restoreTask(task)
+                    reload()
+                }
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+            .glassButton(circle: true)
+            .controlSize(.small)
+            .accessibilityLabel("Restore task")
+            .help("Restore task")
+
+            Button {
+                pendingDeletion = task
+            } label: {
+                Image(systemName: "trash")
+            }
+            .glassButton(circle: true)
+            .controlSize(.small)
+            .accessibilityLabel("Move to Trash")
+            .help("Move to Trash…")
+        }
+        .padding(8)
+        .background(.secondary.opacity(0.06), in: shape)
+        .overlay {
+            shape.strokeBorder(.secondary.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .allowsHitTesting(false)
         }
     }
 

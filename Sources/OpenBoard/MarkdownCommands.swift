@@ -24,7 +24,7 @@ struct MarkdownBlockCommand: Identifiable {
         .init(id: "h3", title: "Heading 3", symbol: "textformat", keywords: "h3", insertion: "### "),
         .init(id: "bullet", title: "Bulleted list", symbol: "list.bullet", keywords: "unordered bullet list", insertion: "- "),
         .init(id: "number", title: "Numbered list", symbol: "list.number", keywords: "ordered list", insertion: "1. "),
-        .init(id: "check", title: "Checklist", symbol: "checklist", keywords: "todo task check", insertion: "- [ ] "),
+        .init(id: "check", title: "Checklist", symbol: "checklist", keywords: "todo task check checkbox", insertion: "- [ ] "),
         .init(id: "quote", title: "Quote", symbol: "text.quote", keywords: "blockquote", insertion: "> "),
         .init(id: "code", title: "Code block", symbol: "chevron.left.forwardslash.chevron.right", keywords: "code fence", insertion: "```\n\n```", selection: NSRange(location: 4, length: 0)),
         .init(id: "divider", title: "Divider", symbol: "minus", keywords: "rule separator", insertion: "---\n"),

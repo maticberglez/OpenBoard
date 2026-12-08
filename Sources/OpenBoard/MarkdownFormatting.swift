@@ -48,10 +48,9 @@ struct NoteMenus: ViewModifier {
             .overlay {
                 if let image = menu.zoomedImage {
                     NoteImagePreview(image: image) { menu.zoomedImage = nil }
-                        .transition(.opacity)
+                        .frame(width: 0, height: 0)
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: menu.zoomedImage != nil)
     }
 }
 
@@ -85,6 +84,14 @@ enum NoteTextColor: String, CaseIterable {
 enum NoteInlineFormat: CaseIterable {
     case bold, italic, underline, strike, code, subscriptText, superscriptText
 
+    var emphasisTrait: NSFontTraitMask? {
+        switch self {
+        case .bold: .boldFontMask
+        case .italic: .italicFontMask
+        default: nil
+        }
+    }
+
     var title: String {
         switch self {
         case .bold: "Bold"
@@ -114,20 +121,13 @@ enum NoteInlineFormat: CaseIterable {
         case .bold: ("<strong>", "</strong>")
         case .italic: ("<em>", "</em>")
         case .underline: ("<u>", "</u>")
-        case .strike: ("~~", "~~")
-        case .code: ("`", "`")
+        case .strike: ("<s>", "</s>")
+        case .code: ("<code>", "</code>")
         case .subscriptText: ("<sub>", "</sub>")
         case .superscriptText: ("<sup>", "</sup>")
         }
     }
 
-    var supportedDelimiters: [(open: String, close: String)] {
-        switch self {
-        case .bold: [delimiters, ("**", "**"), ("__", "__")]
-        case .italic: [delimiters, ("_", "_"), ("*", "*")]
-        default: [delimiters]
-        }
-    }
 }
 
 struct NoteFormattingToolbar: View {
@@ -154,7 +154,7 @@ struct NoteFormattingToolbar: View {
                                 .frame(width: 29, height: 28)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FormattingToolStyle())
                         .help(ink.title)
                         .accessibilityLabel(ink.title)
                     }
@@ -175,6 +175,10 @@ struct NoteFormattingToolbar: View {
         }
         .padding(6)
         .frame(width: Self.size.width, height: Self.size.height)
+        .background { NoteMenuCursor(cursor: .arrow) }
+        .onContinuousHover { phase in
+            if case .active = phase { NSCursor.arrow.set() }
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: showsColors)
     }
 
@@ -183,11 +187,33 @@ struct NoteFormattingToolbar: View {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
                 .frame(width: 29, height: 28)
-                .background(active ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FormattingToolStyle(active: active))
         .help(title)
         .accessibilityLabel(title)
+    }
+}
+
+private struct FormattingToolStyle: ButtonStyle {
+    var active = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        FormattingToolLabel(label: configuration.label, active: active)
+    }
+
+    private struct FormattingToolLabel: View {
+        let label: ButtonStyleConfiguration.Label
+        let active: Bool
+        @ViewState private var hovered = false
+
+        var body: some View {
+            label
+                .background(
+                    hovered ? Color.gray.opacity(0.28) : active ? Color.accentColor.opacity(0.18) : .clear,
+                    in: RoundedRectangle(cornerRadius: 5)
+                )
+                .onHover { hovered = $0 }
+        }
     }
 }

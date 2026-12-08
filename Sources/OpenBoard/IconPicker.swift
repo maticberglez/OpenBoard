@@ -5,6 +5,7 @@ import SwiftUI
 /// Icon is a grid of filled symbols. Every pick applies at once.
 struct IconPicker: View {
     @Binding var icon: String
+    var fullWidth = false
     @ViewState private var tab = Tab.icon
     @ViewState private var query = ""
 
@@ -28,15 +29,16 @@ struct IconPicker: View {
             case .emoji: emojiTab
             case .icon:
                 ScrollView {
-                    GlyphGrid(items: ProjectIcons.all, selected: icon, pick: { icon = $0 }) { name in
+                    GlyphGrid(items: ProjectIcons.all, selected: icon, columns: fullWidth ? 14 : 8, pick: { icon = $0 }) { name in
                         Image(systemName: name).font(.system(size: 15, weight: .medium))
                     }
                 }
                 .scrollIndicators(.never)
             }
         }
-        .padding(12)
-        .frame(width: 280, height: 330)
+        .padding(fullWidth ? 0 : 12)
+        .frame(width: fullWidth ? nil : 280, height: 330)
+        .frame(maxWidth: fullWidth ? .infinity : nil)
         .onAppear { tab = ProjectIcons.isEmoji(icon) ? .emoji : .icon }
     }
 
@@ -52,7 +54,7 @@ struct IconPicker: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     let items = query.trimmingCharacters(in: .whitespaces).isEmpty ? EmojiCatalog.all : EmojiCatalog.search(query)
-                    GlyphGrid(items: items, selected: icon, pick: { icon = $0 }) { emoji in
+                    GlyphGrid(items: items, selected: icon, columns: fullWidth ? 14 : 8, pick: { icon = $0 }) { emoji in
                         Text(emoji).font(.system(size: 20))
                     }
                 }
@@ -85,17 +87,17 @@ struct IconPicker: View {
 private struct GlyphGrid<Cell: View>: View {
     let items: [String]
     let selected: String
+    let columns: Int
     let pick: (String) -> Void
     @ViewBuilder let cell: (String) -> Cell
     @ViewState private var hovered: Int?
 
     private static var size: CGFloat { 30 }
     private static var spacing: CGFloat { 2 }
-    private static var columns: Int { 8 }
-    private static var width: CGFloat { CGFloat(columns) * size + CGFloat(columns - 1) * spacing }
+    private var width: CGFloat { CGFloat(columns) * Self.size + CGFloat(columns - 1) * Self.spacing }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.size), spacing: Self.spacing), count: Self.columns),
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.size), spacing: Self.spacing), count: columns),
                   spacing: Self.spacing) {
             ForEach(items, id: \.self) { item in
                 Button { pick(item) } label: {
@@ -113,14 +115,14 @@ private struct GlyphGrid<Cell: View>: View {
                 .id(item)
             }
         }
-        .frame(width: Self.width, alignment: .topLeading)
+        .frame(width: width, alignment: .topLeading)
         .background(alignment: .topLeading) {
             if let hovered, items.indices.contains(hovered) {
                 let stride = Self.size + Self.spacing
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(.primary.opacity(0.09))
                     .frame(width: Self.size, height: Self.size)
-                    .offset(x: CGFloat(hovered % Self.columns) * stride, y: CGFloat(hovered / Self.columns) * stride)
+                    .offset(x: CGFloat(hovered % columns) * stride, y: CGFloat(hovered / columns) * stride)
             }
         }
         .onContinuousHover { phase in
@@ -128,8 +130,8 @@ private struct GlyphGrid<Cell: View>: View {
             case .active(let point):
                 let stride = Self.size + Self.spacing
                 let column = Int(point.x / stride), row = Int(point.y / stride)
-                let index = row * Self.columns + column
-                let next = (0..<Self.columns).contains(column) && items.indices.contains(index) ? index : nil
+                let index = row * columns + column
+                let next = (0..<columns).contains(column) && items.indices.contains(index) ? index : nil
                 if next != hovered { hovered = next }
             case .ended:
                 hovered = nil

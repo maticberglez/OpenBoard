@@ -110,8 +110,9 @@ private struct ActiveScopeChips: View {
                 ForEach(Priority.all.filter { model.priorityFilter.contains($0) }, id: \.self) { priority in
                     scope(priority.symbol, priority.title) { model.priorityFilter.remove(priority) }
                 }
-                ForEach(TaskKind.all.filter { model.kindFilter.contains($0) }, id: \.self) { kind in
-                    scope(kind.symbol, kind.title) { model.kindFilter.remove(kind) }
+                ForEach(model.taskKinds.filter { model.kindFilter.contains($0) }, id: \.self) { kind in
+                    let style = model.kindStyle(kind)
+                    scope(style.symbol, style.title) { model.kindFilter.remove(kind) }
                 }
                 ForEach(model.labels.filter { model.labelFilter.contains($0.id) }, id: \.id) { label in
                     scope("tag", label.name) { model.labelFilter.remove(label.id) }
@@ -152,7 +153,6 @@ private struct ActiveScopeChips: View {
 struct FilterMenu: View {
     @Bindable var model: AppModel
     @ViewState private var isPresented = false
-    @ViewState private var contentHeight: CGFloat = 240
 
     var body: some View {
         Button { isPresented.toggle() } label: {
@@ -163,64 +163,80 @@ struct FilterMenu: View {
         .font(.body)
         .help("Filter by due date, priority, type, labels, or module")
         .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    FilterSection(title: "Due date", symbol: "calendar") {
-                        ForEach(DueFilter.allCases) { filter in
-                            Toggle(isOn: choice($model.dueFilter, filter)) {
-                                Label(filter.title, systemImage: filter.symbol)
-                            }
-                        }
-                    }
-                    FilterSection(title: "Priority", symbol: "cellularbars") {
-                        ForEach(Priority.all, id: \.self) { priority in
-                            Toggle(isOn: membership(\.priorityFilter, priority)) {
-                                Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }
-                            }
-                        }
-                    }
-                    FilterSection(title: "Type", symbol: "square.grid.2x2") {
-                        ForEach(TaskKind.all, id: \.self) { kind in
-                            Toggle(isOn: membership(\.kindFilter, kind)) {
-                                Label(kind.title, systemImage: kind.symbol)
-                            }
-                        }
-                    }
-                    if let project = model.selectedProject {
-                        FilterSection(title: "Labels", symbol: "tag") {
-                            ForEach(model.labels, id: \.id) { label in
-                                Toggle(isOn: membership(\.labelFilter, label.id)) { LabelMenuItem(label: label) }
-                            }
-                            CreateLabelMenuItem(model: model, project: project).glassButton()
-                        }
-                    }
-                    if !model.modules.isEmpty {
-                        FilterSection(title: "Module", symbol: "shippingbox") {
-                            Toggle(isOn: choice($model.moduleFilter, nil)) {
-                                Label("Any", systemImage: "line.3.horizontal.decrease")
-                            }
-                            ForEach(model.modules, id: \.id) { module in
-                                Toggle(isOn: choice($model.moduleFilter, Optional(module.id))) {
-                                    Label(module.name, systemImage: "shippingbox")
-                                }
-                            }
-                        }
-                    }
-                    Divider()
-                    Button { model.clearFilters() } label: {
-                        Label("Clear Filters", systemImage: "xmark.circle")
-                    }
-                    .glassButton()
-                    .disabled(!model.hasActiveFilters)
-                }
-                .labelStyle(BoardFilterLabelStyle())
-                .font(.body)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-            }
-            .frame(width: 260, height: min(360, contentHeight))
+            FilterMenuContent(model: model)
         }
+    }
+}
+
+private struct FilterMenuContent: View {
+    @Bindable var model: AppModel
+    @ViewState private var contentHeight: CGFloat?
+
+    // Match the collapsed rows and footer before the hosting view reports its measured height.
+    private var collapsedHeight: CGFloat {
+        let sections = 3 + (model.selectedProject == nil ? 0 : 1) + (model.modules.isEmpty ? 0 : 1)
+        return 73 + CGFloat(sections) * 32
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                FilterSection(title: "Due date", symbol: "calendar") {
+                    ForEach(DueFilter.allCases) { filter in
+                        Toggle(isOn: choice($model.dueFilter, filter)) {
+                            Label(filter.title, systemImage: filter.symbol)
+                        }
+                    }
+                }
+                FilterSection(title: "Priority", symbol: "cellularbars") {
+                    ForEach(Priority.all, id: \.self) { priority in
+                        Toggle(isOn: membership(\.priorityFilter, priority)) {
+                            Label { Text(priority.title) } icon: { PriorityIcon(priority: priority) }
+                        }
+                    }
+                }
+                FilterSection(title: "Type", symbol: "square.grid.2x2") {
+                    ForEach(model.taskKinds, id: \.self) { kind in
+                        Toggle(isOn: membership(\.kindFilter, kind)) {
+                            let style = model.kindStyle(kind)
+                            Label { Text(style.title) } icon: { KindIcon(style: style) }
+                        }
+                    }
+                }
+                if let project = model.selectedProject {
+                    FilterSection(title: "Labels", symbol: "tag") {
+                        ForEach(model.labels, id: \.id) { label in
+                            Toggle(isOn: membership(\.labelFilter, label.id)) { LabelMenuItem(label: label) }
+                        }
+                        CreateLabelMenuItem(model: model, project: project).glassButton()
+                    }
+                }
+                if !model.modules.isEmpty {
+                    FilterSection(title: "Module", symbol: "shippingbox") {
+                        Toggle(isOn: choice($model.moduleFilter, nil)) {
+                            Label("Any", systemImage: "line.3.horizontal.decrease")
+                        }
+                        ForEach(model.modules, id: \.id) { module in
+                            Toggle(isOn: choice($model.moduleFilter, Optional(module.id))) {
+                                Label(module.name, systemImage: "shippingbox")
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button { model.clearFilters() } label: {
+                    Label("Clear Filters", systemImage: "xmark.circle")
+                }
+                .glassButton()
+                .disabled(!model.hasActiveFilters)
+            }
+            .labelStyle(BoardFilterLabelStyle())
+            .font(.body)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .frame(width: 260, height: min(360, contentHeight ?? collapsedHeight))
     }
 
     private func choice<Value: Equatable>(_ selection: Binding<Value>, _ value: Value) -> Binding<Bool> {
@@ -237,19 +253,25 @@ struct FilterMenu: View {
     }
 }
 
-private struct FilterSection<Content: View>: View {
+struct FilterSection<Content: View>: View {
     let title: String
     let symbol: String
+    var animatesLayout = true
     @ViewBuilder let content: Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var isExpanded = false
+    @ViewState private var showsRows = false
+    @ViewState private var revealsRows = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() } } label: {
+            Button { withAnimation(animatesLayout && !reduceMotion ? .easeInOut(duration: 0.18) : nil) { isExpanded.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .frame(width: 12)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isExpanded)
                         .accessibilityHidden(true)
                     Label(title, systemImage: symbol)
                 }
@@ -258,10 +280,34 @@ private struct FilterSection<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-            if isExpanded {
+            if animatesLayout ? isExpanded : showsRows {
                 VStack(alignment: .leading, spacing: 6) { content }
                     .padding(.leading, 18)
-                    .transition(.opacity.combined(with: .offset(y: -3)))
+                    .opacity(animatesLayout || revealsRows ? 1 : 0)
+                    .offset(y: animatesLayout || revealsRows ? 0 : -5)
+                    .allowsHitTesting(isExpanded)
+                    .accessibilityHidden(!isExpanded)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: revealsRows)
+                    .transition(animatesLayout ? .opacity.combined(with: .offset(y: -3)) : .identity)
+            }
+        }
+        .task(id: isExpanded) {
+            guard !animatesLayout else { return }
+            // Resize the native popover once, then animate its rows inside the new bounds.
+            if isExpanded {
+                showsRows = true
+                if !reduceMotion {
+                    do { try await Task.sleep(for: .milliseconds(20)) }
+                    catch { return }
+                }
+                revealsRows = true
+            } else {
+                revealsRows = false
+                if showsRows && !reduceMotion {
+                    do { try await Task.sleep(for: .milliseconds(150)) }
+                    catch { return }
+                }
+                showsRows = false
             }
         }
     }
@@ -294,7 +340,10 @@ struct BoardChoiceMenu<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [(value: Value, title: String, symbol: String)]
     var icon: ((Value) -> AnyView)? = nil
+    var footer: ((@escaping () -> Void) -> AnyView)? = nil
     @ViewState private var isPresented = false
+
+    private func dismiss() { isPresented = false }
 
     var body: some View {
         Button { isPresented.toggle() } label: {
@@ -308,34 +357,46 @@ struct BoardChoiceMenu<Value: Hashable>: View {
             .glassButton()
             .font(.body)
             .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
-                ScrollView {
-                    VStack(spacing: 4) {
-                    ForEach(options, id: \.value) { option in
-                        Button {
-                            selection = option.value
-                            isPresented = false
-                        } label: {
-                            HStack(spacing: 8) {
-                                Group {
-                                    if let icon { icon(option.value) }
-                                    else { Image(systemName: option.symbol) }
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(spacing: 4) {
+                            ForEach(options, id: \.value) { option in
+                                Button {
+                                    selection = option.value
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Group {
+                                            if let icon { icon(option.value) }
+                                            else { Image(systemName: option.symbol) }
+                                        }
+                                        .frame(width: 20)
+                                        Text(option.title).lineLimit(1)
+                                        Spacer()
+                                        Image(systemName: "checkmark").opacity(selection == option.value ? 1 : 0)
+                                    }
+                                    .frame(minHeight: 28)
+                                    .contentShape(Rectangle())
                                 }
-                                .frame(width: 20)
-                                Text(option.title)
-                                Spacer()
-                                Image(systemName: "checkmark").opacity(selection == option.value ? 1 : 0)
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selection == option.value ? .isSelected : [])
                             }
-                            .frame(minHeight: 28)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selection == option.value ? .isSelected : [])
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                    }
+                    .frame(height: min(320, CGFloat(options.count * 32 + 20)))
+                    if let footer {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Divider()
+                            footer(dismiss).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
                     }
                 }
-                    .padding(12)
-                }
                 .font(.body)
-                .frame(width: 220, height: min(320, CGFloat(options.count * 32 + 20)))
+                .frame(width: footer == nil ? 220 : 300)
             }
     }
 }
@@ -382,7 +443,7 @@ struct WorkItemRow: View {
 
     private var compact: some View {
         HStack(spacing: 10) {
-            KindIcon(kind: task.kind)
+            KindIcon(style: model.kindStyle(task.kind))
             Text(task.title)
                 .lineLimit(1)
                 .foregroundStyle(task.status == .done ? .secondary : .primary)
@@ -403,7 +464,7 @@ struct WorkItemRow: View {
 
     private var full: some View {
         HStack(spacing: 10) {
-            KindIcon(kind: task.kind)
+            KindIcon(style: model.kindStyle(task.kind))
             if model.renamingTaskID == task.id && !showsProject {
                 TitleField(title: task.title, font: .body) { title in
                     if let title { model.renameTask(task, to: title) } else { model.renamingTaskID = nil }

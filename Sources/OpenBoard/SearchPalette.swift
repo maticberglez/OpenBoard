@@ -219,7 +219,7 @@ private struct SearchRow: View {
                 Text(project.name)
                 Spacer()
             case .task(let task):
-                KindIcon(kind: task.kind)
+                KindIcon(style: model.kindStyle(task.kind))
                 Text(task.title)
                     .lineLimit(1)
                     .strikethrough(task.status == .done, color: .secondary)

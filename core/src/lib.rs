@@ -9,9 +9,11 @@ mod model;
 pub mod previous;
 mod search;
 mod store;
+mod task_type;
 mod transfer;
+mod trash;
 
-pub use attachment::TaskAttachment;
+pub use attachment::{PendingTaskImage, TaskAttachment};
 pub use error::CoreError;
 pub use model::{
     Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,
@@ -19,7 +21,9 @@ pub use model::{
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
+pub use task_type::TaskType;
 pub use transfer::{ImportMode, ImportSummary};
+pub use trash::{TrashItem, TrashKind};
 
 /// The `openboard` command, for the app's executable when it starts under that name.
 #[uniffi::export]

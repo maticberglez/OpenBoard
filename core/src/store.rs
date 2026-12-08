@@ -1,18 +1,20 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::attachment::{self, TaskAttachment};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
+    Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskLabel,
+    TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
     validate_date,
 };
 use crate::search::{self, SearchResults};
+use crate::task_type::{self, TaskType};
 use crate::transfer::{self, ImportMode, ImportSummary};
+use crate::trash::{self, TrashItem, TrashKind};
 
 pub const IN_MEMORY: &str = ":memory:";
 
@@ -194,27 +196,8 @@ impl ProjectStore {
     /// Replaces the task's labels. Every label must belong to the task's project.
     pub fn set_task_labels(&self, task_id: String, label_ids: Vec<String>) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
-        let task = db::task(&connection, &task_id)?;
-        for label_id in &label_ids {
-            if db::label(&connection, label_id)?.project_id != task.project_id {
-                return Err(CoreError::invalid("A task can only use labels from its own project."));
-            }
-        }
         let transaction = connection.transaction()?;
-        db::set_task_labels(&transaction, &task_id, &label_ids)?;
-        let updated = db::task(&transaction, &task_id)?;
-        let names = |ids: &[String]| -> Result<String, CoreError> {
-            let mut names = ids
-                .iter()
-                .map(|id| db::label(&transaction, id).map(|label| label.name))
-                .collect::<Result<Vec<_>, _>>()?;
-            names.sort();
-            Ok(names.join(", "))
-        };
-        let (before, after) = (names(&task.label_ids)?, names(&updated.label_ids)?);
-        if before != after {
-            record(&transaction, &task_id, "labels", &before, &after)?;
-        }
+        let updated = set_task_labels(&transaction, &task_id, label_ids)?;
         transaction.commit()?;
         Ok(updated)
     }
@@ -370,7 +353,10 @@ impl ProjectStore {
             created_at: db::now_millis(),
             completed_at: None,
             label_ids: Vec::new(),
-            kind: TaskKind::Task,
+            kind: task_type::list(&transaction)?
+                .first()
+                .ok_or_else(|| CoreError::invalid("Add a task type first."))?
+                .kind(),
             cycle_id: None,
             module_id: None,
             archived_at: None,
@@ -389,38 +375,112 @@ impl ProjectStore {
         Ok(created)
     }
 
+    pub fn task_types(&self) -> Result<Vec<TaskType>, CoreError> {
+        task_type::list(&self.connection())
+    }
+
+    pub fn task_type_symbols(&self) -> Vec<String> {
+        task_type::SYMBOLS.iter().map(|symbol| symbol.to_string()).collect()
+    }
+
+    pub fn save_task_type(&self, mut item: TaskType) -> Result<TaskType, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        if item.id.is_empty() {
+            item.id = format!("custom:{}", db::new_id());
+        } else {
+            task_type::name(&transaction, &item.kind())?;
+        }
+        let item = task_type::save(&transaction, item)?;
+        transaction.commit()?;
+        Ok(item)
+    }
+
+    pub fn delete_task_type(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let available = task_type::list(&transaction)?;
+        let removed = available
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| CoreError::invalid("This task type no longer exists."))?;
+        let replacement = available
+            .iter()
+            .find(|item| item.id != id)
+            .ok_or_else(|| CoreError::invalid("Keep at least one task type."))?;
+        let task_ids = {
+            let mut rows = transaction.prepare("SELECT id FROM task WHERE kind = ?1")?;
+            rows.query_map([&id], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
+        };
+        for task_id in task_ids {
+            record(&transaction, &task_id, "type", &removed.name, &replacement.name)?;
+        }
+        transaction.execute("UPDATE task SET kind = ?1 WHERE kind = ?2", [&replacement.id, &id])?;
+        transaction.execute("DELETE FROM task_type WHERE id = ?1", [&id])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Saves title, notes, type, priority, due date, cycle, and module. Lanes change through `move_task`,
     /// labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
-        let title = required_text(&task.title, "Task title")?;
-        if let Some(due_date) = &task.due_date {
-            validate_date(due_date)?;
-        }
-        let connection = self.connection();
-        let saved = db::task(&connection, &task.id)?;
-        if let Some(cycle_id) = &task.cycle_id
-            && db::cycle(&connection, cycle_id)?.project_id != saved.project_id
-        {
-            return Err(CoreError::invalid("A task can only join a cycle of its own project."));
-        }
-        if let Some(module_id) = &task.module_id
-            && db::module(&connection, module_id)?.project_id != saved.project_id
-        {
-            return Err(CoreError::invalid("A task can only join a module of its own project."));
-        }
-        let edited = TaskItem {
-            title,
-            notes: task.notes,
-            kind: task.kind,
-            priority: task.priority,
-            due_date: task.due_date,
-            cycle_id: task.cycle_id,
-            module_id: task.module_id,
-            ..saved.clone()
-        };
-        db::upsert_task(&connection, &edited)?;
-        record_edits(&connection, &saved, &edited)?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let saved = db::task(&transaction, &task.id)?;
+        let edited = update_task_fields(&transaction, &saved, task)?;
+        transaction.commit()?;
         Ok(edited)
+    }
+
+    /// Saves the editor's fields, lane, labels, and images together so retrying cannot duplicate attachments.
+    pub fn save_task_edit(
+        &self,
+        task: TaskItem,
+        expected: TaskItem,
+        pending_images: Vec<crate::attachment::PendingTaskImage>,
+        prune_attachments: bool,
+    ) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let saved = db::task(&transaction, &task.id)?;
+        if saved.archived_at.is_some() {
+            return Err(CoreError::invalid("This task was archived while you were editing it."));
+        }
+        if saved != expected {
+            return Err(CoreError::invalid("This task changed outside the editor. Try saving again."));
+        }
+        let id = task.id.clone();
+        let lane = task.lane_id.clone();
+        let mut labels = task.label_ids.clone();
+        for image in pending_images {
+            if task.notes.contains(&format!("openboard-attachment://{}", image.id)) {
+                uuid::Uuid::parse_str(&image.id).map_err(|_| CoreError::invalid("Invalid pending image id."))?;
+                let added =
+                    attachment::add_with_id(&transaction, &id, image.id, &image.name, &image.mime_type, &image.data)?;
+                record(&transaction, &id, "attachment", "", &added.name)?;
+            }
+        }
+        let edited = update_task_fields(&transaction, &saved, task)?;
+        labels.sort_unstable();
+        let mut old_labels = saved.label_ids;
+        old_labels.sort_unstable();
+        if labels != old_labels {
+            set_task_labels(&transaction, &id, labels)?;
+        }
+        if lane != saved.lane_id {
+            move_task(&transaction, &id, &lane, 0)?;
+        }
+        if prune_attachments {
+            for item in attachment::list(&transaction, &id)? {
+                if !edited.notes.contains(&format!("openboard-attachment://{}", item.id)) {
+                    attachment::remove(&transaction, &item.id)?;
+                    record(&transaction, &id, "attachment", &item.name, "")?;
+                }
+            }
+        }
+        let updated = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(updated)
     }
 
     /// Searches every active project: projects, tasks (up to `limit`), cycles, and modules.
@@ -593,9 +653,29 @@ impl ProjectStore {
         Ok(())
     }
 
+    pub fn trashed_items(&self) -> Result<Vec<TrashItem>, CoreError> {
+        trash::list(&self.connection())
+    }
+
+    pub fn move_to_trash(&self, kind: TrashKind, id: String) -> Result<(), CoreError> {
+        trash::move_to_trash(&self.connection(), kind, &id)
+    }
+
+    pub fn restore_from_trash(&self, kind: TrashKind, id: String) -> Result<(), CoreError> {
+        trash::restore(&self.connection(), kind, &id)
+    }
+
+    pub fn delete_from_trash(&self, kind: TrashKind, id: String) -> Result<(), CoreError> {
+        trash::delete(&self.connection(), kind, &id)
+    }
+
+    pub fn purge_trash(&self, before: i64) -> Result<bool, CoreError> {
+        trash::purge(&mut self.connection(), before)
+    }
+
     /// The project's pins, in sidebar order.
     pub fn pins(&self, project_id: String) -> Result<Vec<Pin>, CoreError> {
-        db::pins(&self.connection(), Some(&project_id))
+        db::visible_pins(&self.connection(), &project_id)
     }
 
     /// Pins a task, cycle, or module to the end of its project's pins. Pinning twice keeps one pin.
@@ -643,15 +723,23 @@ impl ProjectStore {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let task = db::task(&transaction, &id)?;
-        if task.archived_at.is_some() {
-            return Ok(task);
-        }
-        let archived = TaskItem { archived_at: Some(db::now_millis()), ..task };
-        db::upsert_task(&transaction, &archived)?;
-        db::delete_pin_for_item(&transaction, PinKind::Task, &id)?;
-        record(&transaction, &id, "archived", "", "")?;
+        let archived = archive_task(&transaction, task)?;
         transaction.commit()?;
         Ok(archived)
+    }
+
+    /// Archives completed tasks through the cutoff. Restoring one gives it the same grace period
+    /// as completing it, while preserving the original completion date.
+    pub fn archive_completed_tasks(&self, through: i64) -> Result<bool, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tasks = db::completed_tasks_to_archive(&transaction, through)?;
+        let changed = !tasks.is_empty();
+        for task in tasks {
+            archive_task(&transaction, task)?;
+        }
+        transaction.commit()?;
+        Ok(changed)
     }
 
     /// Puts an archived task back on the board, in the lane it left.
@@ -705,6 +793,17 @@ impl ProjectStore {
     }
 }
 
+fn archive_task(connection: &Connection, task: TaskItem) -> Result<TaskItem, CoreError> {
+    if task.archived_at.is_some() {
+        return Ok(task);
+    }
+    let archived = TaskItem { archived_at: Some(db::now_millis()), ..task };
+    db::upsert_task(connection, &archived)?;
+    db::delete_pin_for_item(connection, PinKind::Task, &archived.id)?;
+    record(connection, &archived.id, "archived", "", "")?;
+    Ok(archived)
+}
+
 fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
     db::record_change(
         connection,
@@ -749,7 +848,13 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
         record_text(connection, id, "notes", &saved.notes, &edited.notes)?;
     }
     if saved.kind != edited.kind {
-        record(connection, id, "type", saved.kind.display(), edited.kind.display())?;
+        record(
+            connection,
+            id,
+            "type",
+            &task_type::name(connection, &saved.kind)?,
+            &task_type::name(connection, &edited.kind)?,
+        )?;
     }
     if saved.priority != edited.priority {
         record(connection, id, "priority", saved.priority.display(), edited.priority.display())?;
@@ -778,6 +883,61 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
     Ok(())
 }
 
+fn set_task_labels(connection: &Connection, task_id: &str, label_ids: Vec<String>) -> Result<TaskItem, CoreError> {
+    let task = db::task(connection, task_id)?;
+    for label_id in &label_ids {
+        if db::label(connection, label_id)?.project_id != task.project_id {
+            return Err(CoreError::invalid("A task can only use labels from its own project."));
+        }
+    }
+    db::set_task_labels(connection, task_id, &label_ids)?;
+    let updated = db::task(connection, task_id)?;
+    let names = |ids: &[String]| -> Result<String, CoreError> {
+        let mut names =
+            ids.iter().map(|id| db::label(connection, id).map(|label| label.name)).collect::<Result<Vec<_>, _>>()?;
+        names.sort();
+        Ok(names.join(", "))
+    };
+    let (before, after) = (names(&task.label_ids)?, names(&updated.label_ids)?);
+    if before != after {
+        record(connection, task_id, "labels", &before, &after)?;
+    }
+    Ok(updated)
+}
+
+fn update_task_fields(connection: &Connection, saved: &TaskItem, task: TaskItem) -> Result<TaskItem, CoreError> {
+    let title = required_text(&task.title, "Task title")?;
+    if let Some(due_date) = &task.due_date {
+        validate_date(due_date)?;
+    }
+    if saved.kind != task.kind {
+        task_type::name(connection, &task.kind)?;
+    }
+    if let Some(cycle_id) = &task.cycle_id
+        && db::cycle(connection, cycle_id)?.project_id != saved.project_id
+    {
+        return Err(CoreError::invalid("A task can only join a cycle of its own project."));
+    }
+    if let Some(module_id) = &task.module_id
+        && db::module(connection, module_id)?.project_id != saved.project_id
+    {
+        return Err(CoreError::invalid("A task can only join a module of its own project."));
+    }
+    let edited = TaskItem {
+        title,
+        notes: task.notes,
+        kind: task.kind,
+        priority: task.priority,
+        due_date: task.due_date,
+        cycle_id: task.cycle_id,
+        module_id: task.module_id,
+        ..saved.clone()
+    };
+    db::upsert_task(connection, &edited)?;
+    record_edits(connection, saved, &edited)?;
+    Ok(edited)
+}
+
 fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Result<TaskItem, CoreError> {
     let task = db::task(connection, id)?;
     let lane = db::lane(connection, lane_id)?;
@@ -801,6 +961,7 @@ fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TaskKind;
     use crate::model::ThemeMode;
 
     fn store() -> Arc<ProjectStore> {
@@ -1240,7 +1401,7 @@ mod tests {
                 ..task.clone()
             })
             .unwrap();
-        assert_eq!((planned.kind, planned.cycle_id.clone()), (TaskKind::Feature, Some(sprint.id.clone())));
+        assert_eq!((&planned.kind, planned.cycle_id.clone()), (&TaskKind::Feature, Some(sprint.id.clone())));
         let wrong = store.update_task(TaskItem { module_id: Some(other.id), ..planned.clone() });
         assert!(matches!(wrong, Err(CoreError::InvalidInput { .. })));
 
@@ -1529,5 +1690,109 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+    #[test]
+    fn auto_archive_uses_completion_and_gives_restored_tasks_a_fresh_delay() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let done = lane(&store, &project, TaskStatus::Done);
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let now = db::now_millis();
+        let three_days = 3 * 86_400_000;
+        let cutoff = now - three_days;
+        let old = store.create_task(done.id.clone(), "Old".into(), false).unwrap();
+        let recent = store.create_task(done.id.clone(), "Recent".into(), false).unwrap();
+        let trashed = store.create_task(done.id.clone(), "Trashed".into(), false).unwrap();
+        let reopened = store.create_task(done.id, "Reopened".into(), false).unwrap();
+        let archived_project = store.create_project("Archived project".into()).unwrap();
+        let in_archive = store
+            .create_task(lane(&store, &archived_project, TaskStatus::Done).id, "Archived project task".into(), false)
+            .unwrap();
+        {
+            let conn = store.connection();
+            for task in [&old, &trashed, &reopened, &in_archive] {
+                conn.execute("UPDATE task SET completed_at = ?2 WHERE id = ?1", rusqlite::params![task.id, cutoff])
+                    .unwrap();
+            }
+        }
+        store.move_to_trash(TrashKind::Task, trashed.id).unwrap();
+        store.move_task(reopened.id.clone(), todo.id, 0).unwrap();
+        store.set_project_archived(archived_project.id.clone(), true).unwrap();
+        store.pin_item(PinKind::Task, old.id.clone()).unwrap();
+
+        assert!(store.archive_completed_tasks(cutoff).unwrap());
+        let archived = store.archived_tasks(project.id.clone()).unwrap();
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].id, old.id);
+        assert!(store.pins(project.id.clone()).unwrap().is_empty());
+        assert_eq!(store.task_history(old.id.clone()).unwrap()[0].field, "archived");
+        assert!(store.archived_tasks(archived_project.id).unwrap().is_empty());
+        assert!(!store.archive_completed_tasks(cutoff).unwrap());
+
+        let restored = store.restore_task(old.id.clone()).unwrap();
+        assert_eq!(restored.completed_at, Some(cutoff));
+        assert_eq!(restored.lane_id, old.lane_id);
+        let restored_at = store.task_history(old.id.clone()).unwrap()[0].at;
+        assert!(!store.archive_completed_tasks(cutoff).unwrap());
+        let visible = store.tasks(project.id.clone()).unwrap();
+        assert!(visible.iter().any(|task| task.id == recent.id));
+        assert!(visible.iter().any(|task| task.id == reopened.id));
+
+        assert!(store.archive_completed_tasks(restored_at).unwrap());
+        assert!(store.archived_tasks(project.id).unwrap().iter().any(|task| task.id == old.id));
+    }
+
+    #[test]
+    fn trash_preserves_tasks_and_projects_through_backup_and_restore() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let task = store.create_task(todo.id.clone(), "Recoverable task".into(), false).unwrap();
+        store.pin_item(PinKind::Task, task.id.clone()).unwrap();
+        store.move_to_trash(TrashKind::Task, task.id.clone()).unwrap();
+
+        assert!(store.tasks(project.id.clone()).unwrap().is_empty());
+        assert!(store.search_tasks("Recoverable task".into(), 10).unwrap().is_empty());
+        assert!(store.pins(project.id.clone()).unwrap().is_empty());
+        assert_eq!(store.trashed_items().unwrap()[0].id, task.id);
+
+        store.move_to_trash(TrashKind::Project, project.id.clone()).unwrap();
+        assert!(store.projects(true).unwrap().is_empty());
+        assert_eq!(store.trashed_items().unwrap()[0].id, project.id);
+
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert!(copy.projects(true).unwrap().is_empty());
+        copy.restore_from_trash(TrashKind::Project, project.id.clone()).unwrap();
+        assert_eq!(copy.trashed_items().unwrap()[0].id, task.id);
+        copy.restore_from_trash(TrashKind::Task, task.id.clone()).unwrap();
+        assert_eq!(copy.tasks(project.id.clone()).unwrap()[0].lane_id, todo.id);
+        assert_eq!(copy.pins(project.id.clone()).unwrap()[0].item_id, task.id);
+        assert!(copy.delete_from_trash(TrashKind::Task, task.id).is_err());
+    }
+
+    #[test]
+    fn trash_purges_only_items_at_or_before_the_cutoff() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let expired = store.create_task(todo.id.clone(), "Expired".into(), false).unwrap();
+        let recent = store.create_task(todo.id.clone(), "Recent".into(), false).unwrap();
+        let active = store.create_task(todo.id, "Active".into(), false).unwrap();
+        {
+            let conn = store.connection();
+            trash::set_timestamp(&conn, TrashKind::Task, &expired.id, Some(99)).unwrap();
+            trash::set_timestamp(&conn, TrashKind::Task, &recent.id, Some(101)).unwrap();
+        }
+        assert!(store.purge_trash(100).unwrap());
+        assert!(store.task_history(expired.id).unwrap().is_empty());
+        assert_eq!(store.trashed_items().unwrap()[0].id, recent.id);
+        assert_eq!(store.tasks(project.id.clone()).unwrap()[0].id, active.id);
+        assert!(!store.purge_trash(100).unwrap());
+
+        trash::set_timestamp(&store.connection(), TrashKind::Project, &project.id, Some(100)).unwrap();
+        assert!(store.purge_trash(100).unwrap());
+        assert!(store.trashed_items().unwrap().is_empty());
+        assert!(store.task_history(recent.id).unwrap().is_empty());
     }
 }

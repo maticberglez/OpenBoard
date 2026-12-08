@@ -84,7 +84,7 @@ pub const TOOLS: &[Tool] = &[
                     "notes": { "type": "string" },
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
-                    "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
+                    "type": { "type": "string", "description": "Built-in or custom task type name from list_projects." },
                     "due": { "type": "string", "description": "YYYY-MM-DD" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
@@ -107,7 +107,7 @@ pub const TOOLS: &[Tool] = &[
                     "append_notes": { "type": "string" },
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
-                    "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
+                    "type": { "type": "string", "description": "Built-in or custom task type name from list_projects." },
                     "due": { "type": "string", "description": "YYYY-MM-DD, or empty to clear" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
@@ -185,6 +185,7 @@ struct Context {
     lanes: Vec<Lane>,
     labels: Vec<TaskLabel>,
     modules: Vec<Module>,
+    task_types: Vec<crate::TaskType>,
 }
 
 impl Context {
@@ -193,6 +194,7 @@ impl Context {
             lanes: store.lanes(project.id.clone())?,
             labels: store.labels(project.id.clone())?,
             modules: store.modules(project.id.clone())?,
+            task_types: store.task_types()?,
             project,
         })
     }
@@ -204,7 +206,7 @@ impl Context {
             "title": task.title,
             "status": lane.map(|lane| lane.status.as_str()).unwrap_or(task.status.as_str()),
             "lane": lane.map(|lane| lane.name.as_str()).unwrap_or(""),
-            "type": task.kind.as_str(),
+            "type": self.task_types.iter().find(|item| item.id == task.kind.as_str()).map_or(task.kind.as_str(), crate::TaskType::command_name),
             "priority": task.priority.as_str(),
             "due": task.due_date,
             "labels": task.label_ids.iter()
@@ -334,10 +336,16 @@ fn parse_priority(text: &str) -> Result<Priority, CoreError> {
         .ok_or_else(|| CoreError::invalid(format!("Priority '{text}' is not one of none, low, medium, high, urgent.")))
 }
 
-fn parse_kind(text: &str) -> Result<TaskKind, CoreError> {
+fn parse_kind(context: &Context, text: &str) -> Result<TaskKind, CoreError> {
     let text = text.trim().to_lowercase();
-    TaskKind::parse(&text)
-        .ok_or_else(|| CoreError::invalid(format!("Type '{text}' is not one of task, bug, feature, improvement.")))
+    context
+        .task_types
+        .iter()
+        .find(|item| item.command_name().to_lowercase() == text)
+        .map(crate::TaskType::kind)
+        .ok_or_else(|| {
+            CoreError::invalid(format!("Unknown type '{text}'. Run projects to see the available task types."))
+        })
 }
 
 fn list_projects(store: &ProjectStore) -> Result<Value, CoreError> {
@@ -346,6 +354,7 @@ fn list_projects(store: &ProjectStore) -> Result<Value, CoreError> {
         let context = Context::load(store, project)?;
         let tasks = store.tasks(context.project.id.clone())?;
         let open = tasks.iter().filter(|task| task.status != TaskStatus::Done).count();
+        let task_types = context.task_types.iter().map(crate::TaskType::command_name).collect::<Vec<_>>();
         projects.push(json!({
             "key": context.project.key,
             "name": context.project.name,
@@ -353,6 +362,7 @@ fn list_projects(store: &ProjectStore) -> Result<Value, CoreError> {
             "done_tasks": tasks.len() - open,
             "lanes": context.lanes.iter().map(|lane| json!({ "name": lane.name, "status": lane.status.as_str() })).collect::<Vec<_>>(),
             "labels": context.labels.iter().map(|label| label.name.clone()).collect::<Vec<_>>(),
+            "task_types": task_types,
             "modules": context.modules.iter().map(|module| module.name.clone()).collect::<Vec<_>>(),
         }));
     }
@@ -426,7 +436,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let labels = args.list("labels").map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
-    let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
+    let kind = args.text("type").map(|k| parse_kind(&context, &k)).transpose()?;
     let due = args.text("due").filter(|d| !d.trim().is_empty());
     if let Some(due) = &due {
         crate::model::validate_date(due)?;
@@ -436,7 +446,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let task = TaskItem {
         notes: args.text("notes").unwrap_or_default(),
         priority: priority.unwrap_or(created.priority),
-        kind: kind.unwrap_or(created.kind),
+        kind: kind.unwrap_or_else(|| created.kind.clone()),
         due_date: due,
         module_id: module,
         ..created.clone()
@@ -464,7 +474,7 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         task.priority = parse_priority(&priority)?;
     }
     if let Some(kind) = args.text("type") {
-        task.kind = parse_kind(&kind)?;
+        task.kind = parse_kind(&context, &kind)?;
     }
     if let Some(due) = args.text("due") {
         task.due_date = if due.trim().is_empty() { None } else { Some(due.trim().to_string()) };

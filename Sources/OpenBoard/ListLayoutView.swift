@@ -12,13 +12,21 @@ struct ListLayoutView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // All lane frames stay available for targeting. Only their rows are lazy.
-                VStack(spacing: 10) {
-                    ForEach(model.lanes, id: \.id) { lane in
-                        section(lane, tasks: visibleTasks(in: lane))
+                VStack(alignment: .leading, spacing: 0) {
+                    // All lane frames stay available for targeting. Only their rows are lazy.
+                    VStack(spacing: 10) {
+                        ForEach(model.lanes, id: \.id) { lane in
+                            section(lane, tasks: visibleTasks(in: lane))
+                        }
+                    }
+                    .padding(16)
+                    .frame(minHeight: model.archiveRequest == nil ? scrollGeometry?.containerSize.height ?? 0 : 0,
+                           alignment: .top)
+                    if let project = model.selectedProject {
+                        ArchivedTasksView(model: model, project: project, scrollProxy: proxy, titleFont: .body)
+                            .padding(.horizontal, 16)
                     }
                 }
-                .padding(16)
             }
             .scrollPosition($scrollPosition)
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
@@ -192,7 +200,7 @@ private struct ListTaskRow<Grip: View>: View {
         .padding(.vertical, density == .comfortable ? 4 : 2)
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: shape)
-        .overlay { if isSelected { shape.strokeBorder(.tint.opacity(0.8), lineWidth: 1) } }
+        .overlay { TaskSelectionOutline(shape: shape, isSelected: isSelected) }
         .contentShape(shape)
     }
 }

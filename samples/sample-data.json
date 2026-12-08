@@ -1,6 +1,12 @@
 {
   "format": "openboard",
-  "version": 9,
+  "version": 11,
+  "task_types": [
+    {"id": "task", "name": "Task", "symbol": "checkmark.square", "color": "blue"},
+    {"id": "feature", "name": "Feature", "symbol": "sparkles", "color": "indigo"},
+    {"id": "improvement", "name": "Improvement", "symbol": "arrow.up.forward.square", "color": "green"},
+    {"id": "bug", "name": "Bug", "symbol": "ant", "color": "red"}
+  ],
   "exported_at": 1795042800000,
   "projects": [
     {

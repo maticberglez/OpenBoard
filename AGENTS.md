@@ -12,7 +12,7 @@ shows in the app within a second, and each edit is kept in the task's History.
   `backlog`, `todo`, `doing`, `done`. A project may have several lanes of one status.
 - Labels and modules are named per project. Unknown names are refused with the list of real ones;
   run `openboard projects` to see them. Agents can't create labels or modules.
-- Priority: `none`, `low`, `medium`, `high`, `urgent`. Type: `task`, `bug`, `feature`, `improvement`.
+- Priority: `none`, `low`, `medium`, `high`, `urgent`. Types are listed by `openboard projects`, including whichever built-in and custom types are available.
 - Due dates are `YYYY-MM-DD`.
 
 ## Command

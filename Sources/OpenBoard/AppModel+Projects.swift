@@ -169,8 +169,9 @@ extension AppModel {
     }
 
     func deleteProject(_ project: Project) {
-        attempt { try store.deleteProject(id: project.id) }
+        attempt { try store.moveToTrash(kind: .project, id: project.id) }
         reload()
+        trashRevision += 1
     }
 
     // MARK: Labels

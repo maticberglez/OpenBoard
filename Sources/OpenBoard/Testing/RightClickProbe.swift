@@ -34,7 +34,6 @@ enum RightClickProbe {
             ("theme editor", { model.editTheme(of: project) }, { model.themeEditorProjectID = nil }),
             ("project settings", { model.projectBeingEdited = project }, { model.projectBeingEdited = nil }),
             ("manage projects", { model.isManagingProjects = true }, { model.isManagingProjects = false }),
-            ("archive", { model.archiveProjectID = project.id }, { model.archiveProjectID = nil }),
             ("search", { model.isSearching = true }, { model.isSearching = false }),
             ("new work item", { model.beginNewTask() }, { model.taskDraft = nil }),
             ("new project", { model.beginNewProject() }, { model.cancelNewProject() }),

@@ -1,11 +1,13 @@
 #if TEST_TOOLS
 import Foundation
 import OpenBoardCore
+import UserNotifications
 
 /// Sorting uses copies; reorder checks use a separate in-memory store.
 enum TaskPresentationChecks {
     static func run(model: AppModel) {
         guard var a = model.tasks.first else { return }
+        checkDueReminders(using: a)
         a.title = "Alpha"
         a.createdAt = 100
         a.priority = .low
@@ -36,6 +38,53 @@ enum TaskPresentationChecks {
         precondition(!DueFilter.week.matches(c))
         checkListMoves()
         print("ORDER sort ties, missing dates, due filters, and filtered/cross-lane drops passed")
+    }
+
+    private static func checkDueReminders(using sample: TaskItem) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Ljubljana")!
+        func atNine(month: Int, day: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2030, month: month, day: day, hour: 9))!
+        }
+        var task = sample
+        task.status = .todo
+        task.archivedAt = nil
+        task.dueDate = "2030-04-01"
+        let now = atNine(month: 3, day: 24)
+        func requests(_ task: TaskItem, offsets: Set<Int> = [0, 7], after date: Date? = nil) -> [UNNotificationRequest] {
+            DueReminders.requests(for: [task], project: "Project", offsets: offsets, now: date ?? now, calendar: calendar)
+        }
+        let planned = requests(task)
+        precondition(planned.count == 2 && Set(planned.map(\.identifier)).count == 2)
+        func dates(_ requests: [UNNotificationRequest]) -> [Date] {
+            requests.compactMap {
+                guard let trigger = $0.trigger as? UNCalendarNotificationTrigger, !trigger.repeats else { return nil }
+                return calendar.date(from: trigger.dateComponents)
+            }
+        }
+        precondition(dates(planned) == [atNine(month: 4, day: 1), atNine(month: 3, day: 25)])
+        precondition(dates(requests(task, offsets: [1, 2])) == [atNine(month: 3, day: 31), atNine(month: 3, day: 30)])
+        precondition(requests(task, after: atNine(month: 3, day: 25)).count == 1)
+        precondition(requests(task, offsets: []).isEmpty)
+        let unchanged = DueReminders.changes(pending: planned, desired: requests(task))
+        precondition(unchanged.add.isEmpty && unchanged.remove.isEmpty)
+        task.title = "Renamed task"
+        precondition(DueReminders.changes(pending: planned, desired: requests(task)).add.count == 2)
+        task.title = sample.title
+        task.dueDate = "2030-04-02"
+        let moved = DueReminders.changes(pending: planned, desired: requests(task, offsets: [0]))
+        precondition(moved.add.map(\.identifier) == [planned[0].identifier] && moved.remove == [planned[1].identifier])
+        task.status = .done
+        let other = UNNotificationRequest(identifier: "other-notification", content: UNMutableNotificationContent(), trigger: nil)
+        let completed = DueReminders.changes(pending: planned + [other], desired: requests(task))
+        precondition(completed.remove == planned.map(\.identifier) && completed.add.isEmpty)
+        task.status = .todo
+        task.archivedAt = 1
+        precondition(requests(task).isEmpty)
+        task.archivedAt = nil
+        task.dueDate = nil
+        precondition(requests(task).isEmpty)
+        print("REMINDERS two timings, local calendar dates across DST, changes, and completed or archived tasks passed")
     }
 
     private static func checkListMoves() {

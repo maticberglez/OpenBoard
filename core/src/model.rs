@@ -141,7 +141,7 @@ fn default_theme_intensity() -> i64 {
     DEFAULT_THEME_INTENSITY
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskKind {
     #[default]
@@ -149,6 +149,9 @@ pub enum TaskKind {
     Bug,
     Feature,
     Improvement,
+    Custom {
+        id: String,
+    },
 }
 
 /// A time box for a project, from `start_date` to `end_date` inclusive (both `YYYY-MM-DD`).
@@ -404,21 +407,13 @@ impl FromSql for Priority {
 }
 
 impl TaskKind {
-    pub(crate) fn display(self) -> &'static str {
-        match self {
-            Self::Task => "Task",
-            Self::Bug => "Bug",
-            Self::Feature => "Feature",
-            Self::Improvement => "Improvement",
-        }
-    }
-
-    pub(crate) fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Task => "task",
             Self::Bug => "bug",
             Self::Feature => "feature",
             Self::Improvement => "improvement",
+            Self::Custom { id } => id,
         }
     }
 
@@ -442,6 +437,9 @@ impl ToSql for TaskKind {
 impl FromSql for TaskKind {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
         let text = value.as_str()?;
+        if text.starts_with("custom:") {
+            return Ok(Self::Custom { id: text.into() });
+        }
         Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown task type '{text}'").into()))
     }
 }

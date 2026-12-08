@@ -55,6 +55,10 @@ struct SpaceTheme: Equatable {
         return colors.isEmpty ? [Palette.color(project.color)] : colors
     }
 
+    static func accent(of project: Project?) -> Color {
+        project.flatMap { colors(of: $0).first } ?? .gray
+    }
+
     /// The color scheme the sidebar uses for this theme; `nil` follows the system.
     var colorScheme: ColorScheme? {
         switch mode {
@@ -77,6 +81,25 @@ struct SpaceTheme: Equatable {
         mixed.intensity = intensity + (other.intensity - intensity) * t
         mixed.grain = grain + (other.grain - grain) * t
         return mixed
+    }
+}
+
+private struct ProjectTintKey: EnvironmentKey {
+    static let defaultValue = Color.gray
+}
+
+extension EnvironmentValues {
+    var projectTint: Color {
+        get { self[ProjectTintKey.self] }
+        set { self[ProjectTintKey.self] = newValue }
+    }
+}
+
+extension View {
+    func projectTint(_ color: Color) -> some View {
+        tint(color)
+            .accentColor(color)
+            .environment(\.projectTint, color)
     }
 }
 

@@ -12,64 +12,58 @@ struct ProjectSettingsView: View {
         _draft = State(initialValue: project)
     }
 
+    @ViewState private var showsTheme = false
+
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section {
-                    HStack(spacing: 12) {
-                        ProjectTile(icon: draft.icon, size: 40)
-                        VStack(alignment: .leading, spacing: 2) {
-                            TextField("Name", text: $draft.name)
-                                .labelsHidden()
-                                .textFieldStyle(.plain)
-                                .font(.title3.weight(.semibold))
-                        }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Edit Project").font(.headline)
+                Spacer()
+                Button("Edit Theme…", systemImage: "paintpalette") { showsTheme.toggle() }
+                    .glassButton()
+                    .appKitPopover(isPresented: $showsTheme, arrowEdge: .bottom) {
+                        ThemeEditor(project: draft, preview: { edited in
+                            draft.themeColors = edited.themeColors
+                            draft.themeMode = edited.themeMode
+                            draft.themeIntensity = edited.themeIntensity
+                            draft.themeGrain = edited.themeGrain
+                        })
                     }
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                ProjectTile(icon: draft.icon, size: 40)
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Name", text: $draft.name)
+                        .textFieldStyle(.plain)
+                        .font(.title3.weight(.semibold))
                     TextField("Description", text: $draft.notes, prompt: Text("What this project is for"), axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
                         .lineLimit(2...4)
                 }
-
-                Section("Icon") {
-                    IconPicker(icon: $draft.icon)
-                        .padding(-12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                Section {
-                    LabeledContent("Theme") {
-                        Button("Edit Theme…") {
-                            if model.updateProject(draft) {
-                                dismiss()
-                                model.editTheme(of: draft)
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("Opens beside the sidebar: colors, light or dark, intensity, and grain, shown live.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .formStyle(.grouped)
+            Divider()
+            IconPicker(icon: $draft.icon, fullWidth: true)
 
             HStack(spacing: 12) {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .glassButton()
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
                     if model.updateProject(draft) { dismiss() }
                 }
+                .glassButton(prominent: true)
                 .keyboardShortcut(.defaultAction)
             }
-            .padding(16)
         }
-        .frame(width: 520, height: 660)
+        .padding(20)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
     }
-
 }
 
 struct ProjectLabelsView: View {

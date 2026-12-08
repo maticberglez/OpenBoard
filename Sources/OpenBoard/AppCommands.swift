@@ -10,6 +10,15 @@ struct AppCommands: Commands {
         model?.selectedTask
     }
 
+    private var editableTask: TaskItem? {
+        guard let model, model.taskDraft == nil, model.renamingTaskID == nil, !model.isSearching else { return nil }
+        if let selectedTask { return selectedTask }
+        guard model.selectedProject != nil, model.projectTab == .workItems,
+              model.boardSelection.count == 1, let id = model.boardSelection.first
+        else { return nil }
+        return model.tasks.first { $0.id == id }
+    }
+
     private var hasProject: Bool {
         model?.selectedProject != nil
     }
@@ -52,7 +61,8 @@ struct AppCommands: Commands {
             Button("Export Project…") { withSpace { DataTransfer.exportProject($1, from: $0) } }
                 .keyboardShortcut("e", modifiers: [.command, .option])
                 .disabled(!hasSpace)
-            Button("Archived Work Items…") { withSpace { $0.archiveProjectID = $1.id } }
+            Button("Show Archived Work Items") { withSpace { $0.showArchive(in: $1) } }
+                .keyboardShortcut("a", modifiers: [.command, .option])
                 .disabled(!hasSpace)
             Button("Manage Projects…") { model?.isManagingProjects = true }
                 .keyboardShortcut("p", modifiers: [.command, .option])
@@ -61,7 +71,10 @@ struct AppCommands: Commands {
             Button("Archive Project") { withSpace { $0.archiveProject($1) } }
                 .keyboardShortcut("a", modifiers: [.command, .control])
                 .disabled(!hasSpace)
-            Button("Delete Project…") { withSpace { $0.projectPendingDeletion = $1 } }
+            Button("Trash…") { model?.showsTrash = true }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(model == nil)
+            Button("Move Project to Trash…") { withSpace { $0.projectPendingDeletion = $1 } }
                 .disabled(!hasSpace)
         }
 
@@ -74,7 +87,7 @@ struct AppCommands: Commands {
             Button("Export…") {
                 if let model { DataTransfer.exportFile(from: model) }
             }
-            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .keyboardShortcut(KeyboardShortcut("e", modifiers: [.command, .shift], localization: .custom))
             .disabled(model == nil)
         }
 
@@ -125,9 +138,14 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Task") {
-            Button("Open…") { if let model, let selectedTask { model.openInSheet(selectedTask) } }
-                .keyboardShortcut("o")
-                .disabled(selectedTask == nil)
+            Button("Edit Task…") { if let model, let editableTask { model.openInSheet(editableTask) } }
+                .keyboardShortcut(KeyboardShortcut("e", localization: .custom))
+                .disabled(editableTask == nil)
+            Button(model?.isTaskSheetExpanded == true ? "Restore Task View Size" : "Expand Task View") {
+                model?.toggleTaskSheetSize()
+            }
+            .keyboardShortcut("u", modifiers: [.command, .option])
+            .disabled(model?.taskSheetID == nil)
             Button("Rename") { if let model, let selectedTask { model.renamingTaskID = selectedTask.id } }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(selectedTask == nil)
@@ -148,7 +166,7 @@ struct AppCommands: Commands {
                 if let model, let selectedTask { model.archiveTask(selectedTask) }
             }
             .disabled(selectedTask == nil)
-            Button("Delete Task…") {
+            Button("Move Task to Trash…") {
                 guard let model else { return }
                 if let selectedTask { model.requestDelete(selectedTask) }
                 else { model.requestDeleteSelection() }

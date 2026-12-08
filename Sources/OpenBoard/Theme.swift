@@ -92,50 +92,25 @@ struct ProjectTile: View {
     }
 }
 
-extension TaskKind {
-    static let all: [TaskKind] = [.task, .feature, .improvement, .bug]
-
-    var title: String {
-        switch self {
-        case .task: "Task"
-        case .feature: "Feature"
-        case .improvement: "Improvement"
-        case .bug: "Bug"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .task: "checkmark.square"
-        case .feature: "sparkles"
-        case .improvement: "arrow.up.forward.square"
-        case .bug: "ant"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .task: .blue
-        case .feature: .indigo
-        case .improvement: .green
-        case .bug: .red
-        }
-    }
+struct TaskKindStyle {
+    let title: String
+    let symbol: String
+    let color: Color
 }
 
-/// The small tinted tile in front of a task id that shows the work item type.
+/// The small tinted tile in front of a task title.
 struct KindIcon: View {
-    let kind: TaskKind
+    let style: TaskKindStyle
     var size: CGFloat = 16
 
     var body: some View {
-        Image(systemName: kind.symbol)
+        Image(systemName: style.symbol)
             .font(.system(size: size * 0.62, weight: .semibold))
-            .foregroundStyle(kind.color)
+            .foregroundStyle(style.color)
             .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous).fill(kind.color.opacity(0.14)))
-            .help(kind.title)
-            .accessibilityLabel(kind.title)
+            .background(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous).fill(style.color.opacity(0.14)))
+            .help(style.title)
+            .accessibilityLabel(style.title)
     }
 }
 

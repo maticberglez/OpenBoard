@@ -17,6 +17,14 @@ pub struct TaskAttachment {
     pub created_at: i64,
 }
 
+#[derive(uniffi::Record)]
+pub struct PendingTaskImage {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct EmbeddedAttachment {
     #[serde(flatten)]
@@ -65,12 +73,23 @@ pub(crate) fn add(
     mime_type: &str,
     bytes: &[u8],
 ) -> Result<TaskAttachment, CoreError> {
+    add_with_id(connection, task_id, db::new_id(), name, mime_type, bytes)
+}
+
+pub(crate) fn add_with_id(
+    connection: &Connection,
+    task_id: &str,
+    id: String,
+    name: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<TaskAttachment, CoreError> {
     db::task(connection, task_id)?;
     let name = normalized_name(name)?;
     let mime_type = mime_type.trim().to_ascii_lowercase();
     validate_image(&mime_type, bytes)?;
     let attachment = TaskAttachment {
-        id: db::new_id(),
+        id,
         task_id: task_id.into(),
         name,
         mime_type,
@@ -214,6 +233,32 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn task_editor_saves_atomically_and_keeps_images_available_for_undo() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let original = task(&store);
+        let id = uuid::Uuid::new_v4().to_string();
+        let image =
+            || PendingTaskImage { id: id.clone(), name: "test.png".into(), mime_type: "image/png".into(), data: png() };
+        let mut edited = original.clone();
+        edited.title = "Autosaved title".into();
+        edited.notes = format!("![test](openboard-attachment://{id})");
+        edited.lane_id = "missing-lane".into();
+        assert!(store.save_task_edit(edited.clone(), original.clone(), vec![image()], false).is_err());
+        assert!(store.task_attachments(original.id.clone()).unwrap().is_empty());
+        assert_eq!(store.tasks(original.project_id.clone()).unwrap()[0].title, original.title);
+        edited.lane_id = original.lane_id.clone();
+        let mut saved = store.save_task_edit(edited.clone(), original.clone(), vec![image()], false).unwrap();
+        assert_eq!(saved.title, edited.title);
+        assert_eq!(store.attachment_data(id.clone()).unwrap(), png());
+        let expected = saved.clone();
+        saved.notes.clear();
+        let saved = store.save_task_edit(saved, expected, vec![], false).unwrap();
+        assert_eq!(store.attachment_data(id.clone()).unwrap(), png());
+        store.save_task_edit(saved.clone(), saved, vec![], true).unwrap();
+        assert!(store.attachment_data(id).is_err());
+    }
+
     fn task(store: &ProjectStore) -> crate::TaskItem {
         let project = store.create_project("Attachments".into()).unwrap();
         let lane = store.lanes(project.id).unwrap().remove(1);
@@ -302,9 +347,9 @@ mod tests {
         let task = task(&store);
         let added = store.add_task_attachment(task.id.clone(), "image.png".into(), "image/png".into(), png()).unwrap();
         let mut file: serde_json::Value = serde_json::from_str(&store.export_json().unwrap()).unwrap();
-        assert_eq!(file["version"], 9);
         file["version"] = 8.into();
         file.as_object_mut().unwrap().remove("attachments");
+        file.as_object_mut().unwrap().remove("task_types");
         store.import_json(file.to_string(), ImportMode::Merge).unwrap();
         assert_eq!(store.attachment_data(added.id.clone()).unwrap(), png());
         file["version"] = 9.into();
@@ -382,7 +427,14 @@ mod tests {
         };
         {
             let connection = Connection::open(&path).unwrap();
-            connection.execute_batch("DROP TABLE task_attachment; PRAGMA user_version = 8;").unwrap();
+            connection
+                .execute_batch(
+                    "DROP TABLE task_type; DROP TABLE task_attachment;
+                     DROP INDEX project_in_trash; DROP INDEX task_in_trash;
+                     ALTER TABLE project DROP COLUMN trashed_at; ALTER TABLE task DROP COLUMN trashed_at;
+                     PRAGMA user_version = 8;",
+                )
+                .unwrap();
         }
         let store = ProjectStore::open(path.to_string_lossy().into()).unwrap();
         assert_eq!(store.tasks(task.project_id.clone()).unwrap(), std::slice::from_ref(&task));

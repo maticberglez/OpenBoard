@@ -10,14 +10,16 @@ use crate::model::{
     Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
     normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
+use crate::task_type::{self, TaskType};
+use crate::trash::{self, TrashKind, TrashTimestamp};
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks, version 9 embedded image attachments.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks, version 9 embedded image attachments, version 10 custom task types, and version 11 removable built-in types, and version 12 Trash.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 9;
+const VERSION: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ImportMode {
@@ -54,6 +56,10 @@ struct ExportFile {
     history: Vec<TaskChange>,
     #[serde(default)]
     attachments: Vec<EmbeddedAttachment>,
+    #[serde(default)]
+    task_types: Vec<TaskType>,
+    #[serde(default)]
+    trash: Vec<TrashTimestamp>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -67,6 +73,8 @@ pub(crate) fn export_project(connection: &Connection, project_id: &str) -> Resul
 }
 
 fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String, CoreError> {
+    let snapshot = connection.unchecked_transaction()?;
+    let connection = &snapshot;
     let keep = |id: &str| only.is_none_or(|only| only == id);
     let tasks: Vec<TaskItem> = db::all_tasks(connection)?.into_iter().filter(|task| keep(&task.project_id)).collect();
     let task_ids: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
@@ -74,11 +82,22 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         .into_iter()
         .filter(|change| task_ids.contains(change.task_id.as_str()))
         .collect();
+    let task_types = task_type::list(connection)?
+        .into_iter()
+        .enumerate()
+        .filter(|(index, kind)| {
+            only.is_none()
+                || *index == 0
+                || !kind.id.starts_with("custom:")
+                || tasks.iter().any(|task| task.kind.as_str() == kind.id)
+        })
+        .map(|(_, kind)| kind)
+        .collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
         exported_at: db::now_millis(),
-        projects: db::projects(connection, true)?.into_iter().filter(|p| keep(&p.id)).collect(),
+        projects: db::read_projects(connection, true, true)?.into_iter().filter(|p| keep(&p.id)).collect(),
         lanes: db::all_lanes(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         labels: db::all_labels(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         cycles: db::cycles(connection, only)?,
@@ -87,6 +106,8 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         pins: db::pins(connection, only)?,
         attachments: attachment::export(connection, only)?,
         history,
+        task_types,
+        trash: trash::timestamps(connection, only)?,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -100,7 +121,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     if mode == ImportMode::Replace {
         transaction.execute_batch(
             "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
-             DELETE FROM lane; DELETE FROM project;",
+             DELETE FROM lane; DELETE FROM project; DELETE FROM task_type;",
         )?;
     }
     for (index, project) in file.projects.iter().enumerate() {
@@ -121,6 +142,15 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             ..project.clone()
         };
         db::upsert_project(&transaction, &placed)?;
+    }
+    if file.version < 11 {
+        // Older files had implicit built-in types. On a merge, only restore ones the file uses.
+        task_type::seed_built_ins(&transaction, |id| {
+            mode == ImportMode::Replace || file.tasks.iter().any(|task| task.kind.as_str() == id)
+        })?;
+    }
+    for kind in &file.task_types {
+        task_type::save(&transaction, kind.clone()).map_err(as_import_error)?;
     }
     for lane in &file.lanes {
         if !db::project_exists(&transaction, &lane.project_id)? {
@@ -218,6 +248,27 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::upsert_pin(&transaction, pin)?;
         }
     }
+    if file.version >= 12 {
+        for project in &file.projects {
+            trash::set_timestamp(&transaction, TrashKind::Project, &project.id, None)?;
+        }
+        for task in &file.tasks {
+            trash::set_timestamp(&transaction, TrashKind::Task, &task.id, None)?;
+        }
+        let mut seen = HashSet::new();
+        let projects: HashSet<_> = file.projects.iter().map(|project| project.id.as_str()).collect();
+        let tasks: HashSet<_> = file.tasks.iter().map(|task| task.id.as_str()).collect();
+        for stamp in &file.trash {
+            let ids = match stamp.kind {
+                TrashKind::Project => &projects,
+                TrashKind::Task => &tasks,
+            };
+            if stamp.at <= 0 || !ids.contains(stamp.id.as_str()) || !seen.insert((stamp.kind, &stamp.id)) {
+                return Err(CoreError::import("Invalid Trash entry."));
+            }
+            trash::set_timestamp(&transaction, stamp.kind, &stamp.id, Some(stamp.at))?;
+        }
+    }
     transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
@@ -230,6 +281,7 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(
             task.title
         )));
     }
+    task_type::name(connection, &task.kind).map_err(as_import_error)?;
     let lane = lane_for(connection, task)?;
     let in_project = |project_id: &str| project_id == task.project_id;
     let cycle_id =
@@ -320,6 +372,21 @@ fn validate(file: &ExportFile) -> Result<(), CoreError> {
     }
     if file.version < 9 && !file.attachments.is_empty() {
         return Err(CoreError::import("Embedded attachments require export format version 9."));
+    }
+    if file.version < 10
+        && (!file.task_types.is_empty()
+            || file.tasks.iter().any(|task| matches!(task.kind, crate::TaskKind::Custom { .. })))
+    {
+        return Err(CoreError::import("Custom task types require export format version 10."));
+    }
+    if file.version >= 11 && file.task_types.is_empty() {
+        return Err(CoreError::import("The export needs at least one task type."));
+    }
+    let mut type_ids = HashSet::new();
+    for kind in &file.task_types {
+        if !type_ids.insert(kind.id.as_str()) {
+            return Err(CoreError::import(format!("Task type id {} appears twice.", kind.id)));
+        }
     }
     let mut attachment_ids = HashSet::new();
     for embedded in &file.attachments {

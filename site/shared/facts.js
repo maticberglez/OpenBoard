@@ -6,9 +6,9 @@ window.FACTS = {
   name: "OpenBoard",
   version: "0.1.0",
   macos: "macOS 15 or later",
-  // Measured on a MacBook Air (M1, 16 GB): the installed app, the agent command inside it included.
-  appSize: "3.8 MB",
-  // Idle, a minute after launch with sample data: CPU from process time, memory from `footprint`.
+  // The installed release, including the agent command.
+  appSize: "4.8 MB",
+  // Measured on a MacBook Air (M1, 16 GB), a minute after launch with sample data.
   idleCpu: "0.03%",
   idleRam: "45 MB",
   accounts: "0",

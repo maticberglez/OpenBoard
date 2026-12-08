@@ -3,7 +3,6 @@ import SwiftUI
 
 enum SettingKey {
     static let appearance = "appearance"
-    static let accent = "accent"
     static let appIcon = "appIcon"
     static let appIconLook = "appIconLook"
     static let density = "cardDensity"
@@ -14,9 +13,11 @@ enum SettingKey {
     static let showBacklogColumn = "showBacklogColumn"
     static let workLayout = "workLayout"
     static let doneWindow = "doneWindow"
+    static let doneArchiveDelay = "doneArchiveDelay"
     static let launchPage = "launchPage"
     static let lastProjectID = "lastProjectID"
     static let newTaskPosition = "newTaskPosition"
+    static let trashRetention = "trashRetention"
     static let automaticBackups = "automaticBackups"
     static let lastBackupAt = "lastBackupAt"
     static let settingsTab = "settingsTab"
@@ -31,11 +32,12 @@ enum SettingKey {
     static let pageFrameWidth = "pageFrameWidth"
     static let pageCornerRadius = "pageCornerRadius"
     static let pageFrameInFullScreen = "pageFrameInFullScreen"
+    static let firstDueReminder = "firstDueReminder"
+    static let secondDueReminder = "secondDueReminder"
 
     static func registerDefaults(in defaults: UserDefaults) {
         defaults.register(defaults: [
             appearance: AppAppearance.system.rawValue,
-            accent: AccentChoice.blue.rawValue,
             appIcon: AppIconStyle.standard.rawValue,
             appIconLook: AppIconLook.light.rawValue,
             density: CardDensity.comfortable.rawValue,
@@ -46,9 +48,11 @@ enum SettingKey {
             showBacklogColumn: true,
             workLayout: WorkLayout.kanban.rawValue,
             doneWindow: DoneWindow.month.rawValue,
+            doneArchiveDelay: DoneArchiveDelay.threeDays.rawValue,
             launchPage: LaunchPage.lastProject.rawValue,
             newTaskPosition: NewTaskPosition.bottom.rawValue,
             automaticBackups: true,
+            trashRetention: TrashRetention.never.rawValue,
             swipeBetweenProjects: true,
             themeTint: ThemeTint.window.rawValue,
             sidebarShowsPlanning: true,
@@ -101,32 +105,6 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-enum AccentChoice: String, CaseIterable, Identifiable {
-    case system, indigo, blue, purple, pink, red, orange, green, teal, graphite
-
-    var id: Self { self }
-
-    var title: String {
-        rawValue.prefix(1).uppercased() + rawValue.dropFirst()
-    }
-
-    /// `nil` follows the accent color chosen in System Settings.
-    var color: Color? {
-        switch self {
-        case .system: nil
-        case .indigo: .indigo
-        case .blue: .blue
-        case .purple: .purple
-        case .pink: .pink
-        case .red: .red
-        case .orange: .orange
-        case .green: .green
-        case .teal: .teal
-        case .graphite: .gray
-        }
-    }
-}
-
 enum CardDensity: String, CaseIterable, Identifiable {
     case comfortable, compact
 
@@ -169,6 +147,30 @@ enum DoneWindow: String, CaseIterable, Identifiable {
         case .all: nil
         }
         return days.map { Int64((Date.now.timeIntervalSince1970 - $0 * 86_400) * 1000) }
+    }
+}
+
+enum DoneArchiveDelay: Int, CaseIterable, Identifiable {
+    case never = 0
+    case oneDay = 1
+    case threeDays = 3
+    case oneWeek = 7
+    case twoWeeks = 14
+    case thirtyDays = 30
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .never: "Never"
+        case .oneDay: "After 1 day"
+        default: "After \(rawValue) days"
+        }
+    }
+
+    var cutoffMillis: Int64? {
+        guard self != .never else { return nil }
+        return Int64((Date.now.timeIntervalSince1970 - Double(rawValue) * 86_400) * 1000)
     }
 }
 
@@ -255,14 +257,12 @@ enum NewTaskPosition: String, CaseIterable, Identifiable {
     }
 }
 
-/// Applies the chosen accent and light or dark mode to a window's content.
+/// Applies the chosen light or dark mode to a window's content.
 struct Themed: ViewModifier {
-    @AppStorage(SettingKey.accent) private var accent: AccentChoice = .blue
     @AppStorage(SettingKey.appearance) private var appearance: AppAppearance = .system
 
     func body(content: Content) -> some View {
         content
-            .tint(accent.color)
             .preferredColorScheme(appearance.colorScheme)
             .onChange(of: appearance, initial: true) { NSApp.appearance = appearance.nsAppearance }
     }

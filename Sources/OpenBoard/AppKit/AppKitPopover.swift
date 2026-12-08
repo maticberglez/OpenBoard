@@ -13,6 +13,7 @@ extension View {
 }
 
 private struct PopoverAnchor<Content: View>: NSViewRepresentable {
+    @Environment(\.projectTint) private var projectTint
     @Binding var isPresented: Bool
     let edge: Edge
     let animates: Bool
@@ -43,7 +44,7 @@ private struct PopoverAnchor<Content: View>: NSViewRepresentable {
 
     /// The popover's content with what the main window's content gets from the app.
     private var root: AnyView {
-        AnyView(content().modifier(Themed()).defaultAppStorage(Launch.defaults))
+        AnyView(content().projectTint(projectTint).modifier(Themed()).defaultAppStorage(Launch.defaults))
     }
 }
 

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-    case general, appearance, sidebar, board, layout, data, icon
+    case general, appearance, sidebar, board, layout, taskTypes, notifications, data, icon
 
     var title: String {
         switch self {
@@ -11,6 +11,8 @@ enum SettingsTab: String, CaseIterable {
         case .sidebar: "Sidebar"
         case .board: "Cards"
         case .layout: "Layout"
+        case .taskTypes: "Task Types"
+        case .notifications: "Notifications"
         case .data: "Data & Backups"
         case .icon: "App Icon"
         }
@@ -23,6 +25,8 @@ enum SettingsTab: String, CaseIterable {
         case .sidebar: "sidebar.left"
         case .board: "rectangle.on.rectangle"
         case .layout: "rectangle.split.3x1"
+        case .taskTypes: "square.grid.2x2"
+        case .notifications: "bell"
         case .data: "externaldrive"
         case .icon: "app.dashed"
         }
@@ -54,7 +58,9 @@ struct SettingsView: View {
                     case .appearance: AppearanceSettings()
                     case .sidebar: SidebarSettings()
                     case .board: BoardSettings()
-                    case .layout: LayoutSettings()
+                    case .layout: LayoutSettings(model: model)
+                    case .taskTypes: if let model { TaskTypeSettings(model: model) }
+                    case .notifications: DueReminderSettings(reminders: model?.dueReminders)
                     case .data: DataSettings(model: model)
                     case .icon: IconSettings()
                     }
@@ -63,6 +69,23 @@ struct SettingsView: View {
             }
         }
         .frame(width: 720, height: 560)
+        .background(SettingsTitleBar())
+    }
+}
+
+private struct SettingsTitleBar: NSViewRepresentable {
+    func makeNSView(context: Context) -> TitleBarView { TitleBarView() }
+
+    func updateNSView(_ view: TitleBarView, context: Context) {}
+
+    final class TitleBarView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.titlebarAppearsTransparent = false
+            window.styleMask.remove(.fullSizeContentView)
+            window.toolbarStyle = .expanded
+        }
     }
 }
 
@@ -108,7 +131,6 @@ private struct SidebarSettings: View {
 
 private struct AppearanceSettings: View {
     @AppStorage(SettingKey.appearance) private var appearance: AppAppearance = .system
-    @AppStorage(SettingKey.accent) private var accent: AccentChoice = .blue
 
     var body: some View {
         Form {
@@ -116,31 +138,6 @@ private struct AppearanceSettings: View {
                 ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            LabeledContent("Accent color") {
-                HStack(spacing: 8) {
-                    ForEach(AccentChoice.allCases) { choice in
-                        Button {
-                            accent = choice
-                        } label: {
-                            Circle()
-                                .fill(choice.color.map { AnyShapeStyle($0.gradient) } ?? AnyShapeStyle(.tint))
-                                .overlay {
-                                    if choice == .system {
-                                        Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1).padding(5)
-                                    }
-                                }
-                                .frame(width: 18, height: 18)
-                                .overlay {
-                                    if accent == choice {
-                                        Circle().strokeBorder(.primary.opacity(0.8), lineWidth: 2).padding(-3)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .help(choice == .system ? "Use the system accent color" : choice.title)
-                    }
-                }
-            }
             PageFrameSection()
         }
         .formStyle(.grouped)
@@ -301,6 +298,8 @@ private struct BoardSettings: View {
 }
 
 private struct LayoutSettings: View {
+    let model: AppModel?
+    @AppStorage(SettingKey.doneArchiveDelay) private var doneArchiveDelay: DoneArchiveDelay = .threeDays
     @AppStorage(SettingKey.workLayout) private var layout: WorkLayout = .kanban
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
@@ -323,10 +322,14 @@ private struct LayoutSettings: View {
                 Picker("Show completed tasks", selection: $doneWindow) {
                     ForEach(DoneWindow.allCases) { Text($0.title).tag($0) }
                 }
+                Picker("Automatically archive", selection: $doneArchiveDelay) {
+                    ForEach(DoneArchiveDelay.allCases) { Text($0.title).tag($0) }
+                }
+                .onChange(of: doneArchiveDelay) { model?.archiveCompletedTasksIfDue() }
             } header: {
                 Text("Completed tasks")
             } footer: {
-                Text("Older finished tasks remain saved and exported. This only changes their visibility in Done lanes.")
+                Text("Archive time starts when a task enters Done. View the archive below Done on the board or at the bottom of the list.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -336,6 +339,7 @@ private struct LayoutSettings: View {
 
 private struct DataSettings: View {
     let model: AppModel?
+    @AppStorage(SettingKey.trashRetention) private var trashRetention = TrashRetention.never
     @AppStorage(SettingKey.automaticBackups) private var automaticBackups = true
     @AppStorage(SettingKey.lastBackupAt) private var lastBackupAt: Double = 0
 
@@ -356,6 +360,16 @@ private struct DataSettings: View {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.storePath)])
                         }
                     }
+                }
+                Section {
+                    Picker("Permanently delete items from Trash", selection: $trashRetention) {
+                        ForEach(TrashRetention.allCases, id: \.self) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .onChange(of: trashRetention) { model.purgeExpiredTrash() }
+                } header: {
+                    Text("Trash")
                 }
                 Section {
                     Toggle("Back up automatically every day", isOn: $automaticBackups)

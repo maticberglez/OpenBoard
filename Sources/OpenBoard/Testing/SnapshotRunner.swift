@@ -28,6 +28,31 @@ enum SnapshotRunner {
 
         try? await Task.sleep(for: .milliseconds(300))
         logLights(window, "at launch")
+        if ProcessInfo.processInfo.environment["APP_SNAPSHOT_REMINDERS"] == "1" {
+            model.defaults.set(DueReminderTiming.oneDay.rawValue, forKey: SettingKey.firstDueReminder)
+            model.defaults.set(DueReminderTiming.dueDate.rawValue, forKey: SettingKey.secondDueReminder)
+            await captureSettings(model: model, window: window, output: output, tabs: [.notifications])
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["APP_SNAPSHOT_TASK_TYPES"] == "1" {
+            guard let project = model.projects.first else { preconditionFailure("Missing sample project") }
+            model.destination = .project(project.id)
+            let type = TaskType(id: "", name: "Research", symbol: "book", color: "#9E49DC")
+            precondition(model.saveTaskType(type) != nil)
+            guard var task = firstInProgressTask(in: model),
+                  let created = model.taskTypes.first(where: { $0.name == type.name })
+            else { preconditionFailure("Missing sample task or custom type") }
+            task.kind = .custom(id: created.id)
+            precondition(model.save(task))
+            for (mode, appearance) in modes {
+                setAppearance(appearance, model: model)
+                try? await Task.sleep(for: .milliseconds(500))
+                capture(window, to: output.appending(path: "custom-type-board-\(mode).png"))
+            }
+            await captureSettings(model: model, window: window, output: output, tabs: [.taskTypes])
+            log("SNAPSHOT task type checks passed")
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["APP_SNAPSHOT_EDITOR_ONLY"] == "1" {
             await checkReturnCreates(model: model, window: window)
             await captureLivePreview(model: model, window: window, output: output)
@@ -99,6 +124,24 @@ enum SnapshotRunner {
             } name: { "project-settings-\($0)" }
         }
 
+        if let task = model.tasks.first {
+            model.deleteTask(task)
+            await captureSheets(model: model, window: window, output: output) {
+                model.showsTrash = true
+            } dismiss: {
+                model.showsTrash = false
+            } name: { "trash-\($0)" }
+            if let item = model.trashItems().first(where: { $0.id == task.id }) {
+                model.restoreTrashItem(item)
+            }
+        }
+
+        await captureSettings(model: model, window: window, output: output, tabs: SettingsTab.allCases)
+        log("SNAPSHOT done \(output.path)")
+        exit(0)
+    }
+
+    private static func captureSettings(model: AppModel, window: NSWindow, output: URL, tabs: [SettingsTab]) async {
         let settingsItem = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
         if let settingsItem, let action = settingsItem.action {
             NSApp.sendAction(action, to: settingsItem.target, from: settingsItem)
@@ -107,7 +150,7 @@ enum SnapshotRunner {
         if let settings = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.canBecomeKey }) {
             for (mode, appearance) in modes {
                 setAppearance(appearance, model: model)
-                for tab in SettingsTab.allCases {
+                for tab in tabs {
                     model.defaults.set(tab.rawValue, forKey: SettingKey.settingsTab)
                     try? await Task.sleep(for: .milliseconds(600))
                     capture(settings, to: output.appending(path: "settings-\(tab.rawValue)-\(mode).png"))
@@ -116,8 +159,6 @@ enum SnapshotRunner {
         } else {
             log("SNAPSHOT no settings window")
         }
-        log("SNAPSHOT done \(output.path)")
-        exit(0)
     }
 
     /// Follow the same path as Settings so SwiftUI and AppKit change appearance together.
@@ -200,8 +241,11 @@ enum SnapshotRunner {
         model.projectTab = .workItems
         model.selectedTaskID = task.id
         try? await Task.sleep(for: .milliseconds(900))
+        func views<T: NSView>(of type: T.Type, in view: NSView) -> [T] {
+            (view as? T).map { [$0] } ?? view.subviews.flatMap { views(of: type, in: $0) }
+        }
         func editors(in view: NSView) -> [MarkdownTextView] {
-            (view as? MarkdownTextView).map { [$0] } ?? view.subviews.flatMap(editors(in:))
+            views(of: MarkdownTextView.self, in: view)
         }
         // The panel's notes: the editor holding the task's notes.
         guard let content = window.attachedSheet?.contentView ?? window.contentView,
@@ -286,19 +330,100 @@ enum SnapshotRunner {
         slashCoordinator.view = slashView
         content.addSubview(slashView)
         editorWindow.makeFirstResponder(slashView)
+        slashView.isRichText = false
+        let shortcuts: [(key: String, code: UInt16, trait: NSFontDescriptor.SymbolicTraits, partial: String)] = [
+            ("b", 11, .bold, "ori**ginal**"),
+            ("i", 34, .italic, "ori<em>ginal</em>"),
+        ]
+        for shortcut in shortcuts {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+                                               timestamp: 0, windowNumber: editorWindow.windowNumber, context: nil,
+                                               characters: shortcut.key, charactersIgnoringModifiers: shortcut.key,
+                                               isARepeat: false, keyCode: shortcut.code)
+            else { preconditionFailure("Missing Markdown shortcut event") }
+            for line in ["original", shortcut.partial] {
+                let below = "\nincl. VAT: 89.99€"
+                slashView.string = line + below
+                slashCoordinator.restyle()
+                slashView.setSelectedRange(NSRange(location: 0, length: line.utf16.count))
+                precondition(slashView.performKeyEquivalent(with: event))
+                let selection = slashView.selectedRange()
+                let selected = (slashView.string as NSString).substring(with: selection)
+                precondition(selected == "original", "Unexpected formatting selection: \(selected)")
+                precondition(slashView.string.hasSuffix(below))
+                slashView.textStorage?.enumerateAttribute(.font, in: selection) { value, _, _ in
+                    precondition((value as? NSFont)?.fontDescriptor.symbolicTraits.contains(shortcut.trait) == true)
+                }
+                if shortcut.key == "b", line == shortcut.partial {
+                    for (mode, appearance) in modes {
+                        setAppearance(appearance, model: model)
+                        try? await Task.sleep(for: .milliseconds(350))
+                        capture(editorWindow, to: output.appending(path: "notes-bold-selection-\(mode).png"))
+                    }
+                    setAppearance(.aqua, model: model)
+                }
+                precondition(slashView.performKeyEquivalent(with: event))
+                precondition(slashView.string == "original" + below)
+                precondition(slashView.selectedRange() == NSRange(location: 0, length: 8))
+            }
+        }
+        slashView.string = "***original***"
+        slashCoordinator.restyle()
+        slashView.setSelectedRange(NSRange(location: 4, length: 3))
+        let bold = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+                                    timestamp: 0, windowNumber: editorWindow.windowNumber, context: nil,
+                                    characters: "b", charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11)!
+        precondition(slashView.performKeyEquivalent(with: bold))
+        let partialSelection = slashView.selectedRange()
+        precondition((slashView.string as NSString).substring(with: partialSelection) == "rig")
+        let expectedTraits: [(String, NSFontDescriptor.SymbolicTraits)] = [
+            ("rig", .italic), ("inal", [.bold, .italic]),
+        ]
+        for (text, expected) in expectedTraits {
+            let location = (slashView.string as NSString).range(of: text).location
+            let font = slashView.textStorage?.attribute(.font, at: location, effectiveRange: nil) as? NSFont
+            precondition(font?.fontDescriptor.symbolicTraits.intersection([.bold, .italic]) == expected)
+        }
+        log("MARKDOWN bold and italic toggle mixed selections and keep the same word selected")
         slashView.string = "/h2"
         slashView.setSelectedRange(NSRange(location: 3, length: 0))
         slashCoordinator.restyle()
         slashView.updateBlockMenu()
         let menuOpened = slashView.blockMenuShownForTesting
         precondition(menus.item?.kind == .blocks)
-        if let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: editorWindow.windowNumber,
-                                       context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
-            slashView.keyDown(with: enter)
-        }
+        guard let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: editorWindow.windowNumber,
+                                           context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+        else { preconditionFailure("Missing Return event for Markdown commands") }
+        slashView.keyDown(with: enter)
         log("MARKDOWN slash menu opened \(menuOpened), /h2 + Return inserted heading \(slashView.string == "## ")")
         precondition(menuOpened && slashView.string == "## ")
+        slashView.string = "/checkbox"
+        slashView.setSelectedRange(NSRange(location: slashView.string.utf16.count, length: 0))
+        slashCoordinator.restyle()
+        slashView.updateBlockMenu()
+        slashView.keyDown(with: enter)
+        precondition(slashView.string == "- [ ] ")
+        let nextToCircle = NSRange(location: 5, length: 0)
+        let caret = slashCoordinator.textView(slashView, willChangeSelectionFromCharacterRange: slashView.selectedRange(),
+                                              toCharacterRange: nextToCircle)
+        precondition(caret.location == 6)
+        slashView.setSelectedRange(caret)
+        let textClipboard = NSPasteboard.withUniqueName()
+        textClipboard.clearContents()
+        precondition(textClipboard.setString("update images for the size chart", forType: .string))
+        precondition(slashView.readSelection(from: textClipboard, type: .string))
+        textClipboard.releaseGlobally()
+        precondition(slashView.string == "- [ ] update images for the size chart")
+        for marker in ["- [ ] ", "- [ ]", "- [x]"] {
+            slashView.string = marker + "update images for the size chart"
+            slashCoordinator.restyle()
+            precondition(slashStorage.attribute(.markdownChecklist, at: 0, effectiveRange: nil) as? Bool == marker.contains("x"))
+            for index in 1..<5 {
+                precondition(slashStorage.attribute(.markdownHidden, at: index, effectiveRange: nil) != nil)
+            }
+        }
+        log("MARKDOWN /checkbox keeps its circle after adjacent paste, including saved items without a space")
         slashView.string = "> "
         slashView.setSelectedRange(NSRange(location: 2, length: 0))
         slashView.deleteBackward(nil)
@@ -327,14 +452,15 @@ enum SnapshotRunner {
               let attachment = model.addTaskAttachment(data: data, name: "Preview.tiff", mimeType: "image/tiff", taskID: task.id)
         else { preconditionFailure("Could not save sample attachment") }
         var imageTask = task
-        imageTask.notes = "![Preview](openboard-attachment://\(attachment.id))\n\n" + task.notes
+        imageTask.notes = "Section text\n---\nSection text\n\n![Preview](openboard-attachment://\(attachment.id))\n\n" + task.notes
         precondition(model.save(imageTask))
         try? await Task.sleep(for: .milliseconds(500))
-        func imagePreview(in view: NSView) -> ImageZoomOverlay? {
-            (view as? ImageZoomOverlay) ?? view.subviews.lazy.compactMap(imagePreview(in:)).first
+        func imagePreviewWindow() -> NSWindow? {
+            editorWindow.childWindows?.first { $0.contentView is ImageZoomOverlay }
         }
         for editing in [false, true] {
             if editing {
+                setAppearance(.darkAqua, model: model)
                 model.openInSheet(imageTask)
                 try? await Task.sleep(for: .milliseconds(500))
             }
@@ -342,20 +468,58 @@ enum SnapshotRunner {
             else { preconditionFailure("Image editor missing from task sheet") }
             editor.displayIfNeeded()
             precondition(editor.imagePreviewCountForTesting == 1)
+            precondition(editor.insertionPointColor == NSColor(SpaceTheme.accent(of: project)))
+            capture(editorWindow, to: output.appending(path: editing ? "notes-divider-edit-dark.png" : "notes-divider-preview-light.png"))
             editor.doubleClickImageForTesting()
             try? await Task.sleep(for: .milliseconds(400))
-            guard let preview = imagePreview(in: content) else {
-                preconditionFailure("Double click did not show the preview in the task sheet")
+            guard let previewWindow = imagePreviewWindow(), let preview = previewWindow.contentView as? ImageZoomOverlay else {
+                preconditionFailure("Double click did not open the window-sized preview")
             }
-            capture(editorWindow, to: output.appending(path: "notes-image-\(editing ? "edit" : "read").png"))
+            precondition(previewWindow.frame == window.frame)
+            capture(previewWindow, to: output.appending(path: "notes-image-\(editing ? "edit" : "read").png"))
             preview.checkMagnificationForTesting()
             try? await Task.sleep(for: .milliseconds(280))
-            precondition(imagePreview(in: content) == nil)
+            precondition(imagePreviewWindow() == nil)
+            if editing {
+                let clipboard = NSPasteboard.withUniqueName()
+                defer { clipboard.releaseGlobally() }
+                clipboard.clearContents()
+                precondition(clipboard.setData(data, forType: .tiff))
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+                precondition(editor.pasteImageForTesting(from: clipboard), "Clipboard image was refused")
+                precondition(editor.string.contains("![Pasted image](openboard-attachment://"), "Clipboard image missing from notes")
+                guard let title = views(of: PlainTextField.Field.self, in: content).first,
+                      let submit = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                    timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: editorWindow.windowNumber, context: nil,
+                                                    characters: "\r", charactersIgnoringModifiers: "\r",
+                                                    isARepeat: false, keyCode: 36)
+                else { preconditionFailure("Missing edit title field") }
+                editorWindow.makeFirstResponder(title)
+                editorWindow.sendEvent(submit)
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let saved = try? model.store.taskAttachments(taskId: task.id),
+                      let pasted = saved.first(where: { $0.name.hasPrefix("Pasted image.") }) else {
+                    preconditionFailure("Clipboard image failed to persist")
+                }
+                precondition(model.attachmentData(id: pasted.id) == data)
+                log("MARKDOWN clipboard image inserted and persisted")
+            }
         }
         model.taskDraft = nil
         precondition(model.save(task))
         try? await Task.sleep(for: .milliseconds(350))
         log("MARKDOWN image double-click and magnification passed in read-only and edit")
+        model.openInSheet(task)
+        try? await Task.sleep(for: .milliseconds(500))
+        guard let toolbarEditor = editors(in: content).first(where: { $0.isEditable }) else {
+            preconditionFailure("Missing editor for formatting toolbar checks")
+        }
+        await checkInlineToolbar(toolbarEditor, window: editorWindow, output: output)
+        model.taskDraft = nil
+        precondition(model.save(task))
+        setAppearance(.aqua, model: model)
+        try? await Task.sleep(for: .milliseconds(350))
         if let escape = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: editorWindow.windowNumber, context: nil, characters: "\u{1b}",
@@ -367,6 +531,102 @@ enum SnapshotRunner {
         precondition(closed)
     }
 
+    private static func checkInlineToolbar(_ editor: MarkdownTextView, window: NSWindow, output: URL) async {
+        let word = "Remaining: 14.37€"
+        let next = "\n\nThey will contact me via email."
+        let bold = "<strong>\(word)</strong>"
+        let green = NoteTextColor.green.openingTag
+        let fixture = bold + next
+
+        func select(_ text: String, includesOpeningMarker: Bool = true) async {
+            window.makeFirstResponder(editor)
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            try? await Task.sleep(for: .milliseconds(200))
+            let range = (text as NSString).range(of: word)
+            editor.setSelectedRange(includesOpeningMarker ? NSRange(location: 0, length: NSMaxRange(range)) : range)
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+
+        func click(_ offset: CGFloat) async {
+            guard let frame = editor.menuPresentation?.item?.frame, let content = window.contentView else {
+                preconditionFailure("The formatting toolbar is missing")
+            }
+            let point = content.convert(NSPoint(x: frame.minX + offset, y: frame.midY), to: nil)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                NSApp.postEvent(event, atStart: false)
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+
+        func selectedAttributes() -> [NSAttributedString.Key: Any] {
+            let range = editor.selectedRange()
+            let selected = (editor.string as NSString).substring(with: range)
+            precondition(selected == word, "Formatting moved the selection to \(selected)")
+            precondition(editor.string.hasSuffix(next))
+            let attributes = editor.textStorage!.attributes(at: range.location, effectiveRange: nil)
+            let font = attributes[.font] as? NSFont
+            precondition(font?.fontDescriptor.symbolicTraits.contains(.bold) == true, "Existing bold was lost")
+            return attributes
+        }
+
+        for (index, ink) in NoteTextColor.allCases.enumerated() {
+            await select(fixture)
+            await click(279)
+            await click(82.5 + CGFloat(index) * 31)
+            precondition(selectedAttributes()[.foregroundColor] as? NSColor == ink.color, "Could not apply \(ink.title)")
+            if ink == .green { capture(window, to: output.appending(path: "notes-color-selection-dark.png")) }
+        }
+        await select(green + bold + NoteTextColor.closingTag + next)
+        await click(279)
+        await click(51.5)
+        precondition(selectedAttributes()[.foregroundColor] as? NSColor == .labelColor)
+        precondition(editor.string == fixture)
+        await select("<strong>\(green)Before \(word) after</span></strong>" + next, includesOpeningMarker: false)
+        await click(279)
+        await click(82.5)
+        precondition(selectedAttributes()[.foregroundColor] as? NSColor == .systemRed)
+        for side in ["Before", "after"] {
+            let index = (editor.string as NSString).range(of: side).location
+            precondition(editor.textStorage?.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor == .systemGreen)
+        }
+
+        let formats: [(NSAttributedString.Key, Int)] = [
+            (.underlineStyle, 1), (.strikethroughStyle, 1), (.markdownInlineCode, 1), (.baselineOffset, -3), (.baselineOffset, 4),
+        ]
+        for (index, format) in formats.enumerated() {
+            await select(fixture)
+            let button = 83.5 + CGFloat(index) * 31
+            await click(button)
+            precondition(selectedAttributes()[format.0] as? Int == format.1, "Could not apply \(format.0.rawValue)")
+            if format.0 == .markdownInlineCode {
+                await click(21.5)
+                let selection = editor.selectedRange()
+                let font = editor.textStorage?.attribute(.font, at: selection.location, effectiveRange: nil) as? NSFont
+                precondition((editor.string as NSString).substring(with: selection) == word)
+                precondition(font?.isFixedPitch == true && font?.fontDescriptor.symbolicTraits.contains(.bold) == false)
+                await click(21.5)
+                _ = selectedAttributes()
+            }
+            await click(button)
+            _ = selectedAttributes()
+            precondition(editor.string == fixture, "Could not remove \(format.0.rawValue)")
+        }
+
+        await select(fixture)
+        await click(248)
+        guard let input = window.firstResponder as? NSTextView, input.isFieldEditor
+        else { preconditionFailure("Missing link URL field") }
+        input.insertText("https://example.com", replacementRange: input.selectedRange())
+        input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try? await Task.sleep(for: .milliseconds(200))
+        precondition(selectedAttributes()[.markdownLink] as? String == "https://example.com")
+
+        log("MARKDOWN toolbar colors, other inline styles, and link preserve a bold selection")
+    }
+
     /// Opens a work item in the large sheet, adds to its title, and saves with Return. Logs an `EDIT`
     /// line and saves `edit-work-item-light/dark.png`.
     private static func checkOpenInSheet(model: AppModel, window: NSWindow, output: URL) async {
@@ -375,11 +635,103 @@ enum SnapshotRunner {
         else { return }
         model.destination = .project(project.id)
         model.projectTab = .workItems
+        let previousLayout = model.defaults.choice(SettingKey.workLayout, default: WorkLayout.kanban)
+        func editFromTaskMenu() {
+            guard let menu = NSApp.mainMenu?.items.first(where: { $0.title == "Task" })?.submenu else {
+                preconditionFailure("Missing Task menu")
+            }
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
+            // AppKit sometimes routes a synthetic shortcut to Export. Check the key equivalent and
+            // invoke the exact menu item here. Physical shortcut dispatch is checked in the UI.
+            guard let item = menu.items.first(where: { $0.title == "Edit Task…" }),
+                  item.keyEquivalent == "e", item.keyEquivalentModifierMask == .command,
+                  item.isEnabled, let action = item.action
+            else { preconditionFailure("Missing enabled Edit Task command with ⌘E") }
+            precondition(NSApp.sendAction(action, to: item.target, from: item))
+        }
+        func checkTransition(_ name: String) async {
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            try? await Task.sleep(for: .milliseconds(130))
+            guard let sheet = window.attachedSheet, let content = sheet.contentView else {
+                preconditionFailure("Missing task sheet during \(name)")
+            }
+            func editors(in view: NSView) -> [MarkdownTextView] {
+                (view as? MarkdownTextView).map { [$0] } ?? view.subviews.flatMap(editors(in:))
+            }
+            let mounted = Set(editors(in: content).map(\.isEditable))
+            precondition(mounted == [true, false], "Both modes must remain mounted during \(name)")
+            capture(sheet, to: output.appending(path: "task-transition-\(name).png"))
+        }
+        func checkExpandedSize(_ mode: String) async {
+            guard let sheet = window.attachedSheet else { preconditionFailure("Missing task sheet") }
+            let standard = sheet.frame.size
+            let parent = window.frame.size
+            let target = CGSize(width: floor(parent.width * 0.9), height: floor(parent.height * 0.9))
+            let trailing: CGFloat = mode == "preview" ? 84 : 48
+            let point = NSPoint(x: sheet.frame.width - trailing, y: sheet.frame.height - 48)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                                                    timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: sheet.windowNumber, context: nil,
+                                                    eventNumber: 0, clickCount: 1, pressure: 1)
+                else { preconditionFailure("Could not click the task resize button") }
+                NSApp.postEvent(event, atStart: false)
+            }
+            try? await Task.sleep(for: .milliseconds(130))
+            precondition(model.isTaskSheetExpanded, "The \(mode) expand button did not respond")
+            let midway = sheet.frame.size
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let growing = target.width > standard.width + 2 ? (standard.width, midway.width, target.width)
+                    : (standard.height, midway.height, target.height)
+                precondition(growing.0 < growing.1 && growing.1 < growing.2, "Task sheet did not resize smoothly: \(growing)")
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            let settled = sheet.frame.size
+            precondition(abs(settled.width - target.width) <= 1 && abs(settled.height - target.height) <= 1,
+                         "Task sheet ended at \(settled), expected \(target)")
+            precondition(window.attachedSheet === sheet)
+            let appearance = sheet.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+            capture(sheet, to: output.appending(path: "task-expanded-\(mode)-\(appearance == .darkAqua ? "dark" : "light").png"))
+            log("TASKSIZE \(mode) standard \(standard), midway \(midway), expanded \(settled)")
+        }
+        for (layout, appearance) in [(WorkLayout.kanban, NSAppearance.Name.aqua), (.list, .darkAqua)] {
+            model.defaults.set(layout.rawValue, forKey: SettingKey.workLayout)
+            setAppearance(appearance, model: model)
+            model.selectTaskOnBoard(task, extending: false, visibleOrder: [])
+            try? await Task.sleep(for: .milliseconds(500))
+            editFromTaskMenu()
+            try? await Task.sleep(for: .milliseconds(600))
+            guard model.taskDraft?.editingTaskID == task.id, model.selectedTaskID == nil,
+                  let editor = window.attachedSheet
+            else { preconditionFailure("⌘E did not open the editor directly from \(layout.rawValue)") }
+            capture(editor, to: output.appending(path: "edit-from-\(layout.rawValue)-\(appearance == .aqua ? "light" : "dark").png"))
+            if let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: editor.windowNumber, context: nil,
+                                             characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                             isARepeat: false, keyCode: 53) {
+                editor.sendEvent(escape)
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+            precondition(model.taskDraft == nil && model.boardSelection == [task.id])
+            log("EDIT ⌘E opened directly from \(layout.rawValue) and Escape returned to the selection")
+        }
+        model.defaults.set(previousLayout.rawValue, forKey: SettingKey.workLayout)
+        setAppearance(.aqua, model: model)
+        model.clearTaskSelection()
         model.selectedTaskID = task.id
         try? await Task.sleep(for: .milliseconds(500))
-        press("o", [.command])
-        try? await Task.sleep(for: .milliseconds(900))
-        guard let sheet = window.attachedSheet else {
+        let standardSize = window.attachedSheet?.frame.size
+        await checkExpandedSize("preview")
+        press("u", [.command, .option], keyCode: 32)
+        try? await Task.sleep(for: .milliseconds(500))
+        precondition(window.attachedSheet?.frame.size == standardSize)
+        editFromTaskMenu()
+        await checkTransition("into-edit")
+        try? await Task.sleep(for: .milliseconds(500))
+        precondition(model.taskDraft?.editingTaskID == task.id)
+        guard var sheet = window.attachedSheet else {
             log("EDIT no sheet")
             return
         }
@@ -388,6 +740,7 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .milliseconds(500))
             capture(sheet, to: output.appending(path: "edit-work-item-\(mode).png"))
         }
+        await checkExpandedSize("edit")
         setAppearance(.aqua, model: model)
         func key(_ characters: String, code: UInt16 = 0) {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -399,20 +752,42 @@ enum SnapshotRunner {
             }
         }
         key("\u{1b}", code: 53)
+        await checkTransition("into-read")
         try? await Task.sleep(for: .milliseconds(500))
         let returnedToTask = model.taskDraft == nil && model.selectedTaskID == task.id && window.attachedSheet === sheet
         log("EDIT Escape returns to task preview \(returnedToTask)")
         precondition(returnedToTask)
-        press("o", [.command])
+        // The text field has gone away, so the preview must handle Escape without a focused control.
+        sheet.makeFirstResponder(nil)
+        guard let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: sheet.windowNumber, context: nil,
+                                           characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                           isARepeat: false, keyCode: 53)
+        else { preconditionFailure("Missing Escape event for the read-only preview") }
+        NSApp.postEvent(escape, atStart: false)
+        try? await Task.sleep(for: .milliseconds(500))
+        precondition(model.selectedTaskID == nil && window.attachedSheet == nil)
+        log("EDIT second Escape closes the preview and returns to the board")
+        model.selectedTaskID = task.id
+        try? await Task.sleep(for: .milliseconds(500))
+        guard let reopened = window.attachedSheet else { preconditionFailure("Could not reopen the task preview") }
+        precondition(reopened.frame.size == standardSize && !model.isTaskSheetExpanded)
+        sheet = reopened
+        editFromTaskMenu()
         try? await Task.sleep(for: .milliseconds(500))
 
         // The title is focused with its text selected: move to the end, then type.
         key(String(UnicodeScalar(NSDownArrowFunctionKey)!), code: 125)
         for character in " now" { key(String(character)) }
+        try? await Task.sleep(for: .milliseconds(900))
+        precondition(model.taskDraft?.editingTaskID == task.id)
+        precondition(model.tasks.first { $0.id == task.id }?.title == task.title + " now")
+        log("EDIT autosaved the title with the editor still open")
         key("\r", code: 36)
         try? await Task.sleep(for: .milliseconds(900))
         let saved = model.tasks.first { $0.id == task.id }?.title ?? ""
-        log("EDIT ⌘O, typed, Return -> title '\(saved)', sheet open \(window.attachedSheet != nil)")
+        log("EDIT ⌘E, typed, Return -> title '\(saved)', sheet open \(window.attachedSheet != nil)")
         precondition(saved == task.title + " now" && model.taskDraft == nil && model.selectedTaskID == task.id && window.attachedSheet === sheet)
         model.selectedTaskID = nil
         try? await Task.sleep(for: .milliseconds(400))
@@ -687,22 +1062,50 @@ enum SnapshotRunner {
         log("AGENT cli exit \(process.terminationStatus) -> app shows it: \(shown.map { "\(model.identifier(of: $0)) \($0.status)" } ?? "no")")
         guard let shown else { return }
 
-        // Archive it, see it in the archive sheet, then restore it.
+        var fixture = shown
+        fixture.notes = "Archived notes stay readable.\n\n- [ ] Read-only checklist"
+        precondition(model.save(fixture))
+
+        // Archive it, reveal it inline, then restore it.
         model.selectedTaskID = shown.id
         try? await Task.sleep(for: .milliseconds(300))
         if let task = model.selectedTask { model.archiveTask(task) }
         try? await Task.sleep(for: .milliseconds(500))
-        let archived = model.archivedTasks(forProject: project.id).contains { $0.id == shown.id }
-        log("ARCHIVE menu -> off the board \(!model.tasks.contains { $0.id == shown.id }), in archive \(archived)")
-        model.archiveProjectID = project.id
-        try? await Task.sleep(for: .milliseconds(800))
-        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }), let sheet = window.attachedSheet {
-            capture(sheet, to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["APP_SNAPSHOT"] ?? "/tmp")
-                .appending(path: "archived-items-light.png"))
-        } else {
-            log("SNAPSHOT no archive sheet")
+        guard let archived = model.archivedTasks(forProject: project.id).first(where: { $0.id == shown.id }) else {
+            preconditionFailure("Missing archived test task")
         }
-        model.archiveProjectID = nil
+        log("ARCHIVE menu -> off the board \(!model.tasks.contains { $0.id == shown.id }), in archive true")
+        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+            let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["APP_SNAPSHOT"] ?? "/tmp")
+            for layout in [WorkLayout.list, .kanban] {
+                model.defaults.set(layout.rawValue, forKey: SettingKey.workLayout)
+                for (mode, appearance) in modes.reversed() {
+                    setAppearance(appearance, model: model)
+                    model.showArchive(in: project)
+                    try? await Task.sleep(for: .milliseconds(800))
+                    precondition(window.attachedSheet == nil, "The archive should open inline")
+                    capture(window, to: output.appending(path: "archived-items-\(layout.rawValue)-\(mode).png"))
+                    if layout == .kanban {
+                        model.openArchivedTask(archived)
+                        model.reloadTasks()
+                        try? await Task.sleep(for: .milliseconds(700))
+                        guard let sheet = window.attachedSheet,
+                              let notes = StressRunner.editors(in: sheet.contentView).first
+                        else { preconditionFailure("Missing archived task preview or notes") }
+                        precondition(notes.string.contains("Archived notes stay readable."))
+                        precondition(!notes.isEditable && notes.onChecklistToggle == nil)
+                        precondition(model.selectedTask == nil && model.previewedTask?.id == shown.id)
+                        capture(sheet, to: output.appending(path: "archived-task-preview-\(mode).png"))
+                        model.selectedTaskID = nil
+                        try? await Task.sleep(for: .milliseconds(400))
+                        precondition(model.archiveRequest?.projectID == project.id)
+                        precondition(model.archivedTasks(forProject: project.id).contains { $0.id == shown.id })
+                    }
+                }
+            }
+        }
+        log("ARCHIVE read-only notes open without restoring the task")
+        model.archiveRequest = nil
         try? await Task.sleep(for: .milliseconds(400))
         model.restoreTask(shown)
         log("ARCHIVE restore -> back on the board \(model.tasks.contains { $0.id == shown.id })")

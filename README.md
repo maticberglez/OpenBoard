@@ -20,10 +20,10 @@ JSON whenever you like.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
-| 3.8 MB | 0.03% | 45 MB | 0 |
+| 4.8 MB | 0.03% | 45 MB | 0 |
 
-Measured on a MacBook Air (M1, 16 GB) with sample data: the installed app (agent command included),
-then CPU and memory a minute after launch with the window open.
+The installed release includes the agent command. Idle CPU and memory were measured on a MacBook Air
+(M1, 16 GB) with sample data a minute after launch with the window open.
 
 ## Features
 

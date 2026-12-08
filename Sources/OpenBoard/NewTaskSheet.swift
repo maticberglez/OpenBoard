@@ -2,19 +2,25 @@ import OpenBoardCore
 import SwiftUI
 
 /// The work item sheet: title, description, and a row of property pickers. It creates a new work item,
-/// or edits one opened from the task panel (Save and Cancel instead of Create).
+/// or edits an existing work item with automatic saving.
 struct NewTaskSheet: View {
     static let editPadding: CGFloat = 34
 
     let model: AppModel
+    let compact: Bool
     @ViewState private var draft: TaskDraft
+    @ViewState private var savedDraft: TaskDraft
+    @ViewState private var confirmsUnsavedChanges = false
+    @ViewState private var saveError: String?
     @ViewState private var createsMore = false
     @ViewState private var titleFocus = UUID()
     private func dismiss() { model.taskDraft = nil }
 
-    init(model: AppModel, draft: TaskDraft) {
+    init(model: AppModel, draft: TaskDraft, compact: Bool) {
         self.model = model
+        self.compact = compact
         _draft = State(initialValue: draft)
+        _savedDraft = State(initialValue: draft)
     }
 
     private var lanes: [Lane] { model.lanes(forProject: draft.projectID) }
@@ -26,6 +32,10 @@ struct NewTaskSheet: View {
     }
 
     private var isEditing: Bool { draft.editingTaskID != nil }
+    private var hasUnsavedChanges: Bool { draft != savedDraft }
+    private var autosaveDraft: TaskDraft? {
+        isEditing && hasUnsavedChanges && canCreate && !confirmsUnsavedChanges ? draft : nil
+    }
 
     private var heading: String {
         guard draft.editingTaskID != nil else { return "New work item" }
@@ -33,26 +43,28 @@ struct NewTaskSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             // The work item goes on the board you're on; its project shows here, not as a choice.
             HStack(spacing: 6) {
                 if let project = model.project(withID: draft.projectID) {
-                    ProjectTile(icon: project.icon, size: 18)
-                    Text(project.name).foregroundStyle(.secondary)
+                    TaskProjectLabel(project: project)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
-                Text(heading)
+                Text(heading).font(.headline)
+                if isEditing {
+                    Spacer()
+                    TaskSheetSizeButton(model: model)
+                }
             }
-            .font(.headline)
             // Return in the title creates the work item; the description takes new lines.
             PlainTextField(
                 placeholder: "Task title", text: $draft.title,
                 font: .systemFont(ofSize: 28, weight: .semibold), wraps: true,
                 focusesOnAppear: true, focusRequest: titleFocus,
                 onSubmit: finish,
-                onCancel: { dismiss() }
+                onCancel: requestClose
             )
             .frame(minHeight: 36, alignment: .topLeading)
 
@@ -63,9 +75,7 @@ struct NewTaskSheet: View {
                                 icon: { id in
                                     AnyView(StatusIcon(status: lanes.first { $0.id == id }?.status ?? .backlog))
                                 })
-                BoardChoiceMenu(title: draft.kind.title, symbol: draft.kind.symbol, selection: $draft.kind,
-                                options: TaskKind.all.map { ($0, $0.title, $0.symbol) },
-                                icon: { AnyView(KindIcon(kind: $0)) })
+                TaskTypeMenu(model: model, selection: $draft.kind)
                 BoardChoiceMenu(title: draft.priority == .noPriority ? "Priority" : draft.priority.title,
                                 symbol: draft.priority.symbol, selection: $draft.priority,
                                 options: Priority.all.map { ($0, $0.title, $0.symbol) },
@@ -77,7 +87,8 @@ struct NewTaskSheet: View {
                                     options: [(nil, "No module", "minus")] +
                                         modules.map { (Optional($0.id), $0.name, "shippingbox") })
                 }
-                PropertyMenu(title: labelSummary, colors: labels.filter { draft.labelIDs.contains($0.id) }.map { Palette.color($0.color) }) {
+                PropertyMenu(title: labelSummary, colors: labels.filter { draft.labelIDs.contains($0.id) }.map { Palette.color($0.color) },
+                             count: labels.count) { dismiss in
                     ForEach(labels, id: \.id) { label in
                         Toggle(isOn: Binding(
                             get: { draft.labelIDs.contains(label.id) },
@@ -86,7 +97,7 @@ struct NewTaskSheet: View {
                     }
                     if let project = model.project(withID: draft.projectID) {
                         if !labels.isEmpty { Divider() }
-                        CreateLabelMenuItem(model: model, project: project) { draft.labelIDs.insert($0.id) }
+                        CreateLabelMenuItem(model: model, project: project, beforePresent: dismiss) { draft.labelIDs.insert($0.id) }
                             .glassButton()
                     }
                 }
@@ -101,7 +112,7 @@ struct NewTaskSheet: View {
                     Spacer()
                 }
                 MarkdownEditor(
-                    text: $draft.notes, placeholder: "Write, or press / for commands", onEscape: { dismiss() },
+                    text: $draft.notes, placeholder: "Write, or press / for commands", onEscape: requestClose,
                     attachmentData: { id in
                         if let pending = draft.pendingAttachments.first(where: { $0.id == id }) { return pending.data }
                         return model.attachmentData(id: id)
@@ -109,35 +120,38 @@ struct NewTaskSheet: View {
                     onDropImage: { data, name, mimeType in
                         let id = UUID().uuidString
                         draft.pendingAttachments.append(PendingTaskAttachment(id: id, name: name, mimeType: mimeType, data: data))
-                        return "openboard-pending://\(id)"
-                    },
-                    checklistColor: NSColor(model.project(withID: draft.projectID).flatMap { SpaceTheme.colors(of: $0).first } ?? .gray)
+                        return isEditing ? "openboard-attachment://\(id)" : "openboard-pending://\(id)"
+                    }
                 )
-                    .frame(minHeight: isEditing ? 200 : 290, maxHeight: isEditing ? .infinity : 490, alignment: .topLeading)
+                    .frame(minHeight: isEditing ? (compact ? 36 : 200) : 290,
+                           maxHeight: isEditing ? .infinity : 490, alignment: .topLeading)
                     .clipped()
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             Divider()
             HStack(spacing: 12) {
-                if !isEditing {
+                if isEditing {
+                    Text(saveStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
                     Toggle("Create more", isOn: $createsMore)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                 }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(isEditing ? "Close" : "Cancel", role: .cancel, action: requestClose)
                     .keyboardShortcut(.cancelAction)
                     .glassButton()
-                Button(isEditing ? "Save" : "Create", action: finish)
+                Button(isEditing ? "Done" : "Create", action: finish)
                     .keyboardShortcut(.return, modifiers: .command)
                     .glassButton(prominent: true)
                     .disabled(!canCreate)
-                    .help(isEditing ? "Save (⌘↩)" : "Create (⌘↩)")
+                    .help(isEditing ? "Save and close (⌘↩)" : "Create (⌘↩)")
             }
         }
         .foregroundStyle(Color(nsColor: .labelColor))
-        .padding(isEditing ? Self.editPadding : 24)
-        .frame(width: 820)
+        .padding(compact ? 16 : isEditing ? Self.editPadding : 24)
         .overlay {
             if isEditing {
                 RoundedRectangle(cornerRadius: 13)
@@ -146,8 +160,26 @@ struct NewTaskSheet: View {
                     .allowsHitTesting(false)
             }
         }
-        .onExitCommand { dismiss() }
-
+        .interactiveDismissDisabled(isEditing)
+        .onExitCommand(perform: requestClose)
+        .task(id: autosaveDraft) {
+            guard let pending = autosaveDraft else { return }
+            do { try await Task.sleep(for: .milliseconds(500)) }
+            catch { return }
+            guard !Task.isCancelled, autosaveDraft == pending, model.taskDraft?.id == pending.id else { return }
+            saveEdits(closing: false)
+        }
+        .alert("Unsaved Changes", isPresented: $confirmsUnsavedChanges) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard Unsaved Changes", role: .destructive) { dismiss() }
+            if canCreate { Button("Save and Close", action: finish) }
+        } message: {
+            if let saveError {
+                Text(saveError)
+            } else {
+                Text("Changes that were already saved will be kept.")
+            }
+        }
     }
 
     private var labelSummary: String {
@@ -159,11 +191,37 @@ struct NewTaskSheet: View {
         }
     }
 
+    private var saveStatus: String {
+        if !canCreate { return "Enter a title to save" }
+        if let saveError { return saveError }
+        return hasUnsavedChanges ? "Saving…" : "Saved"
+    }
+
+    private func requestClose() {
+        if isEditing && hasUnsavedChanges { confirmsUnsavedChanges = true }
+        else { dismiss() }
+    }
+
+    @discardableResult
+    private func saveEdits(closing: Bool) -> Bool {
+        guard model.apply(draft, since: savedDraft, pruneAttachments: closing) else {
+            saveError = model.errorMessage
+            model.errorMessage = nil
+            return false
+        }
+        // Keep uncommitted images available if Undo restores their links before the editor closes.
+        let notes = draft.notes
+        draft.pendingAttachments.removeAll { notes.contains("openboard-attachment://\($0.id)") }
+        savedDraft = draft
+        saveError = nil
+        return true
+    }
+
     /// Return in the title and ⌘↩: create the new work item, or save the one being edited.
     private func finish() {
         guard canCreate else { return }
         if isEditing {
-            if model.apply(draft) {
+            if saveEdits(closing: true) {
                 model.selectedTaskID = draft.editingTaskID
                 dismiss()
             }
@@ -185,7 +243,8 @@ struct NewTaskSheet: View {
 private struct PropertyMenu<Content: View>: View {
     let title: String
     let colors: [Color]
-    @ViewBuilder let content: Content
+    let count: Int
+    @ViewBuilder let content: (_ dismiss: @escaping () -> Void) -> Content
     @ViewState private var isPresented = false
 
     var body: some View {
@@ -208,18 +267,15 @@ private struct PropertyMenu<Content: View>: View {
             .font(.body)
             .controlSize(.regular)
             .appKitPopover(isPresented: $isPresented, arrowEdge: .bottom) {
-                ViewThatFits(in: .vertical) {
-                    choices.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { choices }
-                        .frame(height: 205)
-                }
-                .frame(width: 220)
-                .frame(maxHeight: 205, alignment: .top)
+                // A fixed proposal keeps AppKit from re-entering the hosting view's size negotiation.
+                ScrollView { choices }
+                    .frame(width: 220, height: min(212, 54 + CGFloat(count) * 29))
+                    .scrollDisabled(count <= 5)
             }
     }
 
     private var choices: some View {
-        VStack(alignment: .leading, spacing: 8) { content }
+        VStack(alignment: .leading, spacing: 8) { content { isPresented = false } }
             .labelStyle(BoardFilterLabelStyle())
             .font(.body)
             .frame(maxWidth: .infinity, alignment: .leading)
