@@ -117,3 +117,5 @@ Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 [MIT](LICENSE)
+
+<!-- Temporary diff for the Codex code review smoke test. -->
