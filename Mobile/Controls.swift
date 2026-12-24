@@ -1,6 +1,8 @@
 import SwiftUI
 
 extension Font {
+    static var phoneTitle: Font { .system(.title, weight: .bold) }
+
     static var phoneBody: Font {
         #if os(iOS)
         .body

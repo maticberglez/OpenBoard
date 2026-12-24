@@ -27,7 +27,7 @@ enum MainTab: String {
 }
 
 enum Panel: Identifiable {
-    case general, sidebar, search, types, archive, trash, overview, settings, newProject
+    case general, sidebar, search, types, archive, overview, settings, newProject
     case task(TaskItem), create(Lane), labels, modules, lanes
 
     var id: String {
@@ -166,7 +166,6 @@ final class MobileBoard: ObservableObject {
     @Published var types: [TaskType] = []
     @Published var pins: [Pin] = []
     @Published var archived: [TaskItem] = []
-    @Published var trash: [TrashItem] = []
     @Published var tab: MainTab = .board
     @Published var searchQuery = "" {
         didSet { if searchQuery != oldValue { refreshSearch() } }
@@ -275,9 +274,9 @@ final class MobileBoard: ObservableObject {
             try (store.projects(includeArchived: false), store.lanes(projectId: next.id),
                  store.tasks(projectId: next.id), store.labels(projectId: next.id),
                  store.modules(projectId: next.id), store.taskTypes(), store.pins(projectId: next.id),
-                 store.archivedTasks(projectId: next.id), store.trashedItems())
+                 store.archivedTasks(projectId: next.id))
         }) else { return }
-        (projects, lanes, tasks, labels, modules, types, pins, archived, trash) = data
+        (projects, lanes, tasks, labels, modules, types, pins, archived) = data
         project = projects.first { $0.id == next.id }
         options = restoredOptions(next.id)
         defaults.set(next.id, forKey: "mobileSpace")

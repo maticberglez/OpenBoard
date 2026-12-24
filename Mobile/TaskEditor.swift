@@ -101,7 +101,7 @@ struct TaskEditor: View {
                 }
             } else {
                 titleInput
-                    .font(.title2.bold()).padding().tile()
+                    .font(.phoneTitle).padding().tile()
                     .focused($titleFocused).submitLabel(.next)
                     .onSubmit { session.focus() }
                     .onChange(of: title) { old, new in

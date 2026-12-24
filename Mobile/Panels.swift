@@ -14,7 +14,6 @@ struct PanelView: View {
     @AppStorage("mobileAppearance") private var appearance = "System"
 
     @AppStorage("showCardDetails") private var showDetails = true
-    @FocusState private var searching: Bool
 
     var body: some View {
         switch panel {
@@ -36,6 +35,7 @@ struct PanelView: View {
                 link("General settings", "gearshape", .general)
                     .padding(.horizontal, 16).padding(.top, 4)
             }
+        case .search: TaskSearch()
         default: scrollingContent
         }
     }
@@ -62,7 +62,7 @@ struct PanelView: View {
             case .create(let lane): TaskEditor(original: nil, lane: lane.id, defaults: board.options)
             default:
                 HStack {
-                    Text(title).font(.title2.bold())
+                    Text(title).font(.phoneTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Tool("Close", "xmark") { board.panel = nil }
                 }.padding(.horizontal, 16)
@@ -89,7 +89,6 @@ struct PanelView: View {
         case .general: "General settings"
         case .search: "Search"
         case .archive: "Archived tasks"
-        case .trash: "Trash"
         case .overview: "Overview"
         case .settings: "Space settings"
         case .newProject: "New space"
@@ -106,50 +105,32 @@ struct PanelView: View {
         switch panel {
         case .task, .create: EmptyView()
         case .general:
-            VStack(spacing: 16) {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-                }.pickerStyle(.menu)
-                Divider()
-                Toggle("Show task details on cards", isOn: $showDetails).toggleStyle(.switch)
-            }.padding().tile()
+            Text("Appearance").font(.phoneBody.bold())
+            VStack(spacing: 0) {
+                ForEach(["System", "Light", "Dark"], id: \.self) { mode in
+                    if mode != "System" { Divider().padding(.leading, 50) }
+                    Button { appearance = mode } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: mode == "System" ? "circle.lefthalf.filled" : mode == "Light" ? "sun.max" : "moon")
+                                .frame(width: 24)
+                            Text(mode)
+                            Spacer()
+                            if appearance == mode { Image(systemName: "checkmark").fontWeight(.semibold) }
+                        }.padding(.horizontal, 14).frame(minHeight: 52).contentShape(Rectangle())
+                    }.accessibilityAddTraits(appearance == mode ? .isSelected : [])
+                }
+            }.tile()
+            Text("Board").font(.phoneBody.bold()).padding(.top, 12)
+            HStack(spacing: 12) {
+                Image(systemName: "rectangle.stack").frame(width: 24)
+                Text("Card details")
+                Spacer()
+                Toggle("Show task details on cards", isOn: $showDetails).labelsHidden().toggleStyle(.switch)
+            }.padding(.horizontal, 14).frame(minHeight: 56).tile()
         case .sidebar: sidebar
         case .newProject, .settings: spaceForm
         case .overview: EmptyView()
-        case .search:
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search all spaces", text: $board.searchQuery)
-                    .textFieldStyle(.plain).focused($searching).submitLabel(.search)
-                    .onAppear { searching = true }
-                if !board.searchQuery.isEmpty {
-                    Button { board.searchQuery = "" } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Clear search")
-                }
-            }.padding(.horizontal, 12).frame(minHeight: 48).tile()
-            if !board.searchQuery.isEmpty && board.searchResults.isEmpty {
-                ContentUnavailableView.search(text: board.searchQuery)
-            }
-            ForEach(board.searchResults, id: \.id) { item in
-                Button {
-                    if let space = board.projects.first(where: { $0.id == item.projectId }) {
-                        searching = false
-                        board.select(space)
-                        board.panel = .task(item)
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        StatusIcon(status: item.status)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).multilineTextAlignment(.leading)
-                            Text(board.projects.first { $0.id == item.projectId }?.name ?? "")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                    }.padding(.vertical, 8).contentShape(Rectangle())
-                }
-            }
+        case .search: EmptyView()
         case .archive:
             if board.archived.isEmpty { ContentUnavailableView("No archived tasks", systemImage: "archivebox") }
             ForEach(board.archived, id: \.id) { item in
@@ -159,34 +140,29 @@ struct PanelView: View {
                     Button("Restore", systemImage: "arrow.uturn.backward") { board.change { _ = try $0.restoreTask(id: item.id) } }
                 }.padding().tile()
             }
-        case .trash:
-            if board.trash.isEmpty { ContentUnavailableView("Trash is empty", systemImage: "trash") }
-            ForEach(board.trash, id: \.id) { item in
-                HStack {
-                    Text(item.title)
-                    Spacer()
-                    Button("Restore", systemImage: "arrow.uturn.backward") { board.change { try $0.restoreFromTrash(kind: item.kind, id: item.id) } }
-                }.padding().tile()
-            }
         case .types:
-            ForEach(board.types, id: \.id) { type in
-                HStack { KindIcon(style: type.style); Text(type.name) }.padding(6)
-            }
-            colors
-            Picker("Icon", selection: $symbol) {
-                ForEach(board.read { $0.taskTypeSymbols() } ?? [], id: \.self) { name in
-                    Label(name, systemImage: name).tag(name)
+            VStack(spacing: 0) {
+                ForEach(board.types, id: \.id) { type in
+                    if type.id != board.types.first?.id { Divider().padding(.leading, 60) }
+                    HStack(spacing: 12) {
+                        KindIcon(style: type.style, size: 36)
+                        Text(type.name).fontWeight(.medium)
+                        Spacer()
+                    }.padding(.horizontal, 12).frame(minHeight: 56)
                 }
-            }
+            }.tile()
+            Text("Add task type").font(.phoneBody.bold()).padding(.top, 10)
             addField("New type") { store, _ in
                 _ = try store.saveTaskType(item: TaskType(id: "", name: input, symbol: symbol, color: color))
             }
+            colors
+            iconPicker
         case .labels:
             labelList
-            colors
             addField("New label") { store, space in
                 _ = try store.createLabel(projectId: space.id, name: input, color: color)
             }
+            colors
         case .modules:
             moduleList
             addField("New module") { store, space in
@@ -251,7 +227,6 @@ struct PanelView: View {
             link("Modules", "shippingbox", .modules)
             link("Labels", "tag", .labels)
             link("Task types", "checkmark.square", .types)
-            link("Trash", "trash", .trash)
             if !board.pins.isEmpty {
                 caption("Pinned")
                 ForEach(board.pins, id: \.id) { pin in
@@ -271,7 +246,7 @@ struct PanelView: View {
 
     private var projectList: some View {
         ForEach(board.projects, id: \.id) { space in
-            Button { board.select(space); board.showBoard() } label: {
+            Button { board.select(space) } label: {
                 HStack {
                     ProjectTile(icon: space.icon, size: 30)
                     Text(space.name)
@@ -295,7 +270,11 @@ struct PanelView: View {
             board.options.module = module.id
             board.showBoard()
         } label: {
-            Label(module.name, systemImage: "shippingbox").frame(minHeight: 44)
+            HStack {
+                Label(module.name, systemImage: "shippingbox")
+                Spacer()
+                Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
         }.contextMenu {
             if board.pins.contains(where: { $0.itemId == module.id }) {
                 Button("Unpin") { board.change { try $0.unpinItem(kind: .module, itemId: module.id) } }
@@ -317,28 +296,58 @@ struct PanelView: View {
                 board.showBoard()
             } label: {
                 HStack {
-                    LabelPill(label: label)
-                }.frame(minHeight: 44)
+                    LabelPill(label: label).fixedSize()
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+                }.frame(minHeight: 44).contentShape(Rectangle())
             }
         }
     }
 
     private func addField(_ name: String, action: @escaping (ProjectStore, Project) throws -> Void) -> some View {
-        HStack {
-            TextField(name, text: $input).textFieldStyle(.plain)
-            Tool(name, "plus") {
-                if let project = board.project, board.change({ try action($0, project) }) { input = "" }
+        let empty = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        func submit() {
+            guard !empty, let project = board.project else { return }
+            if board.change({ try action($0, project) }) { input = "" }
+        }
+        return HStack(spacing: 10) {
+            if case .types = panel {
+                KindIcon(style: TaskType(id: "", name: input, symbol: symbol, color: color).style, size: 34)
+            } else if case .labels = panel {
+                Circle().fill(Palette.color(color)).frame(width: 12, height: 12)
             }
-        }.padding(.horizontal).tile()
+            TextField(name, text: $input).textFieldStyle(.plain).submitLabel(.done).onSubmit(submit)
+            Button(action: submit) {
+                Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                    .frame(width: 34, height: 34).phoneGlass(Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.disabled(empty).accessibilityLabel(name)
+        }.padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6).tile()
+    }
+
+    @ViewBuilder private var iconPicker: some View {
+        Text("Icon").font(.phoneBody.bold())
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
+            ForEach(board.read { $0.taskTypeSymbols() } ?? [], id: \.self) { name in
+                Button { symbol = name } label: {
+                    Image(systemName: name).font(.system(size: 20, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .background(Palette.color(color).opacity(name == symbol ? 0.19 : 0), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay { if name == symbol { RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.color(color), lineWidth: 2) } }
+                        .contentShape(Rectangle())
+                }.accessibilityAddTraits(name == symbol ? .isSelected : [])
+            }
+        }.padding(8).tile()
     }
 
     private var colors: some View {
-        FlowLayout(spacing: 9) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 2) {
             ForEach(Palette.tokens, id: \.self) { token in
                 Button { color = token } label: {
-                    Circle().fill(Palette.color(token)).frame(width: 32, height: 32)
-                        .overlay { if token == color { Image(systemName: "checkmark").foregroundStyle(.white) } }
-                }.accessibilityLabel(token)
+                    Circle().fill(Palette.color(token)).frame(width: 30, height: 30)
+                        .overlay { if token == color { Circle().strokeBorder(.primary, lineWidth: 2).padding(-4) } }
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(token).accessibilityAddTraits(token == color ? .isSelected : [])
             }
         }
     }
@@ -499,5 +508,75 @@ private struct SpaceDescription: View {
                 }
             }
         }
+    }
+}
+
+private struct TaskSearch: View {
+    @EnvironmentObject var board: MobileBoard
+    @FocusState private var searching: Bool
+
+    private func title(_ text: String, matching query: String) -> Text {
+        var title = AttributedString(text)
+        if !query.isEmpty, let match = title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+            title[match].font = .phoneBody.bold()
+        }
+        return Text(title)
+    }
+
+    var body: some View {
+        let query = board.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items = query.isEmpty ? Array(board.tasks.sorted { $0.number > $1.number }.prefix(5)) : board.searchResults
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search all spaces", text: $board.searchQuery)
+                    .textFieldStyle(.plain).focused($searching).submitLabel(.search)
+                    .onAppear { searching = true }
+                    .onSubmit { searching = false }
+                if !board.searchQuery.isEmpty {
+                    Button { board.searchQuery = ""; searching = true } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44)
+                    }.accessibilityLabel("Clear search")
+                }
+            }.padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 50).phoneGlass(Capsule(), interactive: false)
+            ScrollView {
+                if items.isEmpty {
+                    if query.isEmpty {
+                        ContentUnavailableView("Search all spaces", systemImage: "magnifyingglass",
+                                               description: Text("Find tasks by title, notes, label or module."))
+                    } else { ContentUnavailableView.search(text: query) }
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(query.isEmpty ? "Recently added" : "Results")
+                            .font(.phoneBody.bold()).padding(.top, 8)
+                        LazyVStack(spacing: 0) {
+                            ForEach(items, id: \.id) { item in
+                                if let space = board.projects.first(where: { $0.id == item.projectId }) {
+                                    if item.id != items.first?.id { Divider().padding(.leading, 46) }
+                                    Button {
+                                        searching = false
+                                        board.select(space)
+                                        board.panel = .task(item)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            StatusIcon(status: item.status).frame(width: 22)
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                title(item.title, matching: query).multilineTextAlignment(.leading)
+                                                HStack(spacing: 6) {
+                                                    ProjectTile(icon: space.icon, size: 18)
+                                                    Text(space.name).lineLimit(1)
+                                                }.font(.subheadline).foregroundStyle(.secondary)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                                        }.padding(14).contentShape(Rectangle())
+                                    }
+                                }
+                            }
+                        }.tile()
+                    }
+                }
+            }.scrollDismissesKeyboard(.interactively).id(query)
+        }.padding(.horizontal, 16).padding(.top, 16)
     }
 }

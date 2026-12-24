@@ -18,7 +18,7 @@ func snapshot(_ board: MobileBoard) {
                 try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
             }
             let initialSpace = board.project!
-            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "labels", "create", "spaces", "overview", "search", "lanes", "general", "move"] {
+            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "general", "move"] {
                 if mode == "alternate" { board.select(board.projects[1]) }
                 if mode == "task" { board.select(initialSpace) }
                 board.options.list = mode == "list"
@@ -36,8 +36,12 @@ func snapshot(_ board: MobileBoard) {
                 } else {
                     board.panel = nil
                     board.tab = MainTab(rawValue: mode) ?? .board
+                    if mode == "recent" { board.tab = .search; board.searchQuery = "" }
                     if mode == "search" { board.searchQuery = "task" }
                 }
+                if mode == "modules" { board.panel = .modules }
+                if mode == "manage-labels" { board.panel = .labels }
+                if mode == "types" { board.panel = .types }
                 if mode == "lanes" { board.panel = .lanes }
                 if mode == "general" { board.panel = .general }
                 if mode == "create" { board.newTask() }
@@ -157,9 +161,12 @@ func snapshot(_ board: MobileBoard) {
         board.options.priority = .urgent
         board.options.sort = .priority
         precondition(board.cards(lane).contains { $0.id == edit.id && $0.labelIds == edit.labelIds })
+        board.activate(.spaces)
         board.select(board.projects[1])
+        precondition(board.tab == .spaces && board.project?.id == board.projects[1].id)
         precondition(board.options.priority == nil)
         board.select(first)
+        board.showBoard()
         precondition(board.options.priority == .urgent && board.options.sort == .priority)
         board.moving = edit
         board.finishMove(to: done)

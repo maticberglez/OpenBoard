@@ -171,7 +171,7 @@ struct SpaceSwitcher: View {
             HStack(spacing: 8) {
                 ProjectTile(icon: board.project?.icon ?? "", size: 30)
                 Text(board.project?.name ?? "OpenBoard")
-                    .font(prominent ? .system(.title, weight: .bold) : .title2.bold())
+                    .font(.phoneTitle)
                     .multilineTextAlignment(.leading).lineLimit(prominent ? 2 : 1)
                 Image(systemName: "chevron.down").font(.subheadline.bold()).foregroundStyle(.secondary)
             }.frame(minHeight: 44).contentShape(Rectangle())
