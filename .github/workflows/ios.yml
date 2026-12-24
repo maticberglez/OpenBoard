@@ -27,7 +27,7 @@ jobs:
           unzip -q dist/OpenBoard.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/OpenBoard.app"
           plutil -lint "$app/Info.plist"
-          xcrun lipo -verify_arch arm64 "$app/OpenBoard"
+          xcrun lipo "$app/OpenBoard" -verify_arch arm64
           codesign --verify --strict "$app"
       - uses: actions/upload-artifact@v4
         with:
