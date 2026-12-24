@@ -1,5 +1,7 @@
 import Foundation
+#if !MOBILE
 import OpenBoardCore
+#endif
 import SwiftUI
 
 extension TaskStatus {

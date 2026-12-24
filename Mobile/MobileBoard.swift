@@ -1,0 +1,174 @@
+import SwiftUI
+
+struct BoardOptions: Equatable {
+    var list = false
+    var sort = TaskSort.manual
+    var due = DueFilter.any
+    var priority: Priority?
+    var module: String?
+    var label: String?
+    var kind: TaskKind?
+    var lane: String?
+    var hideDone = false
+
+    var filtered: Bool { due != .any || priority != nil || module != nil || label != nil || kind != nil || hideDone }
+
+    func matches(_ item: TaskItem) -> Bool {
+        due.matches(item) && (priority == nil || priority == item.priority)
+            && (module == nil || module == item.moduleId)
+            && (label.map(item.labelIds.contains) ?? true)
+            && (kind == nil || kind == item.kind)
+            && !(hideDone && item.status == .done)
+    }
+}
+
+enum Panel: Identifiable {
+    case sidebar, search, types, archive, trash, overview, settings, newProject
+    case task(TaskItem), create(Lane), labels, modules, lanes
+
+    var id: String { String(describing: self) }
+}
+
+@MainActor
+final class MobileBoard: ObservableObject {
+    @Published var previewScheme: ColorScheme?
+    @Published var projects: [Project] = []
+    @Published var project: Project?
+    @Published var lanes: [Lane] = []
+    @Published var tasks: [TaskItem] = []
+    @Published var labels: [TaskLabel] = []
+    @Published var modules: [Module] = []
+    @Published var types: [TaskType] = []
+    @Published var pins: [Pin] = []
+    @Published var archived: [TaskItem] = []
+    @Published var trash: [TrashItem] = []
+    @Published var panel: Panel?
+    @Published var error: String?
+    @Published var options = BoardOptions() {
+        didSet {
+            guard let project, options != oldValue else { return }
+            var values = ["view": options.list ? "list" : "board", "sort": options.sort.rawValue,
+                          "due": options.due.rawValue, "hideDone": String(options.hideDone)]
+            values["label"] = options.label
+            values["module"] = options.module
+            values["lane"] = options.lane
+            values["priority"] = options.priority?.title
+            values["type"] = types.first { $0.kind == options.kind }?.id
+            defaults.set(values, forKey: "board." + project.id)
+        }
+    }
+
+    private func restoredOptions(_ id: String) -> BoardOptions {
+        let values = defaults.dictionary(forKey: "board." + id) as? [String: String] ?? [:]
+        return BoardOptions(list: values["view"] == "list",
+                            sort: TaskSort(rawValue: values["sort"] ?? "") ?? .manual,
+                            due: DueFilter(rawValue: values["due"] ?? "") ?? .any,
+                            priority: Priority.all.first { $0.title == values["priority"] },
+                            module: modules.first { $0.id == values["module"] }?.id,
+                            label: labels.first { $0.id == values["label"] }?.id,
+                            kind: types.first { $0.id == values["type"] }?.kind,
+                            lane: lanes.first { $0.id == values["lane"] }?.id,
+                            hideDone: values["hideDone"] == "true")
+    }
+    private let defaults = ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1"
+        ? UserDefaults(suiteName: "OpenBoardMobileSnapshot-\(UUID().uuidString)")! : UserDefaults.standard
+    private var database: ProjectStore?
+
+    var visibleLanes: [Lane] { lanes.filter { !options.hideDone || $0.status != .done } }
+
+    func cards(_ lane: Lane) -> [TaskItem] {
+        options.sort.sorted(tasks.filter { $0.laneId == lane.id && options.matches($0) })
+    }
+
+    func load() {
+        do {
+            #if os(macOS)
+            let directory = ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1"
+                ? URL(fileURLWithPath: "/tmp/OpenBoard-mobile-check-\(UUID().uuidString)")
+                : URL(fileURLWithPath: "/tmp/OpenBoard-mobile-preview-\(NSUserName())")
+            #else
+            let directory = URL.applicationSupportDirectory
+            #endif
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let store = try ProjectStore.open(path: directory.appendingPathComponent("mobile.sqlite").path)
+            database = store
+            #if os(macOS)
+            let marker = directory.appendingPathComponent("sample-v1")
+            if !FileManager.default.fileExists(atPath: marker.path),
+               let sample = Bundle.main.url(forResource: "sample-data", withExtension: "json") {
+                let json = try String(contentsOf: sample, encoding: .utf8)
+                _ = try store.importJson(json: json, mode: .merge)
+                try Data().write(to: marker)
+            }
+            #endif
+            let spaces = try store.projects(includeArchived: false)
+            let last = defaults.string(forKey: "mobileSpace")
+            if let space = spaces.first(where: { $0.id == last }) ?? spaces.first(where: { $0.name == "OpenBoard App" }) ?? spaces.first {
+                select(space)
+            } else {
+                select(try store.createProject(name: "Inbox"))
+            }
+        } catch { self.error = error.userMessage }
+    }
+
+    func read<T>(_ action: (ProjectStore) throws -> T) -> T? {
+        guard let database else { return nil }
+        do { return try action(database) }
+        catch { self.error = error.userMessage; return nil }
+    }
+
+    func select(_ next: Project) {
+        guard let data = read({ store in
+            try (store.projects(includeArchived: false), store.lanes(projectId: next.id),
+                 store.tasks(projectId: next.id), store.labels(projectId: next.id),
+                 store.modules(projectId: next.id), store.taskTypes(), store.pins(projectId: next.id),
+                 store.archivedTasks(projectId: next.id), store.trashedItems())
+        }) else { return }
+        (projects, lanes, tasks, labels, modules, types, pins, archived, trash) = data
+        project = projects.first { $0.id == next.id }
+        options = restoredOptions(next.id)
+        defaults.set(next.id, forKey: "mobileSpace")
+    }
+
+    @discardableResult
+    func change(_ action: (ProjectStore) throws -> Void) -> Bool {
+        guard let project, read(action) != nil else { return false }
+        select(project)
+        return true
+    }
+
+    func newTask(_ lane: Lane? = nil) {
+        if let target = lane ?? visibleLanes.first(where: { $0.id == options.lane })
+            ?? visibleLanes.first(where: { $0.status == .todo }) ?? visibleLanes.first {
+            panel = .create(target)
+        }
+    }
+
+    func move(_ id: String, to lane: Lane, before target: String? = nil) -> Bool {
+        guard let item = tasks.first(where: { $0.id == id }), target != id else { return false }
+        let others = tasks.filter { $0.laneId == lane.id && $0.id != id }
+        let anchor = target.flatMap { key in others.firstIndex { $0.id == key } } ?? others.count
+        // The shared sort is stable. Equal keys retain both possible input orders.
+        func ties(_ other: TaskItem) -> Bool {
+            options.sort.sorted([item, other]).first == item && options.sort.sorted([other, item]).first == other
+        }
+        let tie = others.firstIndex(where: ties)
+        let index = options.sort == .manual || (anchor < others.count && ties(others[anchor]))
+            ? anchor : (tie ?? others.count)
+        return change { _ = try $0.moveTask(id: id, laneId: lane.id, index: UInt32(index)) }
+    }
+
+    func togglePin(_ item: TaskItem) {
+        change { store in
+            if pins.contains(where: { $0.itemId == item.id }) {
+                try store.unpinItem(kind: .task, itemId: item.id)
+            } else {
+                _ = try store.pinItem(kind: .task, itemId: item.id)
+            }
+        }
+    }
+
+    func resetFilters() {
+        options = BoardOptions(list: options.list, sort: options.sort, lane: options.lane)
+    }
+}

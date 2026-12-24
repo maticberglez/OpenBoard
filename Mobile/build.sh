@@ -13,7 +13,7 @@ case "$mode" in
     ;;
   ipa)
     sdk=iphoneos
-    target=arm64-apple-ios17.0
+    target=arm64-apple-ios18.0
     app="$out/Payload/OpenBoard.app"
     library=core/target/aarch64-apple-ios/release/libopenboard_core.a
     ;;
@@ -31,11 +31,17 @@ mkdir -p "$app"
 )
 echo 'module OpenBoardCoreFFI { header "OpenBoardCoreFFI.h" export * }' > "$out/module.modulemap"
 xcrun --sdk "$sdk" swiftc -sdk "$sdkpath" -target "$target" -I "$out" \
-  "$out/OpenBoardCore.swift" Sources/OpenBoard/ViewState.swift Mobile/OpenBoardMobile.swift \
+  "$out/OpenBoardCore.swift" -D MOBILE Sources/OpenBoard/{ViewState,Theme,SpaceTheme,Presentation,TaskParts,TaskTypeSettings,TaskSorting}.swift Mobile/*.swift \
   "$library" -liconv -lsqlite3 -o "$app/OpenBoard"
 if [[ $mode == preview ]]; then
   sed "/MinimumOSVersion/d; /UIDeviceFamily/d; /UILaunchScreen/d; /LSRequiresIPhoneOS/d; s/mobile</preview</" Mobile/Info.plist > "$app/../Info.plist"
+  mkdir -p "$app/../Resources"
+  cp samples/sample-data.json "$app/../Resources/"
   codesign --force --sign - "$out/OpenBoard Preview.app"
+  if [[ ${MOBILE_CHECK:-0} == 1 ]]; then
+    "$app/OpenBoard"
+    exit
+  fi
   open -n "$out/OpenBoard Preview.app"
 else
   cp Mobile/Info.plist "$app/"

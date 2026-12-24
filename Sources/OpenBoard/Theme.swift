@@ -1,4 +1,6 @@
+#if !MOBILE
 import OpenBoardCore
+#endif
 import SwiftUI
 
 /// Color tokens stored with projects and labels. Unknown tokens fall back to gray.
@@ -190,6 +192,7 @@ struct LabelChip: View {
     }
 }
 
+#if !MOBILE
 /// Native menus recognise Label's icon slot; a precoloured image keeps the label's swatch there.
 struct LabelMenuItem: View {
     let label: TaskLabel
@@ -213,6 +216,8 @@ struct LabelMenuItem: View {
         }
     }
 }
+
+#endif
 
 /// Lays children out in rows, wrapping when a row is full.
 struct FlowLayout: Layout {
@@ -266,13 +271,17 @@ extension View {
     /// Liquid Glass on macOS 26 and later; the regular material on macOS 15.
     @ViewBuilder
     func liquidGlass(in shape: some Shape, interactive: Bool = false, tint: Color? = nil) -> some View {
-        if #available(macOS 26, *) {
+        if #available(macOS 26, iOS 26, *) {
             glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)
         } else {
             background(.regularMaterial, in: shape)
         }
     }
 
+}
+
+#if !MOBILE
+extension View {
     /// A Liquid Glass capsule button on macOS 26 and later (`GlassCapsuleButtonStyle`), bordered before.
     /// Prominent, for a view's main action, makes the label bolder (and bordered-prominent before 26).
     /// Circle, for an icon-only label, makes it round.
@@ -521,3 +530,4 @@ private struct MonthCalendar: View {
         .accessibilityLabel(title)
     }
 }
+#endif

@@ -1,5 +1,11 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
+#if !MOBILE
 import OpenBoardCore
+#endif
 import SwiftUI
 
 /// A project's window theme: a gradient of up to three colors, a light, dark, or system look for the
@@ -118,15 +124,21 @@ struct HSB: Equatable {
     init?(hex: String) {
         let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
         guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        #if os(macOS)
         let color = NSColor(
             srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
             green: CGFloat((value >> 8) & 0xFF) / 255,
             blue: CGFloat(value & 0xFF) / 255,
             alpha: 1
         )
+        #else
+        let color = UIColor(red: CGFloat(value >> 16) / 255, green: CGFloat((value >> 8) & 255) / 255,
+                            blue: CGFloat(value & 255) / 255, alpha: 1)
+        #endif
         self.init(color)
     }
 
+    #if os(macOS)
     init(_ color: Color) {
         self.init(NSColor(color))
     }
@@ -137,15 +149,25 @@ struct HSB: Equatable {
         self.init(hue: hue, saturation: saturation, brightness: brightness)
     }
 
+    #else
+    private init(_ color: UIColor) {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0
+        color.getHue(&h, saturation: &s, brightness: &b, alpha: nil)
+        self.init(hue: h, saturation: s, brightness: b)
+    }
+    #endif
+
     var color: Color {
         Color(hue: hue, saturation: saturation, brightness: brightness)
     }
 
+    #if os(macOS)
     var hex: String {
         let color = NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation, brightness: brightness, alpha: 1)
         func byte(_ component: CGFloat) -> Int { Int((component.clamped(to: 0...1) * 255).rounded()) }
         return String(format: "#%02X%02X%02X", byte(color.redComponent), byte(color.greenComponent), byte(color.blueComponent))
     }
+    #endif
 }
 
 /// Where the project theme tints the window.

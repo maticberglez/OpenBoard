@@ -1,4 +1,6 @@
+#if !MOBILE
 import OpenBoardCore
+#endif
 import SwiftUI
 
 enum Board {
@@ -41,6 +43,7 @@ struct DueChip: View {
     }
 }
 
+#if !MOBILE
 /// A board card: type, title, then a row of property chips. Which properties show is a display setting.
 struct TaskCard: View {
     let task: TaskItem
@@ -312,3 +315,4 @@ struct TitleField: View {
         commit(value)
     }
 }
+#endif

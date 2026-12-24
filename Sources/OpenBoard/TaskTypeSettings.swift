@@ -1,4 +1,6 @@
+#if !MOBILE
 import OpenBoardCore
+#endif
 import SwiftUI
 
 extension TaskType {
@@ -17,6 +19,7 @@ extension TaskType {
     }
 }
 
+#if !MOBILE
 struct TaskTypeSettings: View {
     let model: AppModel
 
@@ -267,3 +270,4 @@ private struct TaskTypeEditor: View {
         }
     }
 }
+#endif

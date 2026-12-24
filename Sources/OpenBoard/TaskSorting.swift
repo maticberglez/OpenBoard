@@ -1,5 +1,7 @@
 import Foundation
+#if !MOBILE
 import OpenBoardCore
+#endif
 
 /// Sorting is a view choice; manual ordering remains stored in the lanes.
 enum TaskSort: String, CaseIterable, Identifiable {
@@ -88,6 +90,7 @@ enum DueFilter: String, CaseIterable, Identifiable {
     }
 }
 
+#if !MOBILE
 extension AppModel {
     /// A drop is anchored to a real task, including while filters hide its neighbours.
     @discardableResult
@@ -107,3 +110,4 @@ extension AppModel {
         return true
     }
 }
+#endif
