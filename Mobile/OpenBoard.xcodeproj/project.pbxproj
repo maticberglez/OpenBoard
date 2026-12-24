@@ -1,0 +1,302 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0000000000000000000000C8 /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000064 /* Controls.swift */; };
+		0000000000000000000000C9 /* MobileBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000065 /* MobileBoard.swift */; };
+		0000000000000000000000CA /* NoteEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000066 /* NoteEditor.swift */; };
+		0000000000000000000000CB /* NoteTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000067 /* NoteTools.swift */; };
+		0000000000000000000000CC /* OpenBoardMobile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000068 /* OpenBoardMobile.swift */; };
+		0000000000000000000000CD /* Panels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069 /* Panels.swift */; };
+		0000000000000000000000CE /* Preview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A /* Preview.swift */; };
+		0000000000000000000000CF /* RichNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006B /* RichNote.swift */; };
+		0000000000000000000000D0 /* TaskEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006C /* TaskEditor.swift */; };
+		0000000000000000000000D1 /* TaskNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006D /* TaskNotes.swift */; };
+		0000000000000000000000D2 /* ../Sources/OpenBoard/MarkdownCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006E /* ../Sources/OpenBoard/MarkdownCommands.swift */; };
+		0000000000000000000000D3 /* ../Sources/OpenBoard/MarkdownFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006F /* ../Sources/OpenBoard/MarkdownFormatting.swift */; };
+		0000000000000000000000D4 /* ../Sources/OpenBoard/ViewState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000070 /* ../Sources/OpenBoard/ViewState.swift */; };
+		0000000000000000000000D5 /* ../Sources/OpenBoard/Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000071 /* ../Sources/OpenBoard/Theme.swift */; };
+		0000000000000000000000D6 /* ../Sources/OpenBoard/SpaceTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000072 /* ../Sources/OpenBoard/SpaceTheme.swift */; };
+		0000000000000000000000D7 /* ../Sources/OpenBoard/Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000073 /* ../Sources/OpenBoard/Presentation.swift */; };
+		0000000000000000000000D8 /* ../Sources/OpenBoard/TaskParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000074 /* ../Sources/OpenBoard/TaskParts.swift */; };
+		0000000000000000000000D9 /* ../Sources/OpenBoard/TaskTypeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* ../Sources/OpenBoard/TaskTypeSettings.swift */; };
+		0000000000000000000000DA /* ../Sources/OpenBoard/TaskSorting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000076 /* ../Sources/OpenBoard/TaskSorting.swift */; };
+		0000000000000000000000DB /* ../.build/mobile/device-core/OpenBoardCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* ../.build/mobile/device-core/OpenBoardCore.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		000000000000000000000030 /* Device.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Device.xcconfig; sourceTree = "<group>"; };
+		000000000000000000000001 /* OpenBoard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = OpenBoard.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000064 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
+		000000000000000000000065 /* MobileBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBoard.swift; sourceTree = "<group>"; };
+		000000000000000000000066 /* NoteEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteEditor.swift; sourceTree = "<group>"; };
+		000000000000000000000067 /* NoteTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTools.swift; sourceTree = "<group>"; };
+		000000000000000000000068 /* OpenBoardMobile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenBoardMobile.swift; sourceTree = "<group>"; };
+		000000000000000000000069 /* Panels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels.swift; sourceTree = "<group>"; };
+		00000000000000000000006A /* Preview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preview.swift; sourceTree = "<group>"; };
+		00000000000000000000006B /* RichNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichNote.swift; sourceTree = "<group>"; };
+		00000000000000000000006C /* TaskEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskEditor.swift; sourceTree = "<group>"; };
+		00000000000000000000006D /* TaskNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskNotes.swift; sourceTree = "<group>"; };
+		00000000000000000000006E /* ../Sources/OpenBoard/MarkdownCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/MarkdownCommands.swift; sourceTree = "<group>"; };
+		00000000000000000000006F /* ../Sources/OpenBoard/MarkdownFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/MarkdownFormatting.swift; sourceTree = "<group>"; };
+		000000000000000000000070 /* ../Sources/OpenBoard/ViewState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/ViewState.swift; sourceTree = "<group>"; };
+		000000000000000000000071 /* ../Sources/OpenBoard/Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/Theme.swift; sourceTree = "<group>"; };
+		000000000000000000000072 /* ../Sources/OpenBoard/SpaceTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/SpaceTheme.swift; sourceTree = "<group>"; };
+		000000000000000000000073 /* ../Sources/OpenBoard/Presentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/Presentation.swift; sourceTree = "<group>"; };
+		000000000000000000000074 /* ../Sources/OpenBoard/TaskParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/TaskParts.swift; sourceTree = "<group>"; };
+		000000000000000000000075 /* ../Sources/OpenBoard/TaskTypeSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/TaskTypeSettings.swift; sourceTree = "<group>"; };
+		000000000000000000000076 /* ../Sources/OpenBoard/TaskSorting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/TaskSorting.swift; sourceTree = "<group>"; };
+		000000000000000000000077 /* ../.build/mobile/device-core/OpenBoardCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../.build/mobile/device-core/OpenBoardCore.swift"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		000000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000001 /* OpenBoard.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000030 /* Device.xcconfig */,
+				000000000000000000000064 /* Controls.swift */,
+				000000000000000000000065 /* MobileBoard.swift */,
+				000000000000000000000066 /* NoteEditor.swift */,
+				000000000000000000000067 /* NoteTools.swift */,
+				000000000000000000000068 /* OpenBoardMobile.swift */,
+				000000000000000000000069 /* Panels.swift */,
+				00000000000000000000006A /* Preview.swift */,
+				00000000000000000000006B /* RichNote.swift */,
+				00000000000000000000006C /* TaskEditor.swift */,
+				00000000000000000000006D /* TaskNotes.swift */,
+				00000000000000000000006E /* ../Sources/OpenBoard/MarkdownCommands.swift */,
+				00000000000000000000006F /* ../Sources/OpenBoard/MarkdownFormatting.swift */,
+				000000000000000000000070 /* ../Sources/OpenBoard/ViewState.swift */,
+				000000000000000000000071 /* ../Sources/OpenBoard/Theme.swift */,
+				000000000000000000000072 /* ../Sources/OpenBoard/SpaceTheme.swift */,
+				000000000000000000000073 /* ../Sources/OpenBoard/Presentation.swift */,
+				000000000000000000000074 /* ../Sources/OpenBoard/TaskParts.swift */,
+				000000000000000000000075 /* ../Sources/OpenBoard/TaskTypeSettings.swift */,
+				000000000000000000000076 /* ../Sources/OpenBoard/TaskSorting.swift */,
+				000000000000000000000077 /* ../.build/mobile/device-core/OpenBoardCore.swift */,
+				000000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		000000000000000000000006 /* OpenBoard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000016 /* Build configuration list for PBXNativeTarget "OpenBoard" */;
+			buildPhases = (
+				000000000000000000000004 /* Build Rust core and generate Swift bindings */,
+				000000000000000000000005 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OpenBoard;
+			productName = OpenBoard;
+			productReference = 000000000000000000000001 /* OpenBoard.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000007 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = 00000000000000000000000C /* Build configuration list for PBXProject "OpenBoard" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 000000000000000000000003;
+			productRefGroup = 000000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000000000000000000006 /* OpenBoard */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		000000000000000000000004 /* Build Rust core and generate Swift bindings */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/build.sh",
+				"$(SRCROOT)/../core/Cargo.toml",
+				"$(SRCROOT)/../core/Cargo.lock",
+				"$(SRCROOT)/../core/uniffi.toml",
+				"$(SRCROOT)/../core/src",
+				"$(SRCROOT)/../core/src/agent.rs",
+				"$(SRCROOT)/../core/src/attachment.rs",
+				"$(SRCROOT)/../core/src/cli.rs",
+				"$(SRCROOT)/../core/src/db.rs",
+				"$(SRCROOT)/../core/src/error.rs",
+				"$(SRCROOT)/../core/src/lib.rs",
+				"$(SRCROOT)/../core/src/model.rs",
+				"$(SRCROOT)/../core/src/previous.rs",
+				"$(SRCROOT)/../core/src/search.rs",
+				"$(SRCROOT)/../core/src/store.rs",
+				"$(SRCROOT)/../core/src/task_type.rs",
+				"$(SRCROOT)/../core/src/transfer.rs",
+				"$(SRCROOT)/../core/src/trash.rs",
+			);
+			name = "Build Rust core and generate Swift bindings";
+			outputPaths = (
+				"$(SRCROOT)/../.build/mobile/device-core/OpenBoardCore.swift",
+				"$(SRCROOT)/../.build/mobile/device-core/OpenBoardCoreFFI.h",
+				"$(SRCROOT)/../.build/mobile/device-core/module.modulemap",
+				"$(SRCROOT)/../core/target/aarch64-apple-ios/release/libopenboard_core.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec ./build.sh device-core";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		000000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000000C8 /* Controls.swift in Sources */,
+				0000000000000000000000C9 /* MobileBoard.swift in Sources */,
+				0000000000000000000000CA /* NoteEditor.swift in Sources */,
+				0000000000000000000000CB /* NoteTools.swift in Sources */,
+				0000000000000000000000CC /* OpenBoardMobile.swift in Sources */,
+				0000000000000000000000CD /* Panels.swift in Sources */,
+				0000000000000000000000CE /* Preview.swift in Sources */,
+				0000000000000000000000CF /* RichNote.swift in Sources */,
+				0000000000000000000000D0 /* TaskEditor.swift in Sources */,
+				0000000000000000000000D1 /* TaskNotes.swift in Sources */,
+				0000000000000000000000D2 /* ../Sources/OpenBoard/MarkdownCommands.swift in Sources */,
+				0000000000000000000000D3 /* ../Sources/OpenBoard/MarkdownFormatting.swift in Sources */,
+				0000000000000000000000D4 /* ../Sources/OpenBoard/ViewState.swift in Sources */,
+				0000000000000000000000D5 /* ../Sources/OpenBoard/Theme.swift in Sources */,
+				0000000000000000000000D6 /* ../Sources/OpenBoard/SpaceTheme.swift in Sources */,
+				0000000000000000000000D7 /* ../Sources/OpenBoard/Presentation.swift in Sources */,
+				0000000000000000000000D8 /* ../Sources/OpenBoard/TaskParts.swift in Sources */,
+				0000000000000000000000D9 /* ../Sources/OpenBoard/TaskTypeSettings.swift in Sources */,
+				0000000000000000000000DA /* ../Sources/OpenBoard/TaskSorting.swift in Sources */,
+				0000000000000000000000DB /* ../.build/mobile/device-core/OpenBoardCore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		00000000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		00000000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		000000000000000000000014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 000000000000000000000030 /* Device.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "OpenBoard Dev";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				OTHER_LDFLAGS = (
+					"$(SRCROOT)/../core/target/aarch64-apple-ios/release/libopenboard_core.a",
+					"-liconv",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.maticberglez.openboard.dev;
+				PRODUCT_NAME = OpenBoard;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "MOBILE $(inherited)";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../.build/mobile/device-core";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		000000000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 000000000000000000000030 /* Device.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "OpenBoard Dev";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				OTHER_LDFLAGS = (
+					"$(SRCROOT)/../core/target/aarch64-apple-ios/release/libopenboard_core.a",
+					"-liconv",
+					"-lsqlite3",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.maticberglez.openboard.dev;
+				PRODUCT_NAME = OpenBoard;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "MOBILE $(inherited)";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../.build/mobile/device-core";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		00000000000000000000000C /* Build configuration list for PBXProject "OpenBoard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000000A /* Debug */,
+				00000000000000000000000B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000016 /* Build configuration list for PBXNativeTarget "OpenBoard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000014 /* Debug */,
+				000000000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 000000000000000000000007 /* Project object */;
+}

@@ -11,10 +11,11 @@ case "$mode" in
     app="$out/OpenBoard Preview.app/Contents/MacOS"
     library=core/target/release/libopenboard_core.a
     ;;
-  ipa)
+  ipa|device-core)
     if [[ -z ${DEVELOPER_DIR:-} && -d /Applications/Xcode.app/Contents/Developer ]]; then
       export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
     fi
+    unset SDKROOT PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET
     if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
       echo "Install Xcode 26 or newer, open it and install iOS platform support, then run Mobile/build.sh ipa again." >&2
       exit 1
@@ -32,11 +33,12 @@ mkdir -p "$app"
   cd core
   cargo build --release --lib --quiet
   cargo run --release --quiet --bin uniffi-bindgen -- generate --library target/release/libopenboard_core.dylib --language swift --out-dir "$out"
-  if [[ $mode == ipa ]]; then
-    cargo build --release --lib --target aarch64-apple-ios
+  if [[ $mode != preview ]]; then
+    IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo build --release --lib --target aarch64-apple-ios
   fi
 )
 echo 'module OpenBoardCoreFFI { header "OpenBoardCoreFFI.h" export * }' > "$out/module.modulemap"
+[[ $mode != device-core ]] || exit 0
 xcrun --sdk "$sdk" swiftc -sdk "$sdkpath" -target "$target" -I "$out" \
   "$out/OpenBoardCore.swift" -D MOBILE Sources/OpenBoard/{MarkdownCommands,MarkdownFormatting,ViewState,Theme,SpaceTheme,Presentation,TaskParts,TaskTypeSettings,TaskSorting}.swift Mobile/*.swift \
   "$library" -liconv -lsqlite3 -o "$app/OpenBoard"
