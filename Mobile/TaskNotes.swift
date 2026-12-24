@@ -21,7 +21,7 @@ struct TaskNotes: View {
     @ViewState private var attachments: [TaskAttachment] = []
 
     var body: some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Notes").font(.phoneBody.bold())
             #if os(macOS)
             if session.focused { tools }
@@ -39,7 +39,7 @@ struct TaskNotes: View {
                             .contentShape(Rectangle())
                     }
                 }
-            }.frame(maxWidth: .infinity).frame(height: 150).tile()
+            }.frame(maxWidth: .infinity).frame(height: session.focused ? 208 : 164).tile()
             if session.focused, let query = session.slash {
                 ScrollView(.horizontal) {
                     HStack {
@@ -122,10 +122,10 @@ struct TaskNotes: View {
     }
 
     private var tools: NoteTools {
-        NoteTools(toggle: session.toggle, block: block, link: {
+        NoteTools(session: session, block: block, link: {
             url = "https://"
             linking = true
-        }, attach: chooseImage, done: session.finish)
+        }, attach: chooseImage)
     }
 
 }

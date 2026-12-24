@@ -5,7 +5,8 @@ struct OpenBoardMobile: App {
     var body: some Scene {
         #if os(macOS)
         Window("OpenBoard · iPhone preview", id: "phone") {
-            Phone().frame(width: 393, height: 800)
+            let narrow = ProcessInfo.processInfo.environment["MOBILE_NARROW"] == "1"
+            Phone().frame(width: narrow ? 320 : 393, height: narrow ? 650 : 800)
         }
         .windowResizability(.contentSize)
         #else
@@ -22,6 +23,7 @@ struct Phone: View {
     var body: some View {
         surface
             .environmentObject(board)
+            .tint(.primary)
             .environment(\.colorScheme, board.previewScheme ?? (appearance == "System" ? system : appearance == "Dark" ? .dark : .light))
             .onAppear {
                 board.load()
@@ -38,8 +40,8 @@ struct Phone: View {
                 Lanes().id(board.project?.id)
                     .animation(.smooth, value: board.options.list)
                     .animation(Board.motion, value: board.pins.map(\.id))
+                DockBar()
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { DockBar() }
             .backgroundTheme(board.project)
             #if os(macOS)
             .disabled(board.panel != nil)
@@ -64,6 +66,7 @@ struct Phone: View {
             PanelView(panel: panel)
                 .presentationDragIndicator(.visible)
                 .presentationBackground(.clear)
+                .tint(.primary)
                 .buttonStyle(PhonePress())
                 .environmentObject(board)
         }
@@ -85,7 +88,13 @@ private struct PageSurface: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             Color(white: scheme == .dark ? 0.105 : 0.966).ignoresSafeArea()
-            ThemeBackground(theme: SpaceTheme(project), progress: 0, isWash: true).opacity(0.65).ignoresSafeArea()
+            let theme = SpaceTheme(project)
+            LinearGradient(colors: theme.stops, startPoint: .topLeading, endPoint: .bottomTrailing)
+                .opacity(theme.intensity * (scheme == .dark ? 0.22 : 0.27))
+                .ignoresSafeArea().allowsHitTesting(false)
+            if theme.grain > 0 {
+                ThemeBackground(theme: theme, progress: 0, isWash: true).opacity(0.22).ignoresSafeArea()
+            }
         }
     }
 
@@ -139,20 +148,19 @@ struct Header: View {
                 let next = index + (value.translation.width < 0 ? 1 : -1)
                 if board.projects.indices.contains(next) { withAnimation { board.select(board.projects[next]) } }
             })
-            HStack(spacing: 0) {
+            HStack(spacing: 10) {
                 Button { board.panel = .lanes } label: {
                     Label("Lanes", systemImage: "rectangle.split.3x1").actionPill()
                 }
-                Spacer(minLength: 3)
+                Spacer(minLength: 0)
                 Menu {
                     Picker("Sort", selection: $board.options.sort) {
                         ForEach(TaskSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                     }
                 } label: {
                     Label("Sort", systemImage: "arrow.up.arrow.down").actionPill()
-                        .foregroundStyle(board.options.sort == .manual ? Color.primary : Color.accentColor)
+                        .background(.primary.opacity(board.options.sort == .manual ? 0 : 0.12), in: Capsule())
                 }
-                Spacer().frame(width: 12)
                 Menu {
                     Toggle("Hide completed", isOn: $board.options.hideDone)
                     Picker("Priority", selection: $board.options.priority) {
@@ -179,12 +187,12 @@ struct Header: View {
                     Label("Filter", systemImage: board.options.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                         .actionPill()
                 }
-            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.top, 5)
+            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.top, 10)
             if board.options.filtered {
                 Button("Clear filters · \(board.tasks.filter(board.options.matches).count) tasks") { board.resetFilters() }
-                    .font(.subheadline).padding(.bottom, 8)
+                    .font(.subheadline).padding(.top, 10)
             }
-        }.padding(.horizontal, 12).padding(.vertical, 5)
+        }.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
     }
 }
 
@@ -211,10 +219,10 @@ struct Lanes: View {
                             VStack(spacing: 0) {
                                 heading(lane)
                                 ScrollView {
-                                    LazyVStack(spacing: 9) {
+                                    LazyVStack(spacing: 11) {
                                         cards(lane)
                                         if lane.status == .done { archive }
-                                    }.padding(.horizontal, 6).padding(.bottom, 12)
+                                    }.padding(.horizontal, 9).padding(.bottom, 12)
                                 }
                             }
                             .frame(width: min(460, geo.size.width * 0.91), height: geo.size.height)
@@ -247,7 +255,7 @@ struct Lanes: View {
                 .padding(.horizontal, 7).padding(.vertical, 3).background(.primary.opacity(0.08), in: Capsule())
             Spacer()
             Tool("Add to \(lane.name)", "plus") { board.newTask(lane) }
-        }.font(.phoneBody).padding(.leading, 14).padding(.trailing, 9).frame(height: 51)
+        }.font(.phoneBody).padding(.leading, 14).padding(.trailing, 9).frame(minHeight: 58)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }
             return board.move(id, to: lane)
@@ -287,7 +295,7 @@ struct MobileCard: View {
                     }
                 }
                 if showDetails && (item.priority != .noPriority || !item.labelIds.isEmpty || item.moduleId != nil || item.dueDate != nil) {
-                    FlowLayout(spacing: 6) {
+                    FlowLayout(spacing: 8) {
                         if item.priority != .noPriority { PhoneChip { PriorityIcon(priority: item.priority).scaleEffect(1.2) } }
                         ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0, compact: true) }
                         if let module = board.modules.first(where: { $0.id == item.moduleId }) {
@@ -299,7 +307,7 @@ struct MobileCard: View {
                         }
                     }
                 }
-            }.padding(14).padding(.trailing, 32).contentShape(Rectangle())
+            }.padding(14).padding(.trailing, 38).contentShape(Rectangle())
         }
         .draggable(item.id)
         .overlay(alignment: .topTrailing) { MoveGrip(item: item) }
@@ -310,7 +318,7 @@ struct MobileCard: View {
         .opacity(board.moving?.id == item.id ? 0.38 : 1)
         .offset(y: board.drop?.id == item.id ? (board.drop?.after == true ? -6 : 6) : 0)
         .overlay(alignment: board.drop?.after == true ? .bottom : .top) {
-            if board.drop?.id == item.id { Capsule().fill(Color.accentColor).frame(height: 3) }
+            if board.drop?.id == item.id { Capsule().fill(Color.primary).frame(height: 3) }
         }
         .animation(.snappy(duration: 0.18), value: board.drop)
         .onGeometryChange(for: CGRect?.self) { [moving = board.moving != nil] proxy in

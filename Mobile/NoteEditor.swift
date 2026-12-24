@@ -12,6 +12,7 @@ final class NoteSession: NSObject, ObservableObject {
         didSet { if oldValue !== view { saved = nil } }
     }
     @Published var focused = false
+    @Published private(set) var coding = false
     @Published var slash: String?
     var onChange: (String) -> Void = { _ in }
     private var saved: String?
@@ -61,9 +62,11 @@ final class NoteSession: NSObject, ObservableObject {
 
     private func updateTyping() {
         guard !updating, let storage, selection.location <= storage.length else { return }
+        let code = insideCode(selection)
+        if coding != code { coding = code }
         let cursor = selection.location
         var info: RichNote.Attributes = [:]
-        if cursor > 0, (storage.string as NSString).character(at: cursor - 1) != 10 {
+        if cursor > 0, code || (storage.string as NSString).character(at: cursor - 1) != 10 {
             info = storage.attributes(at: cursor - 1, effectiveRange: nil)
         }
         info[RichNote.source] = nil
@@ -79,10 +82,16 @@ final class NoteSession: NSObject, ObservableObject {
         let value = RichNote.encode(storage)
         saved = value
         onChange(value)
-        slash = MarkdownBlockCommand.trigger(in: storage.string, selection: selection)?.query
+        slash = insideCode(selection) ? nil : MarkdownBlockCommand.trigger(in: storage.string, selection: selection)?.query
+    }
+
+    private func insideCode(_ range: NSRange) -> Bool {
+        guard let storage, range.location > 0, range.location <= storage.length else { return false }
+        return storage.attribute(RichNote.codeBlock, at: range.location - 1, effectiveRange: nil) != nil
     }
 
     func toggle(_ tag: String) {
+        guard !insideCode(selection) else { return }
         guard let storage, let view else { return }
         let range = selection
         let key = RichNote.tags
@@ -122,7 +131,11 @@ final class NoteSession: NSObject, ObservableObject {
     }
 
     func insert(_ markdown: String) {
-        replace(selection, with: RichNote.render(markdown))
+        if insideCode(selection) {
+            replace(selection, with: NSAttributedString(string: markdown, attributes: RichNote.style([RichNote.codeBlock: true])))
+        } else {
+            replace(selection, with: RichNote.render(markdown))
+        }
     }
 
     func insertLink(_ url: String) {
@@ -131,17 +144,53 @@ final class NoteSession: NSObject, ObservableObject {
         insert("[\(label.isEmpty ? url : label)](\(url))")
     }
 
+    func exitCode() {
+        guard let storage else { return }
+        let text = storage.string as NSString
+        let range = NSRange(location: selection.location, length: text.length - selection.location)
+        var pos = NSNotFound
+        storage.enumerateAttribute(RichNote.source, in: range) { value, run, stop in
+            if let marker = value as? String, marker.hasPrefix("```") {
+                pos = NSMaxRange(run)
+                stop.pointee = true
+            }
+        }
+        if pos == NSNotFound {
+            let close = NSMutableAttributedString(string: "\n", attributes: RichNote.style([RichNote.codeBlock: true]))
+            close.append(NSAttributedString(string: "\u{200B}", attributes: RichNote.style([RichNote.source: "```"])))
+            close.append(RichNote.render("\n"))
+            replace(NSRange(location: text.length, length: 0), with: close)
+            return
+        }
+        if pos == text.length {
+            replace(NSRange(location: pos, length: 0), with: RichNote.render("\n"))
+        } else {
+            select(NSRange(location: pos + 1, length: 0))
+            updateTyping()
+        }
+    }
+
     func block(_ command: MarkdownBlockCommand) {
         guard let storage else { return }
         let range = selection
-        if let trigger = MarkdownBlockCommand.trigger(in: storage.string, selection: range) {
-            replace(trigger.range, with: RichNote.render(command.insertion), cursor: command.id == "code" ? 2 : nil)
+        let trigger = MarkdownBlockCommand.trigger(in: storage.string, selection: range)
+        if insideCode(range) {
+            if command.id == "code" { exitCode() }
             return
         }
         if command.id == "code" || command.id == "divider" {
-            let value = (storage.string as NSString).substring(with: range)
-            let markdown = command.id == "code" ? "\n```\n\(value)\n```\n" : "\n---\n"
-            replace(range, with: RichNote.render(markdown), cursor: command.id == "code" ? 3 : nil)
+            let text = storage.string as NSString
+            let target = trigger?.range ?? range
+            let prefix = target.location > 0 && text.character(at: target.location - 1) != 10 ? "\n" : ""
+            let code = command.id == "code"
+            let value = trigger == nil ? text.substring(with: target) : ""
+            let block = code ? "```\n\(value)\n```" : "---"
+            let result = RichNote.render(prefix + block + "\n")
+            replace(target, with: result, cursor: code ? prefix.utf16.count + 2 + value.utf16.count : nil)
+            return
+        }
+        if let trigger {
+            replace(trigger.range, with: RichNote.render(command.insertion))
             return
         }
         let line = (storage.string as NSString).lineRange(for: range)
@@ -154,6 +203,13 @@ final class NoteSession: NSObject, ObservableObject {
 
     private func shouldEdit(_ range: NSRange, _ input: String) -> Bool {
         guard !updating, let storage else { return true }
+        if insideCode(range) {
+            if input.count > 1 {
+                replace(range, with: NSAttributedString(string: input, attributes: RichNote.style([RichNote.codeBlock: true])))
+                return false
+            }
+            return true
+        }
         if input == "\n", range.length == 0 {
             let line = (storage.string as NSString).lineRange(for: range)
             let prefix = NSRange(location: line.location, length: range.location - line.location)
@@ -179,7 +235,12 @@ final class NoteSession: NSObject, ObservableObject {
             let line = (storage.string as NSString).lineRange(for: caret)
             let raw = RichNote.encode(storage.attributedSubstring(from: line))
             let visible = (storage.string as NSString).substring(with: line)
-            if raw == visible && storage.attribute(RichNote.codeBlock, at: caret.location - 1, effectiveRange: nil) == nil {
+            if raw == visible && !insideCode(caret) {
+                if visible.trimmingCharacters(in: .newlines) == "```" {
+                    let command = MarkdownBlockCommand.all.first { $0.id == "code" }!
+                    replace(NSRange(location: line.location, length: 3), with: RichNote.render(command.insertion + "\n"), cursor: 2)
+                    return
+                }
                 let formatted = RichNote.render(raw)
                 if formatted.string != visible {
                     replace(line, with: formatted, cursor: max(0, min(formatted.length, caret.location - line.location + formatted.length - line.length)))
@@ -238,6 +299,9 @@ struct NoteEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         let view = MacNotes(frame: NSRect(x: 0, y: 0, width: 280, height: 130))
         view.isRichText = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.linkTextAttributes = [.foregroundColor: NSColor.labelColor, .underlineStyle: 1]
         view.importsGraphics = false
         view.drawsBackground = false
         view.isVerticallyResizable = true
@@ -284,6 +348,10 @@ struct NoteEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.backgroundColor = .clear
+        view.tintColor = .label
+        view.linkTextAttributes = [.foregroundColor: UIColor.label, .underlineStyle: 1]
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
         view.textContainerInset = UIEdgeInsets(top: 12, left: 7, bottom: 12, right: 7)
         view.adjustsFontForContentSizeCategory = true
         view.typingAttributes = RichNote.style([:])

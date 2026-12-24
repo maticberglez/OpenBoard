@@ -23,18 +23,20 @@ struct TaskEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Tool("Cancel", "xmark") { board.panel = nil }
-                Spacer()
+                Spacer(minLength: 0)
                 if let item = expected {
-                    Button { showingHistory.toggle() } label: { Text(showingHistory ? "Details" : "History").actionPill() }
+                    Tool(showingHistory ? "Details" : "History", showingHistory ? "doc.text" : "clock.arrow.circlepath") {
+                        showingHistory.toggle()
+                    }
                     Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
                     Tool("Archive", "archivebox") {
                         if board.change({ _ = try $0.archiveTask(id: item.id) }) { board.panel = nil }
                     }
                 }
                 Button(action: save) { Text(expected == nil ? "Create task" : "Save").actionPill() }
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.primary)
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(.horizontal, 12)
             ScrollView {
@@ -57,6 +59,9 @@ struct TaskEditor: View {
         #if os(macOS)
         Text(title.isEmpty ? "Task title" : title)
             .foregroundStyle(.secondary).opacity(title.isEmpty ? 1 : 0)
+            // AppKit wraps slightly earlier than the SwiftUI text used to size its editor.
+            .padding(.trailing, 22)
+            .padding(.vertical, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .overlay {
@@ -69,7 +74,7 @@ struct TaskEditor: View {
     }
 
     private var fields: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 18) {
             if showingHistory {
                 ForEach(history.indices, id: \.self) { i in
                     let event = history[i]
@@ -93,7 +98,7 @@ struct TaskEditor: View {
                 TaskNotes(notes: $notes, pending: $images, taskID: original?.id, session: session)
                 properties
                 if !board.labels.isEmpty { Text("Labels").font(.phoneBody.bold()) }
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: 10) {
                     ForEach(board.labels, id: \.id) { label in
                         Button {
                             if labels.contains(label.id) { labels.removeAll { $0 == label.id } }
@@ -126,7 +131,7 @@ struct TaskEditor: View {
     }
 
     private var properties: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             property("Status") {
                 if let lane = board.lanes.first(where: { $0.id == destination }) {
                     StatusIcon(status: lane.status)
@@ -175,20 +180,23 @@ struct TaskEditor: View {
                 }
             }
             HStack {
-                Label("Due date", systemImage: "calendar").foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    Label("Due date", systemImage: "calendar").fixedSize()
+                    Image(systemName: "calendar").accessibilityLabel("Due date")
+                }.foregroundStyle(.secondary)
                 Spacer()
                 if due != nil {
                     DatePicker("Due date", selection: Binding(get: { Day.date(from: due) ?? .now },
                         set: { due = Day.string(from: $0) }), displayedComponents: .date)
-                        .datePickerStyle(.compact).labelsHidden()
+                        .datePickerStyle(.compact).labelsHidden().fixedSize().layoutPriority(1)
                     Button { due = nil } label: {
                         Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                     }.accessibilityLabel("Clear due date")
                 } else {
-                    Button("Add date") { due = Day.today }.foregroundStyle(Color.accentColor)
+                    Button("Add date") { due = Day.today }.foregroundStyle(Color.primary)
                         .frame(minHeight: 44)
                 }
-            }.padding(.horizontal, 14).frame(minHeight: 52).phoneGlass(Capsule(), interactive: false)
+            }.padding(.leading, 16).padding(.trailing, due == nil ? 16 : 6).frame(minHeight: 54).phoneGlass(Capsule(), interactive: false)
         }.animation(.snappy, value: expanded)
     }
 
@@ -198,9 +206,9 @@ struct TaskEditor: View {
         return VStack(spacing: 0) {
             Button { titleFocused = false; session.finish(); expanded = open ? nil : name } label: {
                 HStack {
-                    Text(name).foregroundStyle(.secondary)
+                    Text(name).foregroundStyle(.secondary).layoutPriority(1)
                     Spacer()
-                    value()
+                    HStack(spacing: 8) { value() }.lineLimit(2).multilineTextAlignment(.trailing)
                     Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }.frame(minHeight: 50).contentShape(Rectangle())
@@ -224,7 +232,7 @@ struct TaskEditor: View {
                 icon().frame(width: 24)
                 Text(name)
                 Spacer()
-                if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                if selected { Image(systemName: "checkmark").foregroundStyle(Color.primary) }
             }
             .frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityAddTraits(selected ? .isSelected : [])

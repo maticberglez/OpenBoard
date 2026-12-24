@@ -53,44 +53,53 @@ struct NoteEdit {
 }
 
 struct NoteTools: View {
-    let toggle: (String) -> Void
+    @ObservedObject var session: NoteSession
     let block: (MarkdownBlockCommand) -> Void
     let link: () -> Void
     let attach: () -> Void
-    let done: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
-            Menu {
-                ForEach(NoteInlineFormat.allCases, id: \.title) { format in
-                    Button(format.title, systemImage: format.symbol) {
-                        toggle(format.delimiters.open)
+            if session.coding {
+                Button(action: session.exitCode) {
+                    Label("Exit code", systemImage: "arrow.turn.down.right")
+                        .font(.phoneBody.weight(.medium)).frame(minHeight: 44)
+                }.padding(.leading, 14)
+                Spacer()
+            } else {
+                Menu {
+                    ForEach(NoteInlineFormat.allCases, id: \.title) { format in
+                        Button(format.title, systemImage: format.symbol) {
+                            session.toggle(format.delimiters.open)
+                        }
                     }
-                }
-                Divider()
-                ForEach(NoteTextColor.allCases, id: \.rawValue) { color in
-                    Button { toggle(color.openingTag) } label: {
-                        Label(color.title, systemImage: "circle.fill").foregroundStyle(Palette.color(color.rawValue))
+                    Divider()
+                    ForEach(NoteTextColor.allCases, id: \.rawValue) { color in
+                        Button { session.toggle(color.openingTag) } label: {
+                            Label(color.title, systemImage: "circle.fill").foregroundStyle(Palette.color(color.rawValue))
+                        }
                     }
-                }
-            } label: { icon("textformat", "Format") }
-            Menu {
-                ForEach(MarkdownBlockCommand.all) { command in
-                    Button(command.title, systemImage: command.symbol) { block(command) }
-                }
-            } label: { icon("list.bullet", "Lists and blocks") }
-            Button {
-                if let check = MarkdownBlockCommand.all.first(where: { $0.id == "check" }) {
-                    block(check)
-                }
-            } label: { icon("checklist", "Checklist") }
-            Button(action: link) { icon("link", "Insert link") }
-            Button(action: attach) { icon("paperclip", "Attach image") }
-            Button(action: done) { icon("checkmark", "Finish editing notes") }
+                } label: { icon("textformat", "Format") }
+                Menu {
+                    ForEach(MarkdownBlockCommand.all) { command in
+                        Button(command.title, systemImage: command.symbol) { block(command) }
+                    }
+                } label: { icon("list.bullet", "Lists and blocks") }
+                Button {
+                    if let check = MarkdownBlockCommand.all.first(where: { $0.id == "check" }) {
+                        block(check)
+                    }
+                } label: { icon("checklist", "Checklist") }
+                Button(action: link) { icon("link", "Insert link") }
+                Button(action: attach) { icon("paperclip", "Attach image") }
+            }
+            Button(action: session.finish) { icon("checkmark", "Finish editing notes").frame(maxWidth: session.coding ? 48 : nil) }
         }
-        .buttonStyle(PhonePress()).menuIndicator(.hidden).padding(.horizontal, 4)
+        .tint(.primary).buttonStyle(PhonePress()).menuIndicator(.hidden).padding(.horizontal, 4)
         .phoneGlass(Capsule(), interactive: false)
+        #if os(iOS)
         .padding(.horizontal, 14)
+        #endif
     }
 
     private func icon(_ symbol: String, _ label: String) -> some View {

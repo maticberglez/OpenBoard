@@ -4,12 +4,13 @@ import SwiftUI
 @MainActor
 func snapshot(_ board: MobileBoard) {
     Task {
+        checkRichEditor()
         let window = NSApp.windows.first { $0.isVisible }!
         let view = window.contentView!
         for dark in [false, true] {
             board.previewScheme = dark ? .dark : .light
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for mode in ["kanban", "list", "spaces", "lanes", "general", "create", "task", "editing", "move"] {
+            for mode in ["kanban", "list", "spaces", "lanes", "general", "create", "task", "editing", "code", "move"] {
                 board.options.list = mode == "list"
                 if mode == "editing" {
                     guard let editor = findEditor(view) else { preconditionFailure("Missing live note editor") }
@@ -28,11 +29,20 @@ func snapshot(_ board: MobileBoard) {
                     example.notes = "<strong>Launch</strong> with <span style=\"color: green\">confidence</span>\n- [ ] Review <em>copy</em>\n- [x] Check links"
                     board.panel = .task(example)
                 }
+                if mode == "code", var example = board.tasks.last {
+                    example.notes = "## Example\n```swift\nlet name = \"OpenBoard\"\nprint(name)\n```\n- [ ] Test"
+                    board.panel = .task(example)
+                }
                 if mode == "move" { board.moving = board.tasks.first }
                 try? await Task.sleep(for: .milliseconds(650))
+                if mode == "code" {
+                    guard let editor = findEditor(view) else { preconditionFailure("Missing code editor") }
+                    precondition(editor.string.contains("print(name)"))
+                }
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
                 view.cacheDisplay(in: view.bounds, to: bitmap)
-                let path = "/tmp/mobile-\(mode)-\(dark ? "dark" : "light").png"
+                let prefix = ProcessInfo.processInfo.environment["MOBILE_NARROW"] == "1" ? "narrow-" : ""
+                let path = "/tmp/mobile-\(prefix)\(mode)-\(dark ? "dark" : "light").png"
                 try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
                 if mode == "move" {
                     let lane = board.lanes.first { $0.status == .done }!
@@ -44,7 +54,6 @@ func snapshot(_ board: MobileBoard) {
             }
         }
         checkNoteTools()
-        checkRichEditor()
         board.panel = nil
         let first = board.project!
         let backlog = board.lanes.first { $0.status == .backlog }!
@@ -141,6 +150,48 @@ private func checkRichEditor() {
     editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
     editor.insertText("!", replacementRange: editor.selectedRange())
     precondition(RichNote.encode(editor.attributedString()) == "- [ ] Item!")
+    for format in NoteInlineFormat.allCases {
+        let pair = format.delimiters
+        session.display("Hello")
+        editor.setSelectedRange(NSRange(location: 0, length: 5))
+        session.toggle(pair.open)
+        let encoded = RichNote.encode(editor.attributedString())
+        precondition(encoded == pair.open + "Hello" + pair.close)
+        precondition(RichNote.render(encoded).string == "Hello")
+    }
+    for color in NoteTextColor.allCases {
+        let sample = color.openingTag + "Hello" + NoteTextColor.closingTag
+        precondition(RichNote.encode(RichNote.render(sample)) == sample)
+    }
+    for command in MarkdownBlockCommand.all where command.id != "image" {
+        session.display("/" + command.id)
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        session.block(command)
+        let encoded = RichNote.encode(editor.attributedString())
+        precondition(encoded.hasPrefix(command.insertion), "Failed command \(command.id)")
+        if command.id == "code" {
+            precondition(session.coding)
+            editor.insertText("a", replacementRange: editor.selectedRange())
+            precondition(editor.attributedString().attribute(RichNote.codeBlock, at: 2, effectiveRange: nil) != nil)
+            editor.insertText(" **literal**\n- [ ] <em>test</em>", replacementRange: editor.selectedRange())
+            let saved = RichNote.encode(editor.attributedString())
+            precondition(saved == "```\na **literal**\n- [ ] <em>test</em>\n```\n", saved)
+            precondition(RichNote.render(saved).string == editor.string)
+            session.block(command)
+            precondition(!session.coding)
+            editor.insertText("After", replacementRange: editor.selectedRange())
+            precondition(RichNote.encode(editor.attributedString()) == saved + "After")
+        }
+    }
+    let literal = "<code>**literal** [link](url)</code>"
+    precondition(RichNote.encode(RichNote.render(literal)) == literal)
+    session.display("- [ ] Item")
+    session.check(at: 0)
+    precondition(RichNote.encode(editor.attributedString()) == "- [x] Item")
+    session.display("Link")
+    editor.setSelectedRange(NSRange(location: 0, length: 4))
+    session.insertLink("https://example.com")
+    precondition(RichNote.encode(editor.attributedString()) == "[Link](https://example.com)")
     print("Live formatting, native typing, checklist and attachment checks passed")
 }
 #endif

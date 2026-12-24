@@ -28,9 +28,18 @@ enum RichNote {
         return style
     }()
 
+    private static let codeParagraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = 8
+        style.headIndent = 8
+        style.lineSpacing = 3
+        style.paragraphSpacing = 2
+        return style
+    }()
+
     static func style(_ attributes: Attributes) -> Attributes {
         var result = attributes
-        result[.paragraphStyle] = paragraph
+        result[.paragraphStyle] = attributes[codeBlock] == nil ? paragraph : codeParagraph
         if let marker = attributes[source] as? String, marker.hasPrefix("- ") || marker == "* " || marker == "> " {
             result[.kern] = 5
         } else {
@@ -54,6 +63,7 @@ enum RichNote {
         }
         result[.foregroundColor] = NoteColor.label
         #endif
+
         if let color = NoteTextColor.allCases.first(where: { formats.contains($0.openingTag) }) {
             result[.foregroundColor] = NoteColor(Palette.color(color.rawValue))
         }
@@ -80,7 +90,10 @@ enum RichNote {
         let output = NSMutableAttributedString()
         var fenced = false
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
-            if index > 0 { output.append(NSAttributedString(string: "\n", attributes: style([:]))) }
+            if index > 0 {
+                // The preceding newline carries typing attributes even on an empty code line.
+                output.append(NSAttributedString(string: "\n", attributes: style(fenced ? [codeBlock: true] : [:])))
+            }
             var body = line
             var attributes: Attributes = [:]
             func marker(_ raw: String, _ symbol: String) {
@@ -91,7 +104,8 @@ enum RichNote {
             }
             if line.hasPrefix("```") {
                 fenced.toggle()
-                marker(line, "\u{200B}")
+                if fenced { attributes[codeBlock] = true }
+                marker(line, fenced ? "❯" : "\u{200B}")
                 continue
             }
             if fenced {
@@ -101,7 +115,7 @@ enum RichNote {
             if let prefix = ["### ", "## ", "# "].first(where: line.hasPrefix) {
                 attributes[heading] = prefix.count - 1
                 marker(prefix, "\u{200B}")
-            } else if line == "---" { marker(line, "━") }
+            } else if line == "---" { marker(line, "━━━━━━━━━━━━") }
             else if line.hasPrefix("- [ ] ") { marker("- [ ] ", "☐") }
             else if line.lowercased().hasPrefix("- [x] ") { marker(String(line.prefix(6)), "☑") }
             else if line.hasPrefix("- ") || line.hasPrefix("* ") { marker(String(line.prefix(2)), "•") }
@@ -111,22 +125,33 @@ enum RichNote {
         return output
     }
 
+    private static let literals = try! NSRegularExpression(pattern: #"<code>(.+?)</code>|\x60([^\x60]+)\x60"#)
     private static let link = try! NSRegularExpression(pattern: #"!?(?:\[([^\]]*)\])\(([^)]+)\)"#)
     private static func appendInline(_ line: String, attributes: Attributes, to output: NSMutableAttributedString) {
         let run = NSMutableAttributedString(string: line, attributes: attributes)
+        // Keep links and emphasis inside inline code literal through the other passes.
+        let literal = NSAttributedString.Key("OpenBoard.literal")
+        for match in literals.matches(in: line, range: NSRange(location: 0, length: run.length)).reversed() {
+            let inner = match.range(at: 1).location == NSNotFound ? match.range(at: 2) : match.range(at: 1)
+            var info = attributes
+            info[literal] = (line as NSString).substring(with: inner)
+            run.replaceCharacters(in: match.range, with: NSAttributedString(string: "\u{FFFC}", attributes: info))
+        }
         func decorate(_ range: NSRange, _ tag: String) {
             let copy = NSAttributedString(attributedString: run)
             copy.enumerateAttribute(tags, in: range) { value, part, _ in
                 run.addAttribute(tags, value: (value as? [String] ?? []) + [tag], range: part)
             }
         }
-        for match in link.matches(in: line, range: NSRange(location: 0, length: run.length)).reversed() {
-            let raw = (line as NSString).substring(with: match.range)
-            let url = (line as NSString).substring(with: match.range(at: 2))
+        let linkedText = run.string
+        for match in link.matches(in: linkedText, range: NSRange(location: 0, length: run.length)).reversed() {
+            let raw = (linkedText as NSString).substring(with: match.range)
+            let url = (linkedText as NSString).substring(with: match.range(at: 2))
+            if raw.contains("\u{FFFC}") { continue }
             if raw.hasPrefix("!") {
                 run.replaceCharacters(in: match.range, with: NSAttributedString(string: "▧", attributes: [source: raw]))
             } else {
-                let name = (line as NSString).substring(with: match.range(at: 1))
+                let name = (linkedText as NSString).substring(with: match.range(at: 1))
                 run.replaceCharacters(in: match.range, with: name)
                 decorate(NSRange(location: match.range.location, length: name.utf16.count), "](\(url))")
             }
@@ -146,11 +171,14 @@ enum RichNote {
             }
         }
         run.enumerateAttributes(in: NSRange(location: 0, length: run.length)) { info, range, _ in
+            var info = info
+            let code = info.removeValue(forKey: literal) as? String
+            if code != nil { info[tags] = (info[tags] as? [String] ?? []) + ["<code>"] }
             var styled = style(info)
             if let value = (info[tags] as? [String])?.first(where: { $0.hasPrefix("](") }) {
                 styled[.link] = String(value.dropFirst(2).dropLast())
             }
-            output.append(NSAttributedString(string: (run.string as NSString).substring(with: range), attributes: styled))
+            output.append(NSAttributedString(string: code ?? (run.string as NSString).substring(with: range), attributes: styled))
         }
     }
 
@@ -186,6 +214,9 @@ enum RichNote {
         var edited = attributes
         var values = attributes[tags] as? [String] ?? []
         if tag.hasPrefix("<span") { values.removeAll { $0.hasPrefix("<span") } }
+        if !remove && (tag == "<sup>" || tag == "<sub>") {
+            values.removeAll { $0 == "<sub>" || $0 == "<sup>" }
+        }
         if remove { values.removeAll { $0 == tag } }
         else if !values.contains(tag) { values.append(tag) }
         edited[tags] = values

@@ -177,9 +177,9 @@ struct PanelView: View {
                     if lane.status != .backlog {
                         statusMenu(lane.status) { kind in
                             board.change { _ = try $0.setLaneStatus(id: lane.id, status: kind) }
-                        }
+                        }.fixedSize()
                     } else { Image(systemName: "lock").foregroundStyle(.secondary) }
-                }.padding(.horizontal, 14).frame(minHeight: 60).tile()
+                }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 60).tile()
             }
             caption("Add lane")
             HStack {
@@ -210,7 +210,7 @@ struct PanelView: View {
     private func link(_ name: String, _ symbol: String, _ destination: Panel) -> some View {
         Button { board.panel = destination } label: {
             HStack(spacing: 12) {
-                Image(systemName: symbol).frame(width: 28).foregroundStyle(Color.accentColor)
+                Image(systemName: symbol).frame(width: 28).foregroundStyle(Color.primary)
                 Text(name).multilineTextAlignment(.leading)
                 Spacer()
                 Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
@@ -219,7 +219,7 @@ struct PanelView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             projectList
             link("New space", "plus", .newProject)
             Divider()
@@ -255,7 +255,7 @@ struct PanelView: View {
                     Text(space.name)
                     Spacer()
                     if space.id == board.project?.id { Image(systemName: "checkmark") }
-                }.padding(12).background(SpaceTheme.accent(of: space).opacity(space.id == board.project?.id ? 0.19 : 0.065), in: RoundedRectangle(cornerRadius: 10))
+                }.padding(12).background(SpaceTheme.accent(of: space).opacity(space.id == board.project?.id ? 0.25 : 0.11), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -305,7 +305,7 @@ struct PanelView: View {
     }
 
     private var colors: some View {
-        FlowLayout(spacing: 6) {
+        FlowLayout(spacing: 9) {
             ForEach(Palette.tokens, id: \.self) { token in
                 Button { color = token } label: {
                     Circle().fill(Palette.color(token)).frame(width: 32, height: 32)
@@ -317,7 +317,11 @@ struct PanelView: View {
 
     private var spaceForm: some View {
         VStack(alignment: .leading, spacing: 16) {
-            TextField("Project name", text: $input).textFieldStyle(.plain).padding().tile().padding(.trailing, 105)
+            HStack(spacing: 12) {
+                TextField("Project name", text: $input).textFieldStyle(.plain).padding().tile()
+                Button(action: saveSpace) { Text("Save").actionPill() }
+                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
             colors.onChange(of: color) { _, _ in
                 if color != board.project?.color { gradient = [] }
             }
@@ -333,17 +337,14 @@ struct PanelView: View {
                                               mode: .auto, intensity: intensity / 100, grain: grain / 100), progress: 0)
                 .frame(height: 52).clipShape(RoundedRectangle(cornerRadius: 10))
             Text("Icon").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 36))]) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) {
                 ForEach(ProjectIcons.all, id: \.self) { symbol in
                     Button { icon = symbol } label: {
-                        ProjectTile(icon: symbol, size: 36)
+                        ProjectTile(icon: symbol, size: 32).frame(width: 44, height: 44)
                             .background(icon == symbol ? Palette.color(color).opacity(0.25) : .clear, in: Circle())
                     }.accessibilityLabel(symbol)
                 }
             }
-        }.overlay(alignment: .topTrailing) {
-            Button(action: saveSpace) { Text("Save").actionPill() }
-                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 

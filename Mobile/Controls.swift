@@ -24,7 +24,8 @@ struct PhonePress: ButtonStyle {
 struct PhoneChip<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
-        HStack(spacing: 5, content: content).font(.system(size: 14, weight: .medium))
+        HStack(spacing: 5, content: content).lineLimit(1).frame(maxWidth: 182)
+            .font(.system(size: 14, weight: .medium))
             .padding(.horizontal, 9).frame(minHeight: 28)
             .overlay(Capsule().strokeBorder(.primary.opacity(0.16)))
     }
@@ -48,7 +49,7 @@ extension View {
 
     func actionPill() -> some View {
         font(.system(size: 16, weight: .semibold))
-            .lineLimit(1).minimumScaleFactor(0.82).padding(.horizontal, 12).frame(minHeight: 44)
+            .lineLimit(1).minimumScaleFactor(0.82).padding(.horizontal, 10).frame(minHeight: 44)
             .contentShape(Capsule()).phoneGlass(Capsule())
     }
 
@@ -72,7 +73,7 @@ struct DockBar: View {
         .padding(7)
         .phoneGlass(Capsule(), interactive: false)
         .shadow(color: .black.opacity(0.1), radius: 9, y: 4)
-        .padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 2)
+        .padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 4)
         .animation(.easeOut(duration: 0.18), value: board.options.list)
     }
 
@@ -103,7 +104,7 @@ struct LabelPill: View {
             } else {
                 Circle().fill(color).frame(width: 8, height: 8)
             }
-            Text(label.name).lineLimit(1)
+            Text(label.name).lineLimit(1).frame(maxWidth: compact ? 174 : 208, alignment: .leading)
         }
         .font(.system(size: compact ? 14 : 16, weight: .medium))
         .padding(.horizontal, compact ? 7 : 11).frame(minHeight: compact ? 28 : 44)
@@ -131,7 +132,7 @@ struct LaneChooser: View {
                     .foregroundStyle(.secondary)
             }
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(board.lanes, id: \.id) { lane in
                         let current = lane.id == item.laneId
                         let hovered = board.targetLane == lane.id && !current
@@ -143,9 +144,9 @@ struct LaneChooser: View {
                                 if current { Image(systemName: "checkmark") }
                             }
                             .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 54)
-                            .background(hovered ? Color.accentColor.opacity(0.25) : .primary.opacity(0.06),
+                            .background(hovered ? Color.primary.opacity(0.25) : .primary.opacity(0.06),
                                         in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(hovered ? Color.accentColor : .clear, lineWidth: 2))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(hovered ? Color.primary : .clear, lineWidth: 2))
                         }
                         .scaleEffect(hovered ? 1.035 : 1)
                         .animation(.snappy(duration: 0.2), value: hovered)
