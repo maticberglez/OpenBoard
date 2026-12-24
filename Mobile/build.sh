@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+mode=${1:-preview}
+out="$PWD/.build/mobile/$mode"
+case "$mode" in
+  preview)
+    sdk=macosx
+    target="$(uname -m)-apple-macos15.0"
+    app="$out/OpenBoard Preview.app/Contents/MacOS"
+    library=core/target/release/libopenboard_core.a
+    ;;
+  ipa)
+    sdk=iphoneos
+    target=arm64-apple-ios17.0
+    app="$out/Payload/OpenBoard.app"
+    library=core/target/aarch64-apple-ios/release/libopenboard_core.a
+    ;;
+  *) echo "Usage: Mobile/build.sh [preview|ipa]" >&2; exit 2 ;;
+esac
+sdkpath=$(xcrun --sdk "$sdk" --show-sdk-path)
+mkdir -p "$app"
+(
+  cd core
+  cargo build --release --lib --quiet
+  cargo run --release --quiet --bin uniffi-bindgen -- generate --library target/release/libopenboard_core.dylib --language swift --out-dir "$out"
+  if [[ $mode == ipa ]]; then
+    cargo build --release --lib --target aarch64-apple-ios
+  fi
+)
+echo 'module OpenBoardCoreFFI { header "OpenBoardCoreFFI.h" export * }' > "$out/module.modulemap"
+xcrun --sdk "$sdk" swiftc -sdk "$sdkpath" -target "$target" -I "$out" \
+  "$out/OpenBoardCore.swift" Sources/OpenBoard/ViewState.swift Mobile/OpenBoardMobile.swift \
+  "$library" -liconv -lsqlite3 -o "$app/OpenBoard"
+if [[ $mode == preview ]]; then
+  sed "/MinimumOSVersion/d; /UIDeviceFamily/d; /UILaunchScreen/d; /LSRequiresIPhoneOS/d; s/mobile</preview</" Mobile/Info.plist > "$app/../Info.plist"
+  codesign --force --sign - "$out/OpenBoard Preview.app"
+  open -n "$out/OpenBoard Preview.app"
+else
+  cp Mobile/Info.plist "$app/"
+  mkdir -p dist
+  ditto -c -k --keepParent "$out/Payload" dist/OpenBoard.ipa
+fi
