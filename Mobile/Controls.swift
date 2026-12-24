@@ -50,7 +50,7 @@ extension View {
     func actionPill() -> some View {
         font(.system(size: 16, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.82).padding(.horizontal, 10).frame(minHeight: 44)
-            .contentShape(Capsule()).phoneGlass(Capsule())
+            .contentShape(Capsule()).phoneGlass(Capsule()).background(.background, in: Capsule())
     }
 
 
@@ -73,6 +73,7 @@ struct DockBar: View {
         }
         .padding(7)
         .phoneGlass(Capsule(), interactive: false)
+        .background(.background, in: Capsule())
         .shadow(color: .black.opacity(0.1), radius: 9, y: 4)
         .padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 4)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: board.tab)
@@ -89,7 +90,7 @@ struct DockBar: View {
             .frame(maxWidth: .infinity, minHeight: 50)
             .background {
                 if selected {
-                    Capsule().fill(SpaceTheme.headerTint(board.project)).matchedGeometryEffect(id: "selection", in: selection)
+                    Capsule().fill(.primary.opacity(0.12)).matchedGeometryEffect(id: "selection", in: selection)
                 }
             }
             .contentShape(Capsule())

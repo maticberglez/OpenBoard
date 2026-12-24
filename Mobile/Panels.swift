@@ -282,7 +282,7 @@ struct PanelView: View {
                 .background {
                     let selected = space.id == board.project?.id
                     let shape = RoundedRectangle(cornerRadius: 10)
-                    shape.fill(selected ? SpaceTheme.headerTint(space) : SpaceTheme.accent(of: space).opacity(0.14))
+                    shape.fill(selected ? SpaceTheme.selectionTint(space) : SpaceTheme.accent(of: space).opacity(0.14))
                         .overlay(shape.strokeBorder(selected ? SpaceTheme.accent(of: space).opacity(0.65) : .clear))
                 }
             }
@@ -361,9 +361,9 @@ struct PanelView: View {
                 Text("Grain")
                 Slider(value: $grain, in: 0...100)
             }
-            RoundedRectangle(cornerRadius: 10)
-                .fill(gradient.compactMap { HSB(hex: $0)?.color }.first ?? Palette.color(color))
-                .opacity(intensity / 100).frame(height: 44)
+            let hue = gradient.compactMap { HSB(hex: $0)?.color }.first ?? Palette.color(color)
+            SpaceBackdrop(theme: SpaceTheme(colors: [hue], mode: .auto, intensity: intensity / 100, grain: grain / 100))
+                .frame(height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
             Text("Icon").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) {
                 ForEach(ProjectIcons.all, id: \.self) { symbol in
@@ -417,7 +417,6 @@ private struct SpaceOverview: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.vertical, 12)
-                .background(SpaceTheme.headerTint(board.project))
 
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -441,7 +440,7 @@ private struct SpaceOverview: View {
                         } else {
                             Text("No tasks yet").foregroundStyle(.secondary)
                         }
-                    }
+                    }.padding(16).laneSurface()
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Lanes").font(.phoneBody.bold())
                         VStack(spacing: 0) {
@@ -463,9 +462,9 @@ private struct SpaceOverview: View {
                                     .padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
                                 }
                             }
-                        }.tile()
+                        }.laneSurface()
                     }
-                }.padding(.horizontal, 16).padding(.vertical, 24)
+                }.padding(.horizontal, 12).padding(.bottom, 16)
             }
             .containerRelativeFrame(.horizontal)
         }

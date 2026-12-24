@@ -54,6 +54,11 @@ struct Phone: View {
                 page
                 DockBar()
             }
+            .background {
+                if board.tab == .board || board.tab == .overview {
+                    SpaceBackdrop(theme: SpaceTheme(board.project)).ignoresSafeArea()
+                }
+            }
             .boardSurface()
             #if os(macOS)
             .disabled(board.panel != nil)
@@ -115,8 +120,33 @@ private struct BoardSurface: ViewModifier {
     }
 }
 
+struct SpaceBackdrop: View {
+    let theme: SpaceTheme
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        // Keep the Mac sidebar texture, using only the primary hue around the lanes.
+        let single = SpaceTheme(colors: [theme.stops[0]], mode: .auto,
+                                intensity: theme.intensity, grain: theme.grain)
+        ThemeBackground(theme: single, progress: 0)
+            .opacity(min(theme.intensity * 1.2, scheme == .dark ? 0.9 : 0.74))
+    }
+}
+
+private struct LaneSurface: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content.background(Color(white: scheme == .dark ? 0.145 : 0.94), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+extension View {
+    func laneSurface() -> some View { modifier(LaneSurface()) }
+}
+
 extension SpaceTheme {
-    static func headerTint(_ project: Project?) -> Color {
+    static func selectionTint(_ project: Project?) -> Color {
         accent(of: project).opacity(0.18 + 0.22 * SpaceTheme(project).intensity)
     }
 }
@@ -163,7 +193,8 @@ struct Tool: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 20, weight: .medium))
-                .frame(width: 42, height: 42).phoneGlass(Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
+                .frame(width: 42, height: 42).phoneGlass(Circle()).background(.background, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel(name).help(name)
     }
 }
@@ -178,7 +209,6 @@ struct Header: View {
                 Tool("New task", "plus") { board.newTask() }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(SpaceTheme.headerTint(board.project), ignoresSafeAreaEdges: .top)
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { value in
                 guard abs(value.translation.width) > abs(value.translation.height),
@@ -225,7 +255,7 @@ struct Header: View {
                     Label("Filter", systemImage: board.options.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                         .actionPill()
                 }
-            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.horizontal, 12).padding(.top, 10)
+            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.horizontal, 12)
             if board.options.filtered {
                 Button("Clear filters · \(board.tasks.filter(board.options.matches).count) tasks") { board.resetFilters() }
                     .font(.subheadline).padding(.top, 10)
@@ -252,10 +282,10 @@ struct Lanes: View {
                             VStack(spacing: 0) {
                                 heading(lane)
                                 cards(lane)
-                            }
+                            }.laneSurface()
                         }
                         archive
-                    }.padding(.bottom, 8)
+                    }.padding(.horizontal, 6).padding(.bottom, 8)
                 }
             } else {
                 ScrollView(.horizontal) {
@@ -271,7 +301,7 @@ struct Lanes: View {
                                 }
                             }
                             .frame(width: min(460, geo.size.width * 0.91), height: geo.size.height)
-                            .background(.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 12))
+                            .laneSurface()
                             .dropDestination(for: String.self) { ids, _ in
                                 guard let id = ids.first else { return false }
                                 return board.move(id, to: lane)
