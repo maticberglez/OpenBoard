@@ -112,7 +112,7 @@ struct TaskNotes: View {
         else { session.block(command) }
     }
 
-    private var tools: some View {
+    private var tools: NoteTools {
         NoteTools(toggle: session.toggle, block: block, link: {
             url = "https://"
             linking = true
