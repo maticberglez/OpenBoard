@@ -115,8 +115,15 @@ private struct BoardSurface: ViewModifier {
     }
 }
 
+extension SpaceTheme {
+    static func headerTint(_ project: Project?) -> Color {
+        accent(of: project).opacity(0.18 + 0.22 * SpaceTheme(project).intensity)
+    }
+}
+
 struct SpaceSwitcher: View {
     @EnvironmentObject var board: MobileBoard
+    var prominent = false
     var body: some View {
         Menu {
             ForEach(board.projects, id: \.id) { space in
@@ -133,9 +140,10 @@ struct SpaceSwitcher: View {
         } label: {
             HStack(spacing: 8) {
                 ProjectTile(icon: board.project?.icon ?? "", size: 30)
-                Text(board.project?.name ?? "OpenBoard").font(.title2.bold()).lineLimit(1)
+                Text(board.project?.name ?? "OpenBoard")
+                    .font(prominent ? .system(.title, weight: .bold) : .title2.bold())
+                    .multilineTextAlignment(.leading).lineLimit(prominent ? 2 : 1)
                 Image(systemName: "chevron.down").font(.subheadline.bold()).foregroundStyle(.secondary)
-                Circle().fill(SpaceTheme.accent(of: board.project)).frame(width: 10, height: 10)
             }.frame(minHeight: 44).contentShape(Rectangle())
         }.menuIndicator(.hidden).accessibilityHint("Switch space")
     }
@@ -169,6 +177,8 @@ struct Header: View {
                 Spacer(minLength: 4)
                 Tool("New task", "plus") { board.newTask() }
             }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(SpaceTheme.headerTint(board.project), ignoresSafeAreaEdges: .top)
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { value in
                 guard abs(value.translation.width) > abs(value.translation.height),
@@ -215,12 +225,12 @@ struct Header: View {
                     Label("Filter", systemImage: board.options.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                         .actionPill()
                 }
-            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.top, 10)
+            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.horizontal, 12).padding(.top, 10)
             if board.options.filtered {
                 Button("Clear filters · \(board.tasks.filter(board.options.matches).count) tasks") { board.resetFilters() }
                     .font(.subheadline).padding(.top, 10)
             }
-        }.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
+        }.padding(.bottom, 10)
     }
 }
 

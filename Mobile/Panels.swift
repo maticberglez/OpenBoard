@@ -25,13 +25,18 @@ struct PanelView: View {
         }
     }
 
-    private var page: some View {
-        VStack(spacing: 0) {
-            if case .overview = panel {
-                SpaceSwitcher().frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.top, 6)
+    @ViewBuilder private var page: some View {
+        switch panel {
+        case .overview:
+            SpaceOverview().id(board.project?.id)
+        case .sidebar:
+            VStack(spacing: 0) {
+                scrollingContent
+                Divider()
+                link("General settings", "gearshape", .general)
+                    .padding(.horizontal, 16).padding(.top, 4)
             }
-            scrollingContent
+        default: scrollingContent
         }
     }
 
@@ -110,26 +115,7 @@ struct PanelView: View {
             }.padding().tile()
         case .sidebar: sidebar
         case .newProject, .settings: spaceForm
-        case .overview:
-            if let notes = board.project?.notes, !notes.isEmpty { Text(.init(notes)) }
-            let done = board.tasks.filter { $0.status == .done }.count
-            Text("\(done) of \(board.tasks.count) tasks complete").font(.phoneBody.bold())
-            ProgressView(value: Double(done), total: Double(max(1, board.tasks.count)))
-            ForEach(board.lanes, id: \.id) { lane in
-                Button {
-                    board.resetFilters()
-                    board.options.list = false
-                    board.options.lane = lane.id
-                    board.showBoard()
-                } label: {
-                    HStack {
-                        StatusIcon(status: lane.status)
-                        Text(lane.name)
-                        Spacer()
-                        Text("\(board.tasks.filter { $0.laneId == lane.id }.count)")
-                    }.padding().tile()
-                }
-            }
+        case .overview: EmptyView()
         case .search:
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -260,7 +246,6 @@ struct PanelView: View {
             projectList
             link("New space", "plus", .newProject)
             Divider()
-            link("General settings", "gearshape", .general)
             caption(board.project?.name ?? "Space")
             link("Space settings", "slider.horizontal.3", .settings)
             link("Modules", "shippingbox", .modules)
@@ -288,15 +273,18 @@ struct PanelView: View {
         ForEach(board.projects, id: \.id) { space in
             Button { board.select(space); board.showBoard() } label: {
                 HStack {
-                    Circle().fill(SpaceTheme.accent(of: space)).frame(width: 12, height: 12)
                     ProjectTile(icon: space.icon, size: 30)
                     Text(space.name)
                     Spacer()
                     if space.id == board.project?.id { Image(systemName: "checkmark") }
                 }
                 .padding(14)
-                .background(.primary.opacity(space.id == board.project?.id ? 0.1 : 0.045),
-                            in: RoundedRectangle(cornerRadius: 10))
+                .background {
+                    let selected = space.id == board.project?.id
+                    let shape = RoundedRectangle(cornerRadius: 10)
+                    shape.fill(selected ? SpaceTheme.headerTint(space) : SpaceTheme.accent(of: space).opacity(0.14))
+                        .overlay(shape.strokeBorder(selected ? SpaceTheme.accent(of: space).opacity(0.65) : .clear))
+                }
             }
         }
     }
@@ -406,6 +394,111 @@ struct PanelView: View {
         if let result {
             board.select(result)
             board.showBoard()
+        }
+    }
+}
+
+private struct SpaceOverview: View {
+    @EnvironmentObject var board: MobileBoard
+
+    var body: some View {
+        let total = board.tasks.count
+        let done = board.tasks.filter { $0.status == .done }.count
+        let counts = Dictionary(grouping: board.tasks, by: \.laneId).mapValues(\.count)
+        let notes = board.project?.notes.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SpaceSwitcher(prominent: true)
+                    if !notes.isEmpty {
+                        SpaceDescription(notes: notes)
+                            .padding(.horizontal, 4).padding(.bottom, 10)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 12)
+                .background(SpaceTheme.headerTint(board.project))
+
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Task progress").font(.phoneBody.bold())
+                            Spacer()
+                            if total > 0 {
+                                Text(Double(done) / Double(total), format: .percent.precision(.fractionLength(0)))
+                                    .font(.title2.bold()).monospacedDigit()
+                            }
+                        }
+                        if total > 0 {
+                            GeometryReader { proxy in
+                                Capsule().fill(.primary.opacity(0.1))
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(SpaceTheme.accent(of: board.project))
+                                            .frame(width: proxy.size.width * CGFloat(done) / CGFloat(total))
+                                    }
+                            }.frame(height: 8).accessibilityHidden(true)
+                            Text("\(done) of \(total) tasks complete").foregroundStyle(.secondary)
+                        } else {
+                            Text("No tasks yet").foregroundStyle(.secondary)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Lanes").font(.phoneBody.bold())
+                        VStack(spacing: 0) {
+                            ForEach(board.lanes, id: \.id) { lane in
+                                if lane.id != board.lanes.first?.id { Divider().padding(.leading, 50) }
+                                Button {
+                                    board.resetFilters()
+                                    board.options.list = false
+                                    board.options.lane = lane.id
+                                    board.showBoard()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        StatusIcon(status: lane.status).frame(width: 22)
+                                        Text(lane.name).multilineTextAlignment(.leading)
+                                        Spacer()
+                                        Text("\(counts[lane.id, default: 0])").monospacedDigit().foregroundStyle(.secondary)
+                                        Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
+                                }
+                            }
+                        }.tile()
+                    }
+                }.padding(.horizontal, 16).padding(.vertical, 24)
+            }
+            .containerRelativeFrame(.horizontal)
+        }
+        .scrollIndicators(.never)
+    }
+}
+
+private struct SpaceDescription: View {
+    let notes: String
+    @ViewState private var expanded = false
+    @ViewState private var fullHeight: CGFloat = 0
+    @ViewState private var collapsedHeight: CGFloat = 0
+
+    var body: some View {
+        let text = (try? AttributedString(markdown: notes, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(notes)
+        let description = Text(text).font(.phoneBody).lineSpacing(3).foregroundStyle(.primary.opacity(0.85))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            description.lineLimit(expanded ? nil : 3)
+                .background {
+                    description.lineLimit(3).fixedSize(horizontal: false, vertical: true).hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { collapsedHeight = $0 }
+                    description.fixedSize(horizontal: false, vertical: true).hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+            if collapsedHeight > 0 && fullHeight > collapsedHeight + 1 {
+                Button {
+                    withAnimation(.smooth(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    Label(expanded ? "Show less" : "Show more", systemImage: expanded ? "chevron.up" : "chevron.down")
+                        .font(.phoneBody.weight(.medium)).frame(minHeight: 44)
+                }
+            }
         }
     }
 }

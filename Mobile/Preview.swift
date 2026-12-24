@@ -62,6 +62,18 @@ func snapshot(_ board: MobileBoard) {
                     precondition(editor.string.contains("print(name)"))
                 }
                 try capture(mode)
+                if mode == "overview" {
+                    var example = initialSpace
+                    example.notes = "Keep the iPhone app and the Mac board in sync. Review the release checklist, test new builds on both devices, and collect feedback from the team before sending the next update.\n\nCheck all open issues before release."
+                    board.project = example
+                    try? await Task.sleep(for: .milliseconds(500))
+                    try capture("overview-long")
+                    example.notes = "   "
+                    board.project = example
+                    try? await Task.sleep(for: .milliseconds(400))
+                    try capture("overview-empty")
+                    board.project = initialSpace
+                }
                 if mode == "kanban" || mode == "list" {
                     let lane = board.lanes.first { $0.status == .backlog }!
                     let rows = board.cards(lane).filter { row in !board.pins.contains { $0.itemId == row.id } }

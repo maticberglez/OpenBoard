@@ -89,7 +89,7 @@ struct DockBar: View {
             .frame(maxWidth: .infinity, minHeight: 50)
             .background {
                 if selected {
-                    Capsule().fill(.primary.opacity(0.13)).matchedGeometryEffect(id: "selection", in: selection)
+                    Capsule().fill(SpaceTheme.headerTint(board.project)).matchedGeometryEffect(id: "selection", in: selection)
                 }
             }
             .contentShape(Capsule())
