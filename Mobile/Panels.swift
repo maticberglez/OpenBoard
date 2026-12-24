@@ -133,24 +133,27 @@ struct PanelView: View {
         case .search: EmptyView()
         case .archive:
             if board.archived.isEmpty { ContentUnavailableView("No archived tasks", systemImage: "archivebox") }
-            ForEach(board.archived, id: \.id) { item in
-                HStack {
-                    Text(item.title)
-                    Spacer()
-                    Button("Restore", systemImage: "arrow.uturn.backward") { board.change { _ = try $0.restoreTask(id: item.id) } }
-                }.padding().tile()
+            LazyVStack(spacing: board.options.list ? 0 : MobileBoard.cardGap) {
+                ForEach(board.archived, id: \.id) { item in
+                    TaskFace(item: item)
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                board.change { _ = try $0.restoreTask(id: item.id) }
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .frame(width: 34, height: 34).phoneGlass(Circle())
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Restore \(item.title)").help("Restore task")
+                            .padding(3)
+                        }
+                }
             }
         case .types:
-            VStack(spacing: 0) {
-                ForEach(board.types, id: \.id) { type in
-                    if type.id != board.types.first?.id { Divider().padding(.leading, 60) }
-                    HStack(spacing: 12) {
-                        KindIcon(style: type.style, size: 36)
-                        Text(type.name).fontWeight(.medium)
-                        Spacer()
-                    }.padding(.horizontal, 12).frame(minHeight: 56)
-                }
-            }.tile()
+            managedRows(board.types, id: \.id) { type in
+                managedRow(type.style, navigates: false)
+            }
             Text("Add task type").font(.phoneBody.bold()).padding(.top, 10)
             addField("New type") { store, _ in
                 _ = try store.saveTaskType(item: TaskType(id: "", name: input, symbol: symbol, color: color))
@@ -158,18 +161,28 @@ struct PanelView: View {
             colors
             iconPicker
         case .labels:
-            labelList
+            managedRows(board.labels, id: \.id) { label in
+                Button {
+                    board.resetFilters()
+                    board.options.label = label.id
+                    board.showBoard()
+                } label: {
+                    managedRow(TaskKindStyle(title: label.name, symbol: "tag.fill", color: Palette.color(label.color)))
+                }
+            }
+            Text("Add label").font(.phoneBody.bold()).padding(.top, 10)
             addField("New label") { store, space in
                 _ = try store.createLabel(projectId: space.id, name: input, color: color)
             }
             colors
         case .modules:
-            moduleList
+            managedRows(board.modules, id: \.id) { module in moduleRow(module) }
+            Text("Add module").font(.phoneBody.bold()).padding(.top, 10)
             addField("New module") { store, space in
                 _ = try store.createModule(projectId: space.id, name: input, description: "")
             }
         case .lanes:
-            ForEach(board.lanes, id: \.id) { lane in
+            managedRows(board.lanes, id: \.id, inset: 14) { lane in
                 HStack {
                     Text(lane.name).fontWeight(.medium)
                     Spacer()
@@ -178,18 +191,39 @@ struct PanelView: View {
                             board.change { _ = try $0.setLaneStatus(id: lane.id, status: kind) }
                         }.fixedSize()
                     } else { Image(systemName: "lock").foregroundStyle(.secondary) }
-                }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 60).tile()
+                }.padding(.horizontal, 14).frame(minHeight: 54)
             }
-            caption("Add lane")
-            HStack {
-                Text("Status")
-                Spacer()
-                statusMenu(status) { status = $0 }
-            }
-            addField("New lane") { store, space in
-                _ = try store.createLane(projectId: space.id, name: input, status: status)
-            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Add lane").font(.phoneBody.bold())
+                HStack {
+                    Text("Status")
+                    Spacer()
+                    statusMenu(status) { status = $0 }
+                }
+                addField("New lane") { store, space in
+                    _ = try store.createLane(projectId: space.id, name: input, status: status)
+                }
+            }.padding(14).tile().padding(.top, 12)
         }
+    }
+
+    private func managedRows<Item, Row: View>(_ items: [Item], id: KeyPath<Item, String>, inset: CGFloat = 52,
+                                              @ViewBuilder row: @escaping (Item) -> Row) -> some View {
+        VStack(spacing: 0) {
+            ForEach(items, id: id) { item in
+                if item[keyPath: id] != items.first?[keyPath: id] { Divider().padding(.leading, inset) }
+                row(item)
+            }
+        }.tile()
+    }
+
+    private func managedRow(_ style: TaskKindStyle, navigates: Bool = true) -> some View {
+        HStack(spacing: 12) {
+            KindIcon(style: style, size: 26).accessibilityHidden(true)
+            Text(style.title).font(.phoneBody.weight(.medium)).multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if navigates { Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary) }
+        }.padding(.horizontal, 14).frame(minHeight: 48).contentShape(Rectangle())
     }
 
     private func statusMenu(_ current: TaskStatus, apply: @escaping (TaskStatus) -> Void) -> some View {
@@ -270,36 +304,12 @@ struct PanelView: View {
             board.options.module = module.id
             board.showBoard()
         } label: {
-            HStack {
-                Label(module.name, systemImage: "shippingbox")
-                Spacer()
-                Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
-            }.frame(minHeight: 44).contentShape(Rectangle())
+            managedRow(TaskKindStyle(title: module.name, symbol: "shippingbox", color: .primary))
         }.contextMenu {
             if board.pins.contains(where: { $0.itemId == module.id }) {
                 Button("Unpin") { board.change { try $0.unpinItem(kind: .module, itemId: module.id) } }
             } else {
                 Button("Pin") { board.change { _ = try $0.pinItem(kind: .module, itemId: module.id) } }
-            }
-        }
-    }
-
-    private var moduleList: some View {
-        ForEach(board.modules, id: \.id) { moduleRow($0) }
-    }
-
-    private var labelList: some View {
-        ForEach(board.labels, id: \.id) { label in
-            Button {
-                board.resetFilters()
-                board.options.label = label.id
-                board.showBoard()
-            } label: {
-                HStack {
-                    LabelPill(label: label).fixedSize()
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
-                }.frame(minHeight: 44).contentShape(Rectangle())
             }
         }
     }
@@ -312,9 +322,11 @@ struct PanelView: View {
         }
         return HStack(spacing: 10) {
             if case .types = panel {
-                KindIcon(style: TaskType(id: "", name: input, symbol: symbol, color: color).style, size: 34)
+                KindIcon(style: TaskType(id: "", name: input, symbol: symbol, color: color).style, size: 26)
             } else if case .labels = panel {
-                Circle().fill(Palette.color(color)).frame(width: 12, height: 12)
+                KindIcon(style: TaskKindStyle(title: name, symbol: "tag.fill", color: Palette.color(color)), size: 26)
+            } else if case .modules = panel {
+                KindIcon(style: TaskKindStyle(title: name, symbol: "shippingbox", color: .primary), size: 26)
             }
             TextField(name, text: $input).textFieldStyle(.plain).submitLabel(.done).onSubmit(submit)
             Button(action: submit) {

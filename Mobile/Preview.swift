@@ -21,7 +21,7 @@ func snapshot(_ board: MobileBoard) {
             board.tab = .spaces
             try? await Task.sleep(for: .milliseconds(350))
             let initialSpace = board.project!
-            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "general", "move"] {
+            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "archive", "general", "move"] {
                 if mode == "alternate" { board.select(board.projects[1]) }
                 if mode == "task" { board.select(initialSpace) }
                 board.options.list = mode == "list"
@@ -46,6 +46,14 @@ func snapshot(_ board: MobileBoard) {
                 if mode == "manage-labels" { board.panel = .labels }
                 if mode == "types" { board.panel = .types }
                 if mode == "lanes" { board.panel = .lanes }
+                if mode == "archive" {
+                    let pinned = Set(board.pins.map(\.itemId))
+                    let examples = board.tasks.filter { !pinned.contains($0.id) && !$0.labelIds.isEmpty }.prefix(3)
+                    precondition(board.change { store in
+                        for item in examples { _ = try store.archiveTask(id: item.id) }
+                    })
+                    board.panel = .archive
+                }
                 if mode == "general" { board.panel = .general }
                 if mode == "create" { board.newTask() }
                 if mode == "task", var example = board.tasks.first {
@@ -69,6 +77,16 @@ func snapshot(_ board: MobileBoard) {
                     precondition(editor.string.contains("print(name)"))
                 }
                 try capture(mode)
+                if mode == "archive" {
+                    precondition(!board.archived.isEmpty)
+                    board.options.list = true
+                    try? await Task.sleep(for: .milliseconds(400))
+                    try capture("archive-list")
+                    precondition(board.change { store in
+                        for item in board.archived { _ = try store.restoreTask(id: item.id) }
+                    })
+                    precondition(board.archived.isEmpty)
+                }
                 if mode == "overview" {
                     var example = initialSpace
                     example.notes = "Keep the iPhone app and the Mac board in sync. Review the release checklist, test new builds on both devices, and collect feedback from the team before sending the next update.\n\nCheck all open issues before release."
@@ -220,10 +238,15 @@ func snapshot(_ board: MobileBoard) {
         board.finishMove(to: done)
         precondition(board.moving == nil && board.options.lane == done.id)
         precondition(board.cards(done).contains { $0.id == edit.id })
+        let beforeArchive = board.tasks.first { $0.id == edit.id }!
         precondition(board.change { _ = try $0.archiveTask(id: edit.id) })
-        precondition(board.archived.contains { $0.id == edit.id })
+        let archived = board.archived.first { $0.id == edit.id }!
+        precondition(archived.kind == beforeArchive.kind && archived.priority == beforeArchive.priority
+                     && archived.title == beforeArchive.title && archived.labelIds == beforeArchive.labelIds
+                     && archived.dueDate == beforeArchive.dueDate && archived.moduleId == beforeArchive.moduleId
+                     && archived.laneId == beforeArchive.laneId && archived.notes == beforeArchive.notes)
         precondition(board.change { _ = try $0.restoreTask(id: edit.id) })
-        precondition(board.tasks.contains { $0.id == edit.id })
+        precondition(board.tasks.contains(beforeArchive))
         print("Mobile board checks passed")
         NSApp.terminate(nil)
     }
