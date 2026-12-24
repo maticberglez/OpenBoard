@@ -1,0 +1,37 @@
+name: SideStore IPA
+
+on:
+  push:
+    branches: [ios-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare iPhone toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          rustup target add aarch64-apple-ios
+      - name: Build and verify iPhone package
+        run: |
+          Mobile/build.sh ipa
+          unzip -q dist/OpenBoard.ipa -d "$RUNNER_TEMP/verify"
+          app="$RUNNER_TEMP/verify/Payload/OpenBoard.app"
+          plutil -lint "$app/Info.plist"
+          xcrun lipo -verify_arch arm64 "$app/OpenBoard"
+          codesign --verify --strict "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenBoard-iPhone
+          path: dist/OpenBoard.ipa
+          if-no-files-found: error
+          retention-days: 7
