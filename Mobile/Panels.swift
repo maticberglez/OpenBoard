@@ -11,13 +11,43 @@ struct PanelView: View {
     @ViewState private var intensity = 75.0
     @ViewState private var grain = 10.0
     @ViewState private var gradient: [String] = []
-    @ViewState private var matches: [TaskItem] = []
     @AppStorage("mobileAppearance") private var appearance = "System"
 
     @AppStorage("showCardDetails") private var showDetails = true
     @FocusState private var searching: Bool
 
     var body: some View {
+        switch panel {
+        case .sidebar, .overview, .search:
+            page
+        default:
+            sheet
+        }
+    }
+
+    private var page: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(title).font(.title2.bold())
+                Spacer()
+                if case .overview = panel, let space = board.project {
+                    ProjectTile(icon: space.icon, size: 24)
+                    Text(space.name).lineLimit(1).foregroundStyle(.secondary)
+                }
+            }.frame(minHeight: 44).padding(.horizontal, 16).padding(.top, 6)
+            scrollingContent
+        }
+    }
+
+    private var scrollingContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                content
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+        }.scrollDismissesKeyboard(.interactively)
+    }
+
+    private var sheet: some View {
         VStack(spacing: 0) {
             #if os(macOS)
             Capsule().fill(.secondary.opacity(0.4)).frame(width: 40, height: 5)
@@ -35,11 +65,7 @@ struct PanelView: View {
                     Spacer()
                     Tool("Close", "xmark") { board.panel = nil }
                 }.padding(.horizontal, 16)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        content
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                }.scrollDismissesKeyboard(.interactively)
+                scrollingContent
             }
         }
         .backgroundTheme(board.project)
@@ -91,14 +117,14 @@ struct PanelView: View {
         case .overview:
             if let notes = board.project?.notes, !notes.isEmpty { Text(.init(notes)) }
             let done = board.tasks.filter { $0.status == .done }.count
-            Text("\(done) of \(board.tasks.count) tasks complete").font(.headline)
+            Text("\(done) of \(board.tasks.count) tasks complete").font(.phoneBody.bold())
             ProgressView(value: Double(done), total: Double(max(1, board.tasks.count)))
             ForEach(board.lanes, id: \.id) { lane in
                 Button {
                     board.resetFilters()
                     board.options.list = false
                     board.options.lane = lane.id
-                    board.panel = nil
+                    board.showBoard()
                 } label: {
                     HStack {
                         StatusIcon(status: lane.status)
@@ -109,22 +135,37 @@ struct PanelView: View {
                 }
             }
         case .search:
-            TextField("Search all spaces", text: $input).textFieldStyle(.plain).padding().tile()
-                .focused($searching).onAppear { searching = true }
-                .onChange(of: input) { _, value in
-                    matches = board.read { try $0.searchTasks(query: value, limit: 50) } ?? []
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search all spaces", text: $board.searchQuery)
+                    .textFieldStyle(.plain).focused($searching).submitLabel(.search)
+                    .onAppear { searching = true }
+                if !board.searchQuery.isEmpty {
+                    Button { board.searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Clear search")
                 }
-            ForEach(matches, id: \.id) { item in
+            }.padding(.horizontal, 12).frame(minHeight: 48).tile()
+            if !board.searchQuery.isEmpty && board.searchResults.isEmpty {
+                ContentUnavailableView.search(text: board.searchQuery)
+            }
+            ForEach(board.searchResults, id: \.id) { item in
                 Button {
                     if let space = board.projects.first(where: { $0.id == item.projectId }) {
+                        searching = false
                         board.select(space)
                         board.panel = .task(item)
                     }
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(item.title)
-                        Text(board.projects.first { $0.id == item.projectId }?.name ?? "").foregroundStyle(.secondary)
-                    }.padding(10)
+                    HStack(spacing: 12) {
+                        StatusIcon(status: item.status)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.title).multilineTextAlignment(.leading)
+                            Text(board.projects.first { $0.id == item.projectId }?.name ?? "")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }.padding(.vertical, 8).contentShape(Rectangle())
                 }
             }
         case .archive:
@@ -249,13 +290,22 @@ struct PanelView: View {
 
     private var projectList: some View {
         ForEach(board.projects, id: \.id) { space in
-            Button { board.select(space); board.panel = nil } label: {
+            Button { board.select(space); board.showBoard() } label: {
                 HStack {
                     ProjectTile(icon: space.icon, size: 30)
                     Text(space.name)
                     Spacer()
                     if space.id == board.project?.id { Image(systemName: "checkmark") }
-                }.padding(12).background(SpaceTheme.accent(of: space).opacity(space.id == board.project?.id ? 0.25 : 0.11), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .padding(14)
+                .background {
+                    let theme = SpaceTheme(space)
+                    let selected = space.id == board.project?.id
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(LinearGradient(colors: theme.stops, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .opacity(selected ? 0.48 : 0.27)
+                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(selected ? 0.24 : 0.07)))
+                }
             }
         }
     }
@@ -264,7 +314,7 @@ struct PanelView: View {
         Button {
             board.resetFilters()
             board.options.module = module.id
-            board.panel = nil
+            board.showBoard()
         } label: {
             Label(module.name, systemImage: "shippingbox").frame(minHeight: 44)
         }.contextMenu {
@@ -285,11 +335,10 @@ struct PanelView: View {
             Button {
                 board.resetFilters()
                 board.options.label = label.id
-                board.panel = nil
+                board.showBoard()
             } label: {
                 HStack {
-                    Circle().fill(Palette.color(label.color)).frame(width: 9, height: 9)
-                    Text(label.name)
+                    LabelPill(label: label)
                 }.frame(minHeight: 44)
             }
         }
@@ -365,7 +414,7 @@ struct PanelView: View {
         } else { return }
         if let result {
             board.select(result)
-            board.panel = nil
+            board.showBoard()
         }
     }
 }

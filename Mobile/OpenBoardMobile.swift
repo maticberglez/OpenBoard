@@ -33,13 +33,25 @@ struct Phone: View {
             }
     }
 
-    private var surface: some View {
-        ZStack {
+    @ViewBuilder private var page: some View {
+        switch board.tab {
+        case .board:
             VStack(spacing: 0) {
                 Header()
                 Lanes().id(board.project?.id)
                     .animation(.smooth, value: board.options.list)
                     .animation(Board.motion, value: board.pins.map(\.id))
+            }
+        case .spaces: PanelView(panel: .sidebar)
+        case .overview: PanelView(panel: .overview)
+        case .search: PanelView(panel: .search)
+        }
+    }
+
+    private var surface: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                page
                 DockBar()
             }
             .backgroundTheme(board.project)
@@ -90,7 +102,7 @@ private struct PageSurface: ViewModifier {
             Color(white: scheme == .dark ? 0.105 : 0.966).ignoresSafeArea()
             let theme = SpaceTheme(project)
             LinearGradient(colors: theme.stops, startPoint: .topLeading, endPoint: .bottomTrailing)
-                .opacity(theme.intensity * (scheme == .dark ? 0.22 : 0.27))
+                .opacity(theme.intensity * (scheme == .dark ? 0.36 : 0.43))
                 .ignoresSafeArea().allowsHitTesting(false)
             if theme.grain > 0 {
                 ThemeBackground(theme: theme, progress: 0, isWash: true).opacity(0.22).ignoresSafeArea()

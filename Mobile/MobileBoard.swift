@@ -22,6 +22,10 @@ struct BoardOptions: Equatable {
     }
 }
 
+enum MainTab: String {
+    case spaces, overview, board, search
+}
+
 enum Panel: Identifiable {
     case general, sidebar, search, types, archive, trash, overview, settings, newProject
     case task(TaskItem), create(Lane), labels, modules, lanes
@@ -102,7 +106,32 @@ final class MobileBoard: ObservableObject {
     @Published var pins: [Pin] = []
     @Published var archived: [TaskItem] = []
     @Published var trash: [TrashItem] = []
+    @Published var tab: MainTab = .board
+    @Published var searchQuery = "" {
+        didSet { if searchQuery != oldValue { refreshSearch() } }
+    }
+    @Published private(set) var searchResults: [TaskItem] = []
+
+    private func refreshSearch() {
+        searchResults = searchQuery.isEmpty ? [] : read { try $0.searchTasks(query: searchQuery, limit: 50) } ?? []
+    }
+
     @Published var panel: Panel?
+
+    func activate(_ destination: MainTab) {
+        if destination == .board && tab == .board {
+            options.list.toggle()
+        } else {
+            if destination == .search { refreshSearch() }
+            tab = destination
+        }
+    }
+
+    func showBoard() {
+        panel = nil
+        tab = .board
+    }
+
     @Published var error: String?
     @Published var options = BoardOptions() {
         didSet {
@@ -197,6 +226,7 @@ final class MobileBoard: ObservableObject {
     func change(_ action: (ProjectStore) throws -> Void) -> Bool {
         guard let project, read(action) != nil else { return false }
         select(project)
+        if tab == .search { refreshSearch() }
         return true
     }
 

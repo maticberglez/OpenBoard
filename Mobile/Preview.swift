@@ -17,7 +17,10 @@ func snapshot(_ board: MobileBoard) {
                 let path = "/tmp/mobile-\(prefix)\(mode)-\(dark ? "dark" : "light").png"
                 try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
             }
-            for mode in ["kanban", "list", "task", "editing", "code", "labels", "create", "spaces", "lanes", "general", "move"] {
+            let initialSpace = board.project!
+            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "labels", "create", "spaces", "overview", "search", "lanes", "general", "move"] {
+                if mode == "alternate" { board.select(board.projects[1]) }
+                if mode == "task" { board.select(initialSpace) }
                 board.options.list = mode == "list"
                 if mode == "labels" {
                     guard let editor = findEditor(view), let scroll = editor.enclosingScrollView?.enclosingScrollView,
@@ -30,7 +33,9 @@ func snapshot(_ board: MobileBoard) {
                     window.makeFirstResponder(editor)
                     editor.scrollToVisible(editor.bounds)
                 } else {
-                    board.panel = mode == "spaces" ? .sidebar : nil
+                    board.panel = nil
+                    board.tab = MainTab(rawValue: mode) ?? .board
+                    if mode == "search" { board.searchQuery = "task" }
                 }
                 if mode == "lanes" { board.panel = .lanes }
                 if mode == "general" { board.panel = .general }
@@ -65,6 +70,17 @@ func snapshot(_ board: MobileBoard) {
                 }
             }
         }
+        board.options.list = false
+        for tab in [MainTab.spaces, .overview, .search, .board] {
+            board.activate(tab)
+            precondition(board.tab == tab && board.panel == nil && !board.options.list)
+        }
+        board.activate(.board)
+        precondition(board.options.list)
+        board.activate(.search)
+        board.activate(.board)
+        precondition(board.options.list && board.searchQuery == "task" && !board.searchResults.isEmpty)
+        board.activate(.board)
         checkNoteTools()
         board.panel = nil
         let first = board.project!
@@ -83,13 +99,22 @@ func snapshot(_ board: MobileBoard) {
         let lane = board.lanes.first { $0.status == .todo }!
         let done = board.lanes.first { $0.status == .done }!
         let original = board.read { try $0.createTask(laneId: lane.id, title: "Check mobile", atTop: true) }!
+        board.activate(.search)
+        board.searchQuery = "Check mobile"
+        precondition(board.searchResults.contains { $0.id == original.id })
+        board.panel = .task(original)
         var edit = original
+        edit.title = "Renamed preview item"
         edit.priority = .urgent
         edit.labelIds = [board.labels.first!.id]
         edit.moduleId = board.modules.first!.id
         edit.notes = "Verify metadata"
         edit.dueDate = Day.today
         precondition(board.change { _ = try $0.saveTaskEdit(task: edit, expected: original, pendingImages: [], pruneAttachments: false) })
+        board.panel = nil
+        precondition(board.tab == .search && board.searchQuery == "Check mobile")
+        precondition(!board.searchResults.contains { $0.id == original.id })
+        board.showBoard()
         board.options.priority = .urgent
         board.options.sort = .priority
         precondition(board.cards(lane).contains { $0.id == edit.id && $0.labelIds == edit.labelIds })

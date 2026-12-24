@@ -59,33 +59,39 @@ extension View {
 struct DockBar: View {
     @EnvironmentObject var board: MobileBoard
 
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(spacing: 8) {
-            tab("Spaces", "square.stack.3d.up") { board.panel = .sidebar }
-            tab("Overview", "square.grid.2x2") { board.panel = .overview }
-            tab(board.options.list ? "List" : "Kanban",
-                board.options.list ? "list.bullet" : "rectangle.split.3x1", selected: true) {
-                board.options.list.toggle()
-            }
-            .accessibilityHint(board.options.list ? "Switch to Kanban" : "Switch to List")
-            tab("Search", "magnifyingglass") { board.panel = .search }
+            tab(.spaces, "Spaces", "square.stack.3d.up")
+            tab(.overview, "Overview", "square.grid.2x2")
+            tab(.board, board.options.list ? "List" : "Kanban",
+                board.options.list ? "list.bullet" : "rectangle.split.3x1")
+                .accessibilityHint(board.tab == .board ? (board.options.list ? "Switch to Kanban" : "Switch to List") : "Show board")
+            tab(.search, "Search", "magnifyingglass")
         }
         .padding(7)
         .phoneGlass(Capsule(), interactive: false)
         .shadow(color: .black.opacity(0.1), radius: 9, y: 4)
         .padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 4)
-        .animation(.easeOut(duration: 0.18), value: board.options.list)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: board.tab)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: board.options.list)
     }
 
-    private func tab(_ title: String, _ icon: String, selected: Bool = false,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func tab(_ destination: MainTab, _ title: String, _ icon: String) -> some View {
+        let selected = board.tab == destination
+        return Button { board.activate(destination) } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 22, weight: .medium))
                 Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(.primary.opacity(selected ? 0.12 : 0), in: Capsule())
+            .background {
+                if selected {
+                    Capsule().fill(.primary.opacity(0.13)).matchedGeometryEffect(id: "selection", in: selection)
+                }
+            }
             .contentShape(Capsule())
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -99,37 +105,25 @@ struct LabelPill: View {
 
     var body: some View {
         let color = Palette.color(label.color)
-        if let selected {
-            let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-            HStack(spacing: 5) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .opacity(selected ? 1 : 0)
-                    .background {
-                        if !selected {
-                            RoundedRectangle(cornerRadius: 3).strokeBorder(.secondary, lineWidth: 1.2)
-                                .frame(width: 12, height: 12)
-                        }
-                    }
+        let active = selected != false
+        let editing = selected != nil
+        HStack(spacing: 5) {
+            if let selected {
+                Image(systemName: selected ? "checkmark" : "circle")
+                    .font(.system(size: 12, weight: .semibold)).frame(width: 14)
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
                     .accessibilityHidden(true)
-                Text(label.name).font(.system(size: 15, weight: .medium))
-                    .lineLimit(1).frame(maxWidth: 208, alignment: .leading)
-            }
-            .padding(.horizontal, 8).frame(minHeight: 30)
-            .background(selected ? color.opacity(0.26) : Color.primary.opacity(0.045), in: shape)
-            .overlay(shape.strokeBorder(selected ? color.opacity(0.8) : Color.primary.opacity(0.16)))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
-            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        } else {
-            HStack(spacing: 5) {
+            } else {
                 Circle().fill(color).frame(width: 8, height: 8)
-                Text(label.name).lineLimit(1).frame(maxWidth: 174, alignment: .leading)
             }
-            .font(.system(size: 14, weight: .medium))
-            .padding(.horizontal, 7).frame(minHeight: 28)
-            .background(color.opacity(0.08), in: Capsule())
-            .overlay(Capsule().strokeBorder(color.opacity(0.22)))
+            Text(label.name).lineLimit(1).frame(maxWidth: editing ? 208 : 174, alignment: .leading)
         }
+        .font(.system(size: editing ? 15 : 14, weight: .medium))
+        .padding(.horizontal, 9).frame(minHeight: 30)
+        .background(active ? color.opacity(0.19) : Color.primary.opacity(0.045), in: Capsule())
+        .overlay(Capsule().strokeBorder(active ? color.opacity(0.55) : Color.primary.opacity(0.16)))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
+        .frame(minWidth: 44, minHeight: editing ? 44 : 30).contentShape(Rectangle())
     }
 }
 
