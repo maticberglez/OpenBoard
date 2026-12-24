@@ -16,7 +16,11 @@ enum RichNote {
     static let source = NSAttributedString.Key("OpenBoard.marker")
     static let heading = NSAttributedString.Key("OpenBoard.heading")
     static let codeBlock = NSAttributedString.Key("OpenBoard.codeBlock")
-    static let fontSize: CGFloat = 16
+    #if os(iOS)
+    static var fontSize: CGFloat { UIFont.preferredFont(forTextStyle: .body).pointSize }
+    #else
+    static let fontSize: CGFloat = 17
+    #endif
     private static let paragraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 4

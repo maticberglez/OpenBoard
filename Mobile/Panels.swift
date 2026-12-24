@@ -14,24 +14,36 @@ struct PanelView: View {
     @ViewState private var matches: [TaskItem] = []
     @AppStorage("mobileAppearance") private var appearance = "System"
 
+    @AppStorage("showCardDetails") private var showDetails = true
+    @FocusState private var searching: Bool
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(title).font(.title2.bold())
-                Spacer()
-                Tool("Close", "xmark") { board.panel = nil }
-            }.padding(.horizontal, 16).padding(.top, 8)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    content
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            #if os(macOS)
+            Capsule().fill(.secondary.opacity(0.4)).frame(width: 40, height: 5)
+                .frame(maxWidth: .infinity).frame(height: 22).contentShape(Rectangle())
+                .gesture(DragGesture().onEnded { if $0.translation.height > 30 { board.panel = nil } })
+            #else
+            Color.clear.frame(height: 20)
+            #endif
+            switch panel {
+            case .task(let item): TaskEditor(original: item, lane: item.laneId)
+            case .create(let lane): TaskEditor(original: nil, lane: lane.id)
+            default:
+                HStack {
+                    Text(title).font(.title2.bold())
+                    Spacer()
+                    Tool("Close", "xmark") { board.panel = nil }
+                }.padding(.horizontal, 16)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        content
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                }.scrollDismissesKeyboard(.interactively)
             }
         }
         .backgroundTheme(board.project)
-        .clipShape(RoundedRectangle(cornerRadius: 22))
-        .padding(.horizontal, 7).padding(.bottom, 7).padding(.top, 36)
-        .font(.system(size: 15))
+        .font(.phoneBody)
         .onAppear {
             if case .settings = panel, let space = board.project {
                 input = space.name
@@ -46,7 +58,8 @@ struct PanelView: View {
 
     private var title: String {
         switch panel {
-        case .sidebar: board.project?.name ?? "Spaces"
+        case .sidebar: "Spaces"
+        case .general: "General settings"
         case .search: "Search"
         case .archive: "Archived tasks"
         case .trash: "Trash"
@@ -58,14 +71,21 @@ struct PanelView: View {
         case .types: "Task types"
         case .labels: "Labels"
         case .modules: "Modules"
-        case .lanes: "Lanes"
+        case .lanes: "Manage lanes"
         }
     }
 
     @ViewBuilder private var content: some View {
         switch panel {
-        case .task(let item): TaskEditor(original: item, lane: item.laneId)
-        case .create(let lane): TaskEditor(original: nil, lane: lane.id)
+        case .task, .create: EmptyView()
+        case .general:
+            VStack(spacing: 16) {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
+                }.pickerStyle(.menu)
+                Divider()
+                Toggle("Show task details on cards", isOn: $showDetails).toggleStyle(.switch)
+            }.padding().tile()
         case .sidebar: sidebar
         case .newProject, .settings: spaceForm
         case .overview:
@@ -90,6 +110,7 @@ struct PanelView: View {
             }
         case .search:
             TextField("Search all spaces", text: $input).textFieldStyle(.plain).padding().tile()
+                .focused($searching).onAppear { searching = true }
                 .onChange(of: input) { _, value in
                     matches = board.read { try $0.searchTasks(query: value, limit: 50) } ?? []
                 }
@@ -151,20 +172,20 @@ struct PanelView: View {
         case .lanes:
             ForEach(board.lanes, id: \.id) { lane in
                 HStack {
-                    StatusIcon(status: lane.status)
-                    Text(lane.name)
+                    Text(lane.name).fontWeight(.medium)
                     Spacer()
                     if lane.status != .backlog {
-                        Menu(lane.status.title) {
-                            ForEach(TaskStatus.boardKinds, id: \.self) { kind in
-                                Button(kind.title, systemImage: kind.symbol) { board.change { _ = try $0.setLaneStatus(id: lane.id, status: kind) } }
-                            }
-                        }.fixedSize()
-                    }
-                }.padding(10).tile()
+                        statusMenu(lane.status) { kind in
+                            board.change { _ = try $0.setLaneStatus(id: lane.id, status: kind) }
+                        }
+                    } else { Image(systemName: "lock").foregroundStyle(.secondary) }
+                }.padding(.horizontal, 14).frame(minHeight: 60).tile()
             }
-            Picker("Status", selection: $status) {
-                ForEach(TaskStatus.boardKinds, id: \.self) { Text($0.title).tag($0) }
+            caption("Add lane")
+            HStack {
+                Text("Status")
+                Spacer()
+                statusMenu(status) { status = $0 }
             }
             addField("New lane") { store, space in
                 _ = try store.createLane(projectId: space.id, name: input, status: status)
@@ -172,22 +193,43 @@ struct PanelView: View {
         }
     }
 
+    private func statusMenu(_ current: TaskStatus, apply: @escaping (TaskStatus) -> Void) -> some View {
+        Menu {
+            ForEach(TaskStatus.boardKinds, id: \.self) { kind in
+                Button(kind.title, systemImage: kind.symbol) { apply(kind) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                StatusIcon(status: current)
+                Text(current.title)
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }.actionPill()
+        }.menuIndicator(.hidden)
+    }
+
     private func link(_ name: String, _ symbol: String, _ destination: Panel) -> some View {
         Button { board.panel = destination } label: {
-            Label(name, systemImage: symbol).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: 12) {
+                Image(systemName: symbol).frame(width: 28).foregroundStyle(Color.accentColor)
+                Text(name).multilineTextAlignment(.leading)
+                Spacer()
+                Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+            }.frame(minHeight: 46).contentShape(Rectangle())
         }
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            link("Search", "magnifyingglass", .search)
-            link("Overview", "square.grid.2x2", .overview)
-            Button { board.resetFilters(); board.panel = nil } label: {
-                Label("Board", systemImage: "square.3.layers.3d").frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            projectList
+            link("New space", "plus", .newProject)
+            Divider()
+            link("General settings", "gearshape", .general)
+            caption(board.project?.name ?? "Space")
+            link("Space settings", "slider.horizontal.3", .settings)
             link("Modules", "shippingbox", .modules)
             link("Labels", "tag", .labels)
+            link("Task types", "checkmark.square", .types)
+            link("Trash", "trash", .trash)
             if !board.pins.isEmpty {
                 caption("Pinned")
                 ForEach(board.pins, id: \.id) { pin in
@@ -198,35 +240,22 @@ struct PanelView: View {
                     }
                 }
             }
-            caption("Spaces")
-            projectList
-            link("New space", "plus", .newProject)
-            caption("Modules")
-            moduleList
-            caption("Labels")
-            labelList
-            Divider().padding(.vertical, 10)
-            link("Task types", "checkmark.square", .types)
-            link("Space settings", "gearshape", .settings)
-            link("Archived tasks", "archivebox", .archive)
-            link("Trash", "trash", .trash)
-            Transfer()
         }
     }
 
     private func caption(_ name: String) -> some View {
-        Text(name).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 14)
+        Text(name).font(.phoneBody.bold()).foregroundStyle(.secondary).padding(.top, 14)
     }
 
     private var projectList: some View {
         ForEach(board.projects, id: \.id) { space in
             Button { board.select(space); board.panel = nil } label: {
                 HStack {
-                    ProjectTile(icon: space.icon, size: 23)
+                    ProjectTile(icon: space.icon, size: 30)
                     Text(space.name)
                     Spacer()
                     if space.id == board.project?.id { Image(systemName: "checkmark") }
-                }.padding(8).background(SpaceTheme.accent(of: space).opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                }.padding(12).background(SpaceTheme.accent(of: space).opacity(space.id == board.project?.id ? 0.19 : 0.065), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -237,7 +266,7 @@ struct PanelView: View {
             board.options.module = module.id
             board.panel = nil
         } label: {
-            Label(module.name, systemImage: "shippingbox").frame(minHeight: 36)
+            Label(module.name, systemImage: "shippingbox").frame(minHeight: 44)
         }.contextMenu {
             if board.pins.contains(where: { $0.itemId == module.id }) {
                 Button("Unpin") { board.change { try $0.unpinItem(kind: .module, itemId: module.id) } }
@@ -261,7 +290,7 @@ struct PanelView: View {
                 HStack {
                     Circle().fill(Palette.color(label.color)).frame(width: 9, height: 9)
                     Text(label.name)
-                }.frame(minHeight: 36)
+                }.frame(minHeight: 44)
             }
         }
     }
@@ -312,9 +341,6 @@ struct PanelView: View {
                     }.accessibilityLabel(symbol)
                 }
             }
-            Picker("Appearance", selection: $appearance) {
-                ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-            }.pickerStyle(.menu)
         }.overlay(alignment: .topTrailing) {
             Button(action: saveSpace) { Text("Save").actionPill() }
                 .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

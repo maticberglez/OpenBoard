@@ -18,9 +18,14 @@ struct TaskEditor: View {
     @ViewState private var showingHistory = false
     @ViewState private var expanded: String?
 
+    @FocusState private var titleFocused: Bool
+    @StateObject private var session = NoteSession()
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
+        VStack(spacing: 0) {
+            HStack {
+                Tool("Cancel", "xmark") { board.panel = nil }
+                Spacer()
                 if let item = expected {
                     Button { showingHistory.toggle() } label: { Text(showingHistory ? "Details" : "History").actionPill() }
                     Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
@@ -28,10 +33,43 @@ struct TaskEditor: View {
                         if board.change({ _ = try $0.archiveTask(id: item.id) }) { board.panel = nil }
                     }
                 }
-                Spacer()
                 Button(action: save) { Text(expected == nil ? "Create task" : "Save").actionPill() }
+                    .foregroundStyle(Color.accentColor)
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.padding(.horizontal, 12)
+            ScrollView {
+                fields.padding(16)
+            }.scrollDismissesKeyboard(.interactively)
+        }
+        #if os(iOS)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if titleFocused {
+                    Spacer()
+                    Button("Done") { titleFocused = false }
+                }
             }
+        }
+        #endif
+    }
+
+    private var titleInput: some View {
+        #if os(macOS)
+        Text(title.isEmpty ? "Task title" : title)
+            .foregroundStyle(.secondary).opacity(title.isEmpty ? 1 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .overlay {
+                TextEditor(text: $title).scrollContentBackground(.hidden).padding(.horizontal, -5)
+            }
+        #else
+        TextField("Task title", text: $title, axis: .vertical)
+            .lineLimit(1...5).textFieldStyle(.plain)
+        #endif
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 14) {
             if showingHistory {
                 ForEach(history.indices, id: \.self) { i in
                     let event = history[i]
@@ -42,10 +80,19 @@ struct TaskEditor: View {
                     }.padding().tile()
                 }
             } else {
-                TextField("Task title", text: $title, axis: .vertical)
-                    .textFieldStyle(.plain).font(.title2.bold()).padding().tile()
+                titleInput
+                    .font(.title2.bold()).padding().tile()
+                    .focused($titleFocused).submitLabel(.next)
+                    .onSubmit { session.focus() }
+                    .onChange(of: title) { old, new in
+                        if titleFocused && new == old + "\n" {
+                            title = old
+                            session.focus()
+                        }
+                    }
+                TaskNotes(notes: $notes, pending: $images, taskID: original?.id, session: session)
                 properties
-                if !board.labels.isEmpty { Text("Labels").font(.headline) }
+                if !board.labels.isEmpty { Text("Labels").font(.phoneBody.bold()) }
                 FlowLayout(spacing: 6) {
                     ForEach(board.labels, id: \.id) { label in
                         Button {
@@ -56,7 +103,6 @@ struct TaskEditor: View {
                         }
                     }
                 }
-                TaskNotes(notes: $notes, pending: $images, taskID: original?.id)
             }
         }.onAppear {
             expected = original
@@ -131,29 +177,33 @@ struct TaskEditor: View {
             HStack {
                 Label("Due date", systemImage: "calendar").foregroundStyle(.secondary)
                 Spacer()
-                Toggle("Due date", isOn: Binding(get: { due != nil }, set: { due = $0 ? Day.today : nil }))
-                    .labelsHidden().toggleStyle(.switch)
-            }.padding(.horizontal, 16).frame(minHeight: 44).phoneGlass(Capsule(), interactive: false)
-            if due != nil {
-                DatePicker("Due date", selection: Binding(get: { Day.date(from: due) ?? .now },
-                                                     set: { due = Day.string(from: $0) }), displayedComponents: .date)
-                    .datePickerStyle(.compact).labelsHidden().padding(.bottom, 10)
-            }
-        }.animation(.easeInOut(duration: 0.18), value: expanded)
+                if due != nil {
+                    DatePicker("Due date", selection: Binding(get: { Day.date(from: due) ?? .now },
+                        set: { due = Day.string(from: $0) }), displayedComponents: .date)
+                        .datePickerStyle(.compact).labelsHidden()
+                    Button { due = nil } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Clear due date")
+                } else {
+                    Button("Add date") { due = Day.today }.foregroundStyle(Color.accentColor)
+                        .frame(minHeight: 44)
+                }
+            }.padding(.horizontal, 14).frame(minHeight: 52).phoneGlass(Capsule(), interactive: false)
+        }.animation(.snappy, value: expanded)
     }
 
     private func property<Value: View, Choices: View>(_ name: String, @ViewBuilder value: () -> Value,
                                                        @ViewBuilder choices: () -> Choices) -> some View {
         let open = expanded == name
         return VStack(spacing: 0) {
-            Button { expanded = open ? nil : name } label: {
+            Button { titleFocused = false; session.finish(); expanded = open ? nil : name } label: {
                 HStack {
                     Text(name).foregroundStyle(.secondary)
                     Spacer()
                     value()
                     Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 180 : 0))
-                }.frame(minHeight: 44).contentShape(Rectangle())
+                }.frame(minHeight: 50).contentShape(Rectangle())
             }
             if open {
                 Divider()

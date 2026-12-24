@@ -1,5 +1,35 @@
 import SwiftUI
 
+extension Font {
+    static var phoneBody: Font {
+        #if os(iOS)
+        .body
+        #else
+        .system(size: 17)
+        #endif
+    }
+}
+
+struct PhonePress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.isEnabled) var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(.snappy(duration: 0.22), value: configuration.isPressed)
+    }
+}
+
+struct PhoneChip<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        HStack(spacing: 5, content: content).font(.system(size: 14, weight: .medium))
+            .padding(.horizontal, 9).frame(minHeight: 28)
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.16)))
+    }
+}
+
 extension View {
     @ViewBuilder
     func phoneGlass<S: Shape>(_ shape: S, interactive: Bool = true) -> some View {
@@ -17,8 +47,8 @@ extension View {
     }
 
     func actionPill() -> some View {
-        font(.system(size: 14, weight: .semibold))
-            .lineLimit(1).minimumScaleFactor(0.82).padding(.horizontal, 12).frame(minHeight: 40)
+        font(.system(size: 16, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.82).padding(.horizontal, 12).frame(minHeight: 44)
             .contentShape(Capsule()).phoneGlass(Capsule())
     }
 
@@ -42,7 +72,7 @@ struct DockBar: View {
         .padding(7)
         .phoneGlass(Capsule(), interactive: false)
         .shadow(color: .black.opacity(0.1), radius: 9, y: 4)
-        .padding(.horizontal, 18).padding(.vertical, 9)
+        .padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 2)
         .animation(.easeOut(duration: 0.18), value: board.options.list)
     }
 
@@ -50,10 +80,10 @@ struct DockBar: View {
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 17, weight: .medium))
-                Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName: icon).font(.system(size: 22, weight: .medium))
+                Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .frame(maxWidth: .infinity, minHeight: 50)
             .background(.primary.opacity(selected ? 0.12 : 0), in: Capsule())
             .contentShape(Capsule())
         }.accessibilityAddTraits(selected ? .isSelected : [])
@@ -75,8 +105,8 @@ struct LabelPill: View {
             }
             Text(label.name).lineLimit(1)
         }
-        .font(.system(size: compact ? 11 : 13, weight: .medium))
-        .padding(.horizontal, compact ? 7 : 11).frame(height: compact ? 21 : 34)
+        .font(.system(size: compact ? 14 : 16, weight: .medium))
+        .padding(.horizontal, compact ? 7 : 11).frame(minHeight: compact ? 28 : 44)
         .background(color.opacity(selected ? 0.2 : 0.08), in: Capsule())
         .overlay(Capsule().strokeBorder(color.opacity(selected ? 0.65 : 0.22)))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -89,14 +119,17 @@ struct LaneChooser: View {
     let item: TaskItem
 
     var body: some View {
+        let dragging = board.drag.point != nil
         VStack(spacing: 10) {
-            HStack {
-                Text("Move to").font(.headline)
-                Spacer()
-                Tool("Cancel", "xmark") { board.cancelMove() }
+            if !dragging {
+                HStack {
+                    Text("Move to").font(.phoneBody.bold())
+                    Spacer()
+                    Tool("Cancel", "xmark") { board.cancelMove() }
+                }
+                Text(item.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(.secondary)
             }
-            Text(item.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(.secondary)
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))], spacing: 8) {
                     ForEach(board.lanes, id: \.id) { lane in
@@ -105,7 +138,7 @@ struct LaneChooser: View {
                         Button { board.finishMove(to: lane) } label: {
                             HStack {
                                 StatusIcon(status: lane.status)
-                                Text(lane.name).font(.system(size: 14, weight: .medium)).lineLimit(2)
+                                Text(lane.name).font(.system(size: 16, weight: .medium)).lineLimit(2)
                                 Spacer(minLength: 0)
                                 if current { Image(systemName: "checkmark") }
                             }
@@ -114,6 +147,8 @@ struct LaneChooser: View {
                                         in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(hovered ? Color.accentColor : .clear, lineWidth: 2))
                         }
+                        .scaleEffect(hovered ? 1.035 : 1)
+                        .animation(.snappy(duration: 0.2), value: hovered)
                         .disabled(current)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("phone")) } action: {
                             board.targets[lane.id] = $0
@@ -124,7 +159,7 @@ struct LaneChooser: View {
             .frame(height: min(300, CGFloat((board.lanes.count + 1) / 2) * 62))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("phone")) } action: { board.dropBounds = $0 }
         }
-        .padding(16).backgroundTheme(board.project).clipShape(RoundedRectangle(cornerRadius: 24))
+        .padding(dragging ? 8 : 16).backgroundTheme(board.project).clipShape(RoundedRectangle(cornerRadius: 24))
         .phoneGlass(RoundedRectangle(cornerRadius: 24), interactive: false).padding(10)
     }
 }
@@ -136,22 +171,48 @@ struct MoveGrip: View {
 
     var body: some View {
         Button { board.moving = item } label: {
-            Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                .frame(width: 40, height: 44).contentShape(Rectangle())
+            Image(systemName: "line.3.horizontal").font(.system(size: 20)).foregroundStyle(.secondary)
+                .frame(width: 44, height: 48).contentShape(Rectangle())
         }
         .accessibilityLabel("Move \(item.title)").help("Drag or tap to move")
         .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("phone"))
             .updating($active) { _, state, _ in state = true }
             .onChanged { value in
-                board.moving = item
-                board.targetLane = board.target(at: value.location)?.id
+                let point = value.location
+                board.drag.point = point
+                if board.moving == nil { board.moving = item }
+                let lane = board.target(at: point)?.id
+                if lane != board.targetLane { board.targetLane = lane }
+                let drop = board.cardTarget(at: point)
+                if drop != board.drop { board.drop = drop }
             }
             .onEnded { value in
-                if let lane = board.target(at: value.location) { board.finishMove(to: lane) }
-                else { board.cancelMove() }
+                withAnimation(Board.motion) { board.finishDrag(at: value.location) }
             })
         .onChange(of: active) { _, dragging in
             if !dragging && board.moving?.id == item.id { board.cancelMove() }
         }
+    }
+}
+
+// Only the lifted row needs to redraw at finger speed.
+final class DragLocation: ObservableObject {
+    @Published var point: CGPoint?
+}
+
+struct LiftedTask: View {
+    let item: TaskItem
+    @ObservedObject var drag: DragLocation
+    var body: some View {
+        GeometryReader { geo in
+            if let point = drag.point {
+                Text(item.title).font(.phoneBody.bold()).lineLimit(1)
+                    .padding(14).frame(width: geo.size.width * 0.7)
+                    .phoneGlass(Capsule(), interactive: false)
+                    .shadow(radius: 6)
+                    .position(x: min(max(point.x, geo.size.width * 0.36), geo.size.width * 0.64),
+                              y: max(30, point.y - 48))
+            }
+        }.allowsHitTesting(false)
     }
 }

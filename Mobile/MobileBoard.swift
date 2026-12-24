@@ -23,16 +23,49 @@ struct BoardOptions: Equatable {
 }
 
 enum Panel: Identifiable {
-    case sidebar, search, types, archive, trash, overview, settings, newProject
+    case general, sidebar, search, types, archive, trash, overview, settings, newProject
     case task(TaskItem), create(Lane), labels, modules, lanes
 
-    var id: String { String(describing: self) }
+    var id: String {
+        switch self {
+        case .task(let item): "task-" + item.id
+        case .create(let lane): "create-" + lane.id
+        default: String(describing: self)
+        }
+    }
 }
 
 @MainActor
 final class MobileBoard: ObservableObject {
     @Published var moving: TaskItem?
     @Published var targetLane: String?
+    let drag = DragLocation()
+    var cardFrames: [String: CGRect] = [:]
+    struct Drop: Equatable {
+        let id: String
+        let after: Bool
+    }
+    @Published var drop: Drop?
+
+    func cardTarget(at point: CGPoint) -> Drop? {
+        guard let moving, !dropBounds.contains(point),
+              let pair = cardFrames.first(where: { $0.key != moving.id && $0.value.contains(point) }),
+              let other = tasks.first(where: { $0.id == pair.key }),
+              pins.contains(where: { $0.itemId == other.id }) == pins.contains(where: { $0.itemId == moving.id }),
+              options.sort.sorted([moving, other]).first == moving,
+              options.sort.sorted([other, moving]).first == other else { return nil }
+        return Drop(id: pair.key, after: point.y >= pair.value.midY)
+    }
+
+    func finishDrag(at point: CGPoint) {
+        if let lane = target(at: point) { finishMove(to: lane); return }
+        defer { cancelMove() }
+        guard let moving, let drop = cardTarget(at: point),
+              let other = tasks.first(where: { $0.id == drop.id }),
+              let lane = lanes.first(where: { $0.id == other.laneId }) else { return }
+        _ = move(moving.id, to: lane, before: drop.id, after: drop.after)
+    }
+
     var targets: [String: CGRect] = [:]
     var dropBounds = CGRect.zero
 
@@ -42,9 +75,12 @@ final class MobileBoard: ObservableObject {
     }
 
     func cancelMove() {
+        drag.point = nil
+        drop = nil
         moving = nil
         targetLane = nil
         targets.removeAll()
+        cardFrames.removeAll()
         dropBounds = .zero
     }
 
@@ -101,7 +137,10 @@ final class MobileBoard: ObservableObject {
     var visibleLanes: [Lane] { lanes.filter { !options.hideDone || $0.status != .done } }
 
     func cards(_ lane: Lane) -> [TaskItem] {
-        options.sort.sorted(tasks.filter { $0.laneId == lane.id && options.matches($0) })
+        let items = options.sort.sorted(tasks.filter { $0.laneId == lane.id && options.matches($0) })
+        let pinned = Set(pins.map(\.itemId))
+        guard !pinned.isEmpty else { return items }
+        return items.filter { pinned.contains($0.id) } + items.filter { !pinned.contains($0.id) }
     }
 
     func load() {
@@ -168,7 +207,7 @@ final class MobileBoard: ObservableObject {
         }
     }
 
-    func move(_ id: String, to lane: Lane, before target: String? = nil) -> Bool {
+    func move(_ id: String, to lane: Lane, before target: String? = nil, after: Bool = false) -> Bool {
         guard let item = tasks.first(where: { $0.id == id }), target != id else { return false }
         let others = tasks.filter { $0.laneId == lane.id && $0.id != id }
         let anchor = target.flatMap { key in others.firstIndex { $0.id == key } } ?? others.count
@@ -178,7 +217,7 @@ final class MobileBoard: ObservableObject {
         }
         let tie = others.firstIndex(where: ties)
         let index = options.sort == .manual || (anchor < others.count && ties(others[anchor]))
-            ? anchor : (tie ?? others.count)
+            ? anchor + (after && anchor < others.count ? 1 : 0) : (tie ?? others.count)
         return change { _ = try $0.moveTask(id: id, laneId: lane.id, index: UInt32(index)) }
     }
 

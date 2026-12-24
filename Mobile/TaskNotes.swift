@@ -9,7 +9,7 @@ struct TaskNotes: View {
     @Binding var notes: String
     @Binding var pending: [PendingTaskImage]
     let taskID: String?
-    @StateObject private var session = NoteSession()
+    @ObservedObject var session: NoteSession
     @ViewState private var linking = false
     @ViewState private var url = "https://"
     #if os(iOS)
@@ -22,15 +22,24 @@ struct TaskNotes: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text("Notes").font(.headline)
+            Text("Notes").font(.phoneBody.bold())
             #if os(macOS)
             if session.focused { tools }
-            NoteEditor(session: session, text: $notes)
-                .frame(height: session.focused ? 195 : 135).tile()
-            #else
-            NoteEditor(session: session, text: $notes, tools: tools)
-                .frame(height: session.focused ? 195 : 135).tile()
             #endif
+            ZStack(alignment: .topLeading) {
+                #if os(macOS)
+                NoteEditor(session: session, text: $notes)
+                #else
+                NoteEditor(session: session, text: $notes, tools: tools)
+                #endif
+                if notes.isEmpty && !session.focused {
+                    Button { session.focus() } label: {
+                        Text("Add notes…").foregroundStyle(.secondary).padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .contentShape(Rectangle())
+                    }
+                }
+            }.frame(maxWidth: .infinity).frame(height: 150).tile()
             if session.focused, let query = session.slash {
                 ScrollView(.horizontal) {
                     HStack {

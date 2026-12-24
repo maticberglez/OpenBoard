@@ -43,6 +43,14 @@ final class NoteSession: NSObject, ObservableObject {
         updateTyping()
     }
 
+    func focus() {
+        #if os(macOS)
+        view?.window?.makeFirstResponder(view)
+        #else
+        view?.becomeFirstResponder()
+        #endif
+    }
+
     func finish() {
         #if os(macOS)
         view?.window?.makeFirstResponder(nil)
@@ -276,6 +284,8 @@ struct NoteEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 7, bottom: 12, right: 7)
+        view.adjustsFontForContentSizeCategory = true
         view.typingAttributes = RichNote.style([:])
         view.delegate = session
         let tap = UITapGestureRecognizer(target: session, action: #selector(NoteSession.tapped(_:)))
@@ -283,7 +293,7 @@ struct NoteEditor: UIViewRepresentable {
         view.addGestureRecognizer(tap)
         let accessory = context.coordinator.view!
         accessory.backgroundColor = .clear
-        accessory.frame.size.height = 54
+        accessory.frame.size.height = 62
         accessory.autoresizingMask = .flexibleWidth
         view.inputAccessoryView = accessory
         session.view = view

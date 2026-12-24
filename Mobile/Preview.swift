@@ -9,7 +9,7 @@ func snapshot(_ board: MobileBoard) {
         for dark in [false, true] {
             board.previewScheme = dark ? .dark : .light
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for mode in ["kanban", "list", "spaces", "task", "editing", "move"] {
+            for mode in ["kanban", "list", "spaces", "lanes", "general", "create", "task", "editing", "move"] {
                 board.options.list = mode == "list"
                 if mode == "editing" {
                     guard let editor = findEditor(view) else { preconditionFailure("Missing live note editor") }
@@ -20,7 +20,11 @@ func snapshot(_ board: MobileBoard) {
                 } else {
                     board.panel = mode == "spaces" ? .sidebar : nil
                 }
+                if mode == "lanes" { board.panel = .lanes }
+                if mode == "general" { board.panel = .general }
+                if mode == "create" { board.newTask() }
                 if mode == "task", var example = board.tasks.first {
+                    example.dueDate = Day.today
                     example.notes = "<strong>Launch</strong> with <span style=\"color: green\">confidence</span>\n- [ ] Review <em>copy</em>\n- [x] Check links"
                     board.panel = .task(example)
                 }
@@ -43,6 +47,18 @@ func snapshot(_ board: MobileBoard) {
         checkRichEditor()
         board.panel = nil
         let first = board.project!
+        let backlog = board.lanes.first { $0.status == .backlog }!
+        let unpinned = board.cards(backlog).filter { task in !board.pins.contains { $0.itemId == task.id } }
+        let last = unpinned.last!
+        board.togglePin(last)
+        precondition(board.cards(backlog).firstIndex(of: last)! < board.cards(backlog).firstIndex(of: unpinned.first!)!)
+        board.togglePin(last)
+        board.moving = unpinned.first
+        board.cardFrames[last.id] = CGRect(x: 0, y: 80, width: 300, height: 100)
+        let point = CGPoint(x: 60, y: 170)
+        precondition(board.cardTarget(at: point) == MobileBoard.Drop(id: last.id, after: true))
+        board.finishDrag(at: point)
+        precondition(board.cards(backlog).last?.id == unpinned.first?.id)
         let lane = board.lanes.first { $0.status == .todo }!
         let done = board.lanes.first { $0.status == .done }!
         let original = board.read { try $0.createTask(laneId: lane.id, title: "Check mobile", atTop: true) }!

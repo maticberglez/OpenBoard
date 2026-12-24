@@ -88,13 +88,14 @@ struct NoteTools: View {
             Button(action: attach) { icon("paperclip", "Attach image") }
             Button(action: done) { icon("checkmark", "Finish editing notes") }
         }
-        .buttonStyle(.plain).menuIndicator(.hidden).padding(.horizontal, 4)
+        .buttonStyle(PhonePress()).menuIndicator(.hidden).padding(.horizontal, 4)
         .phoneGlass(Capsule(), interactive: false)
+        .padding(.horizontal, 14)
     }
 
     private func icon(_ symbol: String, _ label: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 16, weight: .medium))
-            .frame(maxWidth: .infinity, minHeight: 42).contentShape(Rectangle())
+        Image(systemName: symbol).font(.system(size: 21, weight: .medium))
+            .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
             .accessibilityLabel(label).help(label)
     }
 }
