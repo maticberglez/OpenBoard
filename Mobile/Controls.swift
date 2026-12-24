@@ -181,26 +181,64 @@ struct LaneChooser: View {
 struct MoveGrip: View {
     @EnvironmentObject var board: MobileBoard
     let item: TaskItem
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @GestureState private var active = false
-
     var body: some View {
         Button { board.choosingLane = true; board.moving = item } label: {
             Image(systemName: "line.3.horizontal").font(.system(size: 20)).foregroundStyle(.secondary)
                 .frame(width: 44, height: 48).contentShape(Rectangle())
         }
         .accessibilityLabel("Move \(item.title)").help("Drag or tap to move")
-        .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("phone"))
-            .updating($active) { _, state, _ in state = true }
-            .onChanged { value in
-                board.track(item, from: value.startLocation, to: value.location)
+        .modifier(CardDrag(item: item, handle: true))
+    }
+}
+
+struct CardDrag: ViewModifier {
+    let item: TaskItem
+    var handle = false
+    @EnvironmentObject private var board: MobileBoard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var active = false
+
+    func body(content: Content) -> some View {
+        let drag = DragGesture(minimumDistance: 4, coordinateSpace: .named("phone"))
+        Group {
+            #if os(iOS)
+            if !handle {
+                // A quick swipe stays with the lane's scroll view.
+                content.highPriorityGesture(
+                    LongPressGesture(minimumDuration: 0.22, maximumDistance: 9)
+                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("phone")))
+                        .updating($active) { value, state, _ in
+                            if case .second(true, _) = value { state = true }
+                        }
+                        .onChanged { value in
+                            if case .second(true, let movement?) = value { track(movement) }
+                        }
+                        .onEnded { value in
+                            if case .second(true, let movement?) = value { release(movement) }
+                        })
+            } else {
+                content.highPriorityGesture(immediate(drag))
             }
-            .onEnded { value in
-                board.release(at: value.location, reduceMotion: reduceMotion)
-            })
+            #else
+            content.highPriorityGesture(immediate(drag))
+            #endif
+        }
         .onChange(of: active) { _, dragging in
             if !dragging && !board.landing && board.moving?.id == item.id { board.cancelMove() }
         }
+    }
+
+    private func immediate(_ drag: DragGesture) -> some Gesture {
+        drag.updating($active) { _, state, _ in state = true }
+            .onChanged(track).onEnded(release)
+    }
+
+    private func track(_ value: DragGesture.Value) {
+        board.track(item, from: value.startLocation, to: value.location)
+    }
+
+    private func release(_ value: DragGesture.Value) {
+        board.release(at: value.location, reduceMotion: reduceMotion)
     }
 }
 

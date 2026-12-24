@@ -17,6 +17,9 @@ func snapshot(_ board: MobileBoard) {
                 let path = "/tmp/mobile-\(prefix)\(mode)-\(dark ? "dark" : "light").png"
                 try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
             }
+            // Mount the board after the preview window has its final size.
+            board.tab = .spaces
+            try? await Task.sleep(for: .milliseconds(350))
             let initialSpace = board.project!
             for mode in ["kanban", "list", "alternate", "task", "editing", "code", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "general", "move"] {
                 if mode == "alternate" { board.select(board.projects[1]) }
@@ -87,7 +90,7 @@ func snapshot(_ board: MobileBoard) {
                     guard let source = board.cardFrames[rows[0].id], let target = board.cardFrames[rows[1].id] else {
                         preconditionFailure("Missing visible frames: \(board.cardFrames.count) recorded, \(dark)")
                     }
-                    let start = CGPoint(x: source.maxX - 18, y: source.minY + 22)
+                    let start = CGPoint(x: source.midX, y: source.midY)
                     let end = CGPoint(x: start.x, y: start.y + target.midY - source.midY + 5)
                     if mode == "kanban" {
                         let crossing = start.y + target.midY - source.maxY
@@ -104,13 +107,34 @@ func snapshot(_ board: MobileBoard) {
                         precondition(board.drop == nil)
                         board.cancelMove()
                     }
-                    board.track(rows[0], from: start, to: end)
+                    @MainActor func mouse(_ kind: NSEvent.EventType, at point: CGPoint) {
+                        let location = CGPoint(x: point.x, y: window.contentLayoutRect.maxY - point.y)
+                        let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                        NSApp.postEvent(event, atStart: false)
+                    }
+                    mouse(.leftMouseDown, at: start)
+                    mouse(.leftMouseDragged, at: CGPoint(x: start.x, y: start.y + 12))
+                    mouse(.leftMouseDragged, at: end)
                     try? await Task.sleep(for: .milliseconds(450))
                     precondition(board.shift(for: rows[1]) == -(source.height + (board.options.list ? 0 : MobileBoard.cardGap)),
-                                 "Unexpected gap: \(String(describing: board.drop)) source \(source) target \(target) frames \(board.cardFrames.count)")
+                                 "Unexpected gap: moving \(board.moving?.title ?? "none") \(String(describing: board.drop)) source \(source) target \(target) frames \(board.cardFrames.count)")
                     precondition(board.cardFrames[rows[1].id] == target)
                     try capture(mode == "kanban" ? "reorder" : "list-reorder")
-                    board.cancelMove()
+                    mouse(.leftMouseUp, at: end)
+                    try? await Task.sleep(for: .milliseconds(450))
+                    precondition(board.panel == nil && board.moving == nil)
+                    let reordered = board.cards(lane)
+                    precondition(reordered.firstIndex(where: { $0.id == rows[1].id })! < reordered.firstIndex(where: { $0.id == rows[0].id })!)
+                    precondition(board.move(rows[0].id, to: lane, before: rows[1].id))
+                    try? await Task.sleep(for: .milliseconds(300))
+                    mouse(.leftMouseDown, at: start)
+                    mouse(.leftMouseUp, at: start)
+                    try? await Task.sleep(for: .milliseconds(350))
+                    precondition(board.panel?.id == "task-" + rows[0].id)
+                    board.panel = nil
+                    try? await Task.sleep(for: .milliseconds(350))
                 }
                 if mode == "move" {
                     let lane = board.lanes.first { $0.status == .done }!

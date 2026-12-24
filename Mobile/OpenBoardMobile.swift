@@ -406,8 +406,14 @@ struct MobileCard: View {
         Button { board.panel = .task(item) } label: {
             TaskFace(item: item)
         }
-        .draggable(item.id)
-        .overlay(alignment: .topTrailing) { MoveGrip(item: item) }
+        .modifier(CardDrag(item: item))
+        .accessibilityHint("Hold and drag to reorder")
+        .overlay(alignment: .topTrailing) {
+            MoveGrip(item: item)
+                #if os(iOS)
+                .contextMenu { actions }
+                #endif
+        }
         .opacity(board.moving?.id == item.id && board.drag.point != nil ? 0.01 : 1)
         .overlay {
             if board.moving?.id == item.id && !board.choosingLane {
@@ -421,25 +427,28 @@ struct MobileCard: View {
                 Color.clear.preference(key: CardFrames.self, value: [item.id: proxy.frame(in: .named("phone"))])
             }
         }
+        #if os(macOS)
+        .contextMenu { actions }
+        #endif
+    }
 
-        .contextMenu {
-            Menu("Move to", systemImage: "arrow.right.square") {
-                ForEach(board.lanes, id: \.id) { lane in
-                    Button(lane.name, systemImage: lane.status.symbol) { _ = board.move(item.id, to: lane) }
-                }
+    @ViewBuilder private var actions: some View {
+        Menu("Move to", systemImage: "arrow.right.square") {
+            ForEach(board.lanes, id: \.id) { lane in
+                Button(lane.name, systemImage: lane.status.symbol) { _ = board.move(item.id, to: lane) }
             }
-            Menu("Priority", systemImage: "cellularbars") {
-                ForEach(Priority.all, id: \.self) { priority in
-                    Button(priority.title, systemImage: priority.symbol) {
-                        var updated = item
-                        updated.priority = priority
-                        board.change { _ = try $0.updateTask(task: updated) }
-                    }
-                }
-            }
-            Button(board.pins.contains { $0.itemId == item.id } ? "Unpin" : "Pin", systemImage: "pin") { board.togglePin(item) }
-            Button("Archive", systemImage: "archivebox") { board.change { _ = try $0.archiveTask(id: item.id) } }
-            Button("Move to Trash", systemImage: "trash", role: .destructive) { board.change { try $0.moveToTrash(kind: .task, id: item.id) } }
         }
+        Menu("Priority", systemImage: "cellularbars") {
+            ForEach(Priority.all, id: \.self) { priority in
+                Button(priority.title, systemImage: priority.symbol) {
+                    var updated = item
+                    updated.priority = priority
+                    board.change { _ = try $0.updateTask(task: updated) }
+                }
+            }
+        }
+        Button(board.pins.contains { $0.itemId == item.id } ? "Unpin" : "Pin", systemImage: "pin") { board.togglePin(item) }
+        Button("Archive", systemImage: "archivebox") { board.change { _ = try $0.archiveTask(id: item.id) } }
+        Button("Move to Trash", systemImage: "trash", role: .destructive) { board.change { try $0.moveToTrash(kind: .task, id: item.id) } }
     }
 }
