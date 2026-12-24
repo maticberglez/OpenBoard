@@ -89,6 +89,21 @@ func snapshot(_ board: MobileBoard) {
                     }
                     let start = CGPoint(x: source.maxX - 18, y: source.minY + 22)
                     let end = CGPoint(x: start.x, y: start.y + target.midY - source.midY + 5)
+                    if mode == "kanban" {
+                        let crossing = start.y + target.midY - source.maxY
+                        @MainActor func drag(to y: CGFloat) {
+                            board.track(rows[0], from: start, to: CGPoint(x: start.x, y: y))
+                        }
+                        drag(to: crossing - 2)
+                        precondition(board.drop == nil)
+                        drag(to: crossing + 2)
+                        precondition(board.shift(for: rows[1]) == -(source.height + MobileBoard.cardGap))
+                        try? await Task.sleep(for: .milliseconds(95))
+                        try capture("crossing")
+                        drag(to: crossing - 2)
+                        precondition(board.drop == nil)
+                        board.cancelMove()
+                    }
                     board.track(rows[0], from: start, to: end)
                     try? await Task.sleep(for: .milliseconds(450))
                     precondition(board.shift(for: rows[1]) == -(source.height + (board.options.list ? 0 : MobileBoard.cardGap)),
@@ -131,6 +146,15 @@ func snapshot(_ board: MobileBoard) {
             source.id: CGRect(x: 0, y: 0, width: 300, height: 72),
             last.id: CGRect(x: 0, y: 80, width: 300, height: 100)
         ]
+        let bottom = CGPoint(x: 60, y: 130)
+        let above = CGPoint(x: 60, y: 65)
+        board.track(last, from: bottom, to: above)
+        precondition(board.shift(for: source) == 108)
+        board.track(last, from: bottom, to: CGPoint(x: 60, y: -30))
+        precondition(board.drop == MobileBoard.Drop(id: source.id, after: false))
+        board.track(last, from: bottom, to: bottom)
+        precondition(board.drop == nil && board.shift(for: source) == 0)
+        board.cancelMove()
         let point = CGPoint(x: 60, y: 170)
         board.track(source, from: CGPoint(x: 60, y: 36), to: point)
         precondition(!board.choosingLane && board.shift(for: last) == -80)

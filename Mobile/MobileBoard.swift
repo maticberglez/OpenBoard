@@ -54,12 +54,23 @@ final class MobileBoard: ObservableObject {
     @Published var drop: Drop?
 
     private(set) var landing = false
+    private var reorderIDs = Set<String>()
 
     func track(_ item: TaskItem, from start: CGPoint, to point: CGPoint) {
         guard !landing else { return }
         drag.start = start
         drag.point = point
-        if moving == nil { moving = item }
+        if moving == nil {
+            moving = item
+            if !options.list, let lane = lanes.first(where: { $0.id == item.laneId }) {
+                let pinned = Set(pins.map(\.itemId))
+                reorderIDs = Set(cards(lane).filter {
+                    $0.id != item.id && pinned.contains($0.id) == pinned.contains(item.id)
+                        && options.sort.sorted([item, $0]).first == item
+                        && options.sort.sorted([$0, item]).first == $0
+                }.map(\.id))
+            }
+        }
         // Vertical movement keeps the lane unobscured. Pull sideways to reveal other lanes.
         if !choosingLane && abs(point.x - start.x) > 54 { choosingLane = true }
         let lane = target(at: point)?.id
@@ -86,7 +97,24 @@ final class MobileBoard: ObservableObject {
         guard let moving, !choosingLane || !dropBounds.contains(point) else { return nil }
         var center = point
         if let source = cardFrames[moving.id], drag.point != nil && !choosingLane {
-            center = CGPoint(x: source.midX, y: source.midY + point.y - drag.start.y)
+            let dy = point.y - drag.start.y
+            if !options.list {
+                // Use the leading edge against stationary midpoints. Keep the last crossed
+                // slot through gaps and past the ends, including when reversing direction.
+                let down = dy > 0
+                let edge = (down ? source.maxY : source.minY) + dy
+                var crossed: String?
+                var limit = source.midY
+                for (id, frame) in cardFrames where reorderIDs.contains(id) {
+                    let y = frame.midY
+                    if down ? (y > limit && y <= edge) : (y < limit && y >= edge) {
+                        crossed = id
+                        limit = y
+                    }
+                }
+                return crossed.map { Drop(id: $0, after: down) }
+            }
+            center = CGPoint(x: source.midX, y: source.midY + dy)
         }
         let margin = options.list ? 0 : Self.cardGap / 2
         guard let pair = cardFrames.first(where: { $0.key != moving.id && $0.value.insetBy(dx: 0, dy: -margin).contains(center) }),
@@ -98,18 +126,26 @@ final class MobileBoard: ObservableObject {
     }
 
     func release(at point: CGPoint, reduceMotion: Bool) {
-        guard !reduceMotion, !choosingLane, let moving, let source = cardFrames[moving.id],
-              let destination = cardTarget(at: point), let frame = cardFrames[destination.id],
-              tasks.first(where: { $0.id == destination.id })?.laneId == moving.laneId else {
+        guard !reduceMotion, !choosingLane, let moving, let source = cardFrames[moving.id] else {
             finishDrag(at: point)
             return
         }
-        let gap = options.list ? 0 : Self.cardGap
-        let boundary = destination.after ? frame.maxY + gap : frame.minY
-        let finalY = boundary > source.minY ? boundary - source.height - gap : boundary
+        let destination = cardTarget(at: point)
+        let finalY: CGFloat
+        if let destination, let frame = cardFrames[destination.id],
+           tasks.first(where: { $0.id == destination.id })?.laneId == moving.laneId {
+            let gap = options.list ? 0 : Self.cardGap
+            let boundary = destination.after ? frame.maxY + gap : frame.minY
+            finalY = boundary > source.minY ? boundary - source.height - gap : boundary
+        } else if options.list {
+            finishDrag(at: point)
+            return
+        } else {
+            finalY = source.minY
+        }
         landing = true
         drop = destination
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(.easeOut(duration: options.list ? 0.16 : 0.22)) {
             drag.point = CGPoint(x: drag.start.x, y: drag.start.y + finalY - source.minY)
         } completion: {
             guard self.landing, self.moving?.id == moving.id else { return }
@@ -140,6 +176,7 @@ final class MobileBoard: ObservableObject {
 
     func cancelMove() {
         landing = false
+        reorderIDs.removeAll()
         drag.point = nil
         drop = nil
         moving = nil

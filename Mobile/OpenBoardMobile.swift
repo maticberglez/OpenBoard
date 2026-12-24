@@ -402,6 +402,7 @@ struct MobileCard: View {
     let item: TaskItem
 
     var body: some View {
+        let shift = board.shift(for: item)
         Button { board.panel = .task(item) } label: {
             TaskFace(item: item)
         }
@@ -413,8 +414,8 @@ struct MobileCard: View {
                 LiftedTask(item: item, drag: board.drag)
             }
         }
-        .offset(y: board.shift(for: item))
-        .animation(reduceMotion || board.moving == nil ? nil : Board.motion, value: board.drop)
+        .offset(y: shift)
+        .animation(reduceMotion || board.moving == nil ? nil : Board.motion, value: shift)
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: CardFrames.self, value: [item.id: proxy.frame(in: .named("phone"))])
