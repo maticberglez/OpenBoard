@@ -297,7 +297,7 @@ struct MobileCard: View {
                 if showDetails && (item.priority != .noPriority || !item.labelIds.isEmpty || item.moduleId != nil || item.dueDate != nil) {
                     FlowLayout(spacing: 8) {
                         if item.priority != .noPriority { PhoneChip { PriorityIcon(priority: item.priority).scaleEffect(1.2) } }
-                        ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0, compact: true) }
+                        ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
                         if let module = board.modules.first(where: { $0.id == item.moduleId }) {
                             PhoneChip { Image(systemName: "shippingbox"); Text(module.name) }.foregroundStyle(.secondary)
                         }

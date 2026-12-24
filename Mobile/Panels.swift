@@ -28,7 +28,7 @@ struct PanelView: View {
             #endif
             switch panel {
             case .task(let item): TaskEditor(original: item, lane: item.laneId)
-            case .create(let lane): TaskEditor(original: nil, lane: lane.id)
+            case .create(let lane): TaskEditor(original: nil, lane: lane.id, defaults: board.options)
             default:
                 HStack {
                     Text(title).font(.title2.bold())

@@ -93,24 +93,43 @@ struct DockBar: View {
 
 struct LabelPill: View {
     let label: TaskLabel
-    var selected = false
-    var compact = false
+    // Board labels always show their color. Only the editor offers selection.
+    var selected: Bool?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let color = Palette.color(label.color)
-        HStack(spacing: 5) {
-            if selected {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(color)
-            } else {
-                Circle().fill(color).frame(width: 8, height: 8)
+        if let selected {
+            let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .opacity(selected ? 1 : 0)
+                    .background {
+                        if !selected {
+                            RoundedRectangle(cornerRadius: 3).strokeBorder(.secondary, lineWidth: 1.2)
+                                .frame(width: 12, height: 12)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                Text(label.name).font(.system(size: 15, weight: .medium))
+                    .lineLimit(1).frame(maxWidth: 208, alignment: .leading)
             }
-            Text(label.name).lineLimit(1).frame(maxWidth: compact ? 174 : 208, alignment: .leading)
+            .padding(.horizontal, 8).frame(minHeight: 30)
+            .background(selected ? color.opacity(0.26) : Color.primary.opacity(0.045), in: shape)
+            .overlay(shape.strokeBorder(selected ? color.opacity(0.8) : Color.primary.opacity(0.16)))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        } else {
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 8, height: 8)
+                Text(label.name).lineLimit(1).frame(maxWidth: 174, alignment: .leading)
+            }
+            .font(.system(size: 14, weight: .medium))
+            .padding(.horizontal, 7).frame(minHeight: 28)
+            .background(color.opacity(0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(color.opacity(0.22)))
         }
-        .font(.system(size: compact ? 14 : 16, weight: .medium))
-        .padding(.horizontal, compact ? 7 : 11).frame(minHeight: compact ? 28 : 44)
-        .background(color.opacity(selected ? 0.2 : 0.08), in: Capsule())
-        .overlay(Capsule().strokeBorder(color.opacity(selected ? 0.65 : 0.22)))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

@@ -10,9 +10,20 @@ func snapshot(_ board: MobileBoard) {
         for dark in [false, true] {
             board.previewScheme = dark ? .dark : .light
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for mode in ["kanban", "list", "spaces", "lanes", "general", "create", "task", "editing", "code", "move"] {
+            @MainActor func capture(_ mode: String) throws {
+                let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let prefix = ProcessInfo.processInfo.environment["MOBILE_NARROW"] == "1" ? "narrow-" : ""
+                let path = "/tmp/mobile-\(prefix)\(mode)-\(dark ? "dark" : "light").png"
+                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+            }
+            for mode in ["kanban", "list", "task", "editing", "code", "labels", "create", "spaces", "lanes", "general", "move"] {
                 board.options.list = mode == "list"
-                if mode == "editing" {
+                if mode == "labels" {
+                    guard let editor = findEditor(view), let scroll = editor.enclosingScrollView?.enclosingScrollView,
+                          let document = scroll.documentView else { preconditionFailure("Missing task scroll view") }
+                    document.scrollToVisible(CGRect(x: 0, y: document.bounds.maxY - 1, width: 1, height: 1))
+                } else if mode == "editing" {
                     guard let editor = findEditor(view) else { preconditionFailure("Missing live note editor") }
                     precondition(editor.string.contains("Launch with confidence"))
                     precondition(!editor.string.contains("<"))
@@ -29,7 +40,12 @@ func snapshot(_ board: MobileBoard) {
                     example.notes = "<strong>Launch</strong> with <span style=\"color: green\">confidence</span>\n- [ ] Review <em>copy</em>\n- [x] Check links"
                     board.panel = .task(example)
                 }
+                if mode == "task" {
+                    try? await Task.sleep(for: .milliseconds(155))
+                    try capture("opening")
+                }
                 if mode == "code", var example = board.tasks.last {
+                    example.labelIds = board.labels.prefix(2).map(\.id)
                     example.notes = "## Example\n```swift\nlet name = \"OpenBoard\"\nprint(name)\n```\n- [ ] Test"
                     board.panel = .task(example)
                 }
@@ -39,11 +55,7 @@ func snapshot(_ board: MobileBoard) {
                     guard let editor = findEditor(view) else { preconditionFailure("Missing code editor") }
                     precondition(editor.string.contains("print(name)"))
                 }
-                let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                let prefix = ProcessInfo.processInfo.environment["MOBILE_NARROW"] == "1" ? "narrow-" : ""
-                let path = "/tmp/mobile-\(prefix)\(mode)-\(dark ? "dark" : "light").png"
-                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+                try capture(mode)
                 if mode == "move" {
                     let lane = board.lanes.first { $0.status == .done }!
                     let rect = board.targets[lane.id]!

@@ -3,7 +3,6 @@ import SwiftUI
 struct TaskEditor: View {
     @EnvironmentObject var board: MobileBoard
     let original: TaskItem?
-    let lane: String
     @ViewState private var expected: TaskItem?
     @ViewState private var title = ""
     @ViewState private var images: [PendingTaskImage] = []
@@ -21,6 +20,19 @@ struct TaskEditor: View {
     @FocusState private var titleFocused: Bool
     @StateObject private var session = NoteSession()
 
+    init(original: TaskItem?, lane: String, defaults: BoardOptions = BoardOptions()) {
+        self.original = original
+        _expected = ViewState(initialValue: original)
+        _destination = ViewState(initialValue: lane)
+        _title = ViewState(initialValue: original?.title ?? "")
+        _notes = ViewState(initialValue: original?.notes ?? "")
+        _due = ViewState(initialValue: original?.dueDate)
+        _labels = ViewState(initialValue: original?.labelIds ?? defaults.label.map { [$0] } ?? [])
+        _module = ViewState(initialValue: original?.moduleId ?? defaults.module)
+        _priority = ViewState(initialValue: original?.priority ?? defaults.priority ?? .noPriority)
+        _kind = ViewState(initialValue: original?.kind ?? defaults.kind ?? .task)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -28,6 +40,9 @@ struct TaskEditor: View {
                 Spacer(minLength: 0)
                 if let item = expected {
                     Tool(showingHistory ? "Details" : "History", showingHistory ? "doc.text" : "clock.arrow.circlepath") {
+                        if !showingHistory {
+                            history = board.read { try $0.taskHistory(taskId: item.id) } ?? []
+                        }
                         showingHistory.toggle()
                     }
                     Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
@@ -38,9 +53,9 @@ struct TaskEditor: View {
                 Button(action: save) { Text(expected == nil ? "Create task" : "Save").actionPill() }
                     .foregroundStyle(Color.primary)
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(.horizontal, 12)
+            }.padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView {
-                fields.padding(16)
+                fields.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
             }.scrollDismissesKeyboard(.interactively)
         }
         #if os(iOS)
@@ -97,35 +112,23 @@ struct TaskEditor: View {
                     }
                 TaskNotes(notes: $notes, pending: $images, taskID: original?.id, session: session)
                 properties
-                if !board.labels.isEmpty { Text("Labels").font(.phoneBody.bold()) }
-                FlowLayout(spacing: 10) {
-                    ForEach(board.labels, id: \.id) { label in
-                        Button {
-                            if labels.contains(label.id) { labels.removeAll { $0 == label.id } }
-                            else { labels.append(label.id) }
-                        } label: {
-                            LabelPill(label: label, selected: labels.contains(label.id))
-                        }
+                if !board.labels.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Labels").font(.phoneBody.bold())
+                        FlowLayout(spacing: 0) {
+                            ForEach(board.labels, id: \.id) { label in
+                                Button {
+                                    if labels.contains(label.id) { labels.removeAll { $0 == label.id } }
+                                    else { labels.append(label.id) }
+                                } label: {
+                                    LabelPill(label: label, selected: labels.contains(label.id))
+                                }
+                                .accessibilityAddTraits(labels.contains(label.id) ? .isSelected : [])
+                                .padding(.horizontal, 3)
+                            }
+                        }.padding(.horizontal, -3)
                     }
                 }
-            }
-        }.onAppear {
-            expected = original
-            destination = lane
-            title = original?.title ?? ""
-            notes = original?.notes ?? ""
-            due = original?.dueDate
-            if let original {
-                history = board.read { try $0.taskHistory(taskId: original.id) } ?? []
-                labels = original.labelIds
-                module = original.moduleId
-                priority = original.priority
-                kind = original.kind
-            } else {
-                labels = board.options.label.map { [$0] } ?? []
-                module = board.options.module
-                priority = board.options.priority ?? .noPriority
-                kind = board.options.kind ?? .task
             }
         }
     }
