@@ -27,14 +27,10 @@ struct PanelView: View {
 
     private var page: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(title).font(.title2.bold())
-                Spacer()
-                if case .overview = panel, let space = board.project {
-                    ProjectTile(icon: space.icon, size: 24)
-                    Text(space.name).lineLimit(1).foregroundStyle(.secondary)
-                }
-            }.frame(minHeight: 44).padding(.horizontal, 16).padding(.top, 6)
+            if case .overview = panel {
+                SpaceSwitcher().frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.top, 6)
+            }
             scrollingContent
         }
     }
@@ -68,7 +64,7 @@ struct PanelView: View {
                 scrollingContent
             }
         }
-        .backgroundTheme(board.project)
+        .boardSurface()
         .font(.phoneBody)
         .onAppear {
             if case .settings = panel, let space = board.project {
@@ -292,20 +288,15 @@ struct PanelView: View {
         ForEach(board.projects, id: \.id) { space in
             Button { board.select(space); board.showBoard() } label: {
                 HStack {
+                    Circle().fill(SpaceTheme.accent(of: space)).frame(width: 12, height: 12)
                     ProjectTile(icon: space.icon, size: 30)
                     Text(space.name)
                     Spacer()
                     if space.id == board.project?.id { Image(systemName: "checkmark") }
                 }
                 .padding(14)
-                .background {
-                    let theme = SpaceTheme(space)
-                    let selected = space.id == board.project?.id
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(LinearGradient(colors: theme.stops, startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .opacity(selected ? 0.48 : 0.27)
-                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(selected ? 0.24 : 0.07)))
-                }
+                .background(.primary.opacity(space.id == board.project?.id ? 0.1 : 0.045),
+                            in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -382,9 +373,9 @@ struct PanelView: View {
                 Text("Grain")
                 Slider(value: $grain, in: 0...100)
             }
-            ThemeBackground(theme: SpaceTheme(colors: gradient.isEmpty ? [Palette.color(color)] : gradient.compactMap { HSB(hex: $0)?.color },
-                                              mode: .auto, intensity: intensity / 100, grain: grain / 100), progress: 0)
-                .frame(height: 52).clipShape(RoundedRectangle(cornerRadius: 10))
+            RoundedRectangle(cornerRadius: 10)
+                .fill(gradient.compactMap { HSB(hex: $0)?.color }.first ?? Palette.color(color))
+                .opacity(intensity / 100).frame(height: 44)
             Text("Icon").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) {
                 ForEach(ProjectIcons.all, id: \.self) { symbol in

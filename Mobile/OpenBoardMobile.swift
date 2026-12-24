@@ -54,15 +54,19 @@ struct Phone: View {
                 page
                 DockBar()
             }
-            .backgroundTheme(board.project)
+            .boardSurface()
             #if os(macOS)
             .disabled(board.panel != nil)
             #endif
-            if let moving = board.moving {
+            if let moving = board.moving, board.choosingLane {
                 Color.black.opacity(board.drag.point == nil ? 0.23 : 0.05).ignoresSafeArea().onTapGesture { board.cancelMove() }
                 LaneChooser(item: moving).frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if board.choosingLane, let moving = board.moving, let frame = board.cardFrames[moving.id] {
                 LiftedTask(item: moving, drag: board.drag)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
             }
             #if os(macOS)
             if let panel = board.panel {
@@ -72,7 +76,7 @@ struct Phone: View {
             #endif
         }
         .coordinateSpace(name: "phone")
-        .animation(.smooth(duration: 0.22), value: board.moving?.id)
+        .animation(.smooth(duration: 0.22), value: board.choosingLane)
         #if os(iOS)
         .sheet(item: $board.panel) { panel in
             PanelView(panel: panel)
@@ -93,33 +97,47 @@ struct Phone: View {
     }
 }
 
-private struct PageSurface: ViewModifier {
-    let project: Project?
-    @Environment(\.colorScheme) var scheme
-
-    func body(content: Content) -> some View {
-        content.background {
-            Color(white: scheme == .dark ? 0.105 : 0.966).ignoresSafeArea()
-            let theme = SpaceTheme(project)
-            LinearGradient(colors: theme.stops, startPoint: .topLeading, endPoint: .bottomTrailing)
-                .opacity(theme.intensity * (scheme == .dark ? 0.36 : 0.43))
-                .ignoresSafeArea().allowsHitTesting(false)
-            if theme.grain > 0 {
-                ThemeBackground(theme: theme, progress: 0, isWash: true).opacity(0.22).ignoresSafeArea()
-            }
-        }
-    }
-
-}
-
 extension View {
-    func backgroundTheme(_ project: Project?) -> some View {
-        modifier(PageSurface(project: project))
+    func boardSurface() -> some View {
+        modifier(BoardSurface())
     }
 
     func tile(_ radius: CGFloat = 12) -> some View {
         background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: radius))
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(.primary.opacity(0.05)))
+    }
+}
+
+private struct BoardSurface: ViewModifier {
+    @Environment(\.colorScheme) var scheme
+    func body(content: Content) -> some View {
+        content.background(Color(white: scheme == .dark ? 0.118 : 0.965).ignoresSafeArea())
+    }
+}
+
+struct SpaceSwitcher: View {
+    @EnvironmentObject var board: MobileBoard
+    var body: some View {
+        Menu {
+            ForEach(board.projects, id: \.id) { space in
+                Button { board.select(space) } label: {
+                    if space.id == board.project?.id {
+                        Label(space.name, systemImage: "checkmark")
+                    } else if ProjectIcons.isEmoji(space.icon) {
+                        Text("\(space.icon)  \(space.name)")
+                    } else {
+                        Label(space.name, systemImage: space.icon.isEmpty ? "folder" : space.icon)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                ProjectTile(icon: board.project?.icon ?? "", size: 30)
+                Text(board.project?.name ?? "OpenBoard").font(.title2.bold()).lineLimit(1)
+                Image(systemName: "chevron.down").font(.subheadline.bold()).foregroundStyle(.secondary)
+                Circle().fill(SpaceTheme.accent(of: board.project)).frame(width: 10, height: 10)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.menuIndicator(.hidden).accessibilityHint("Switch space")
     }
 }
 
@@ -147,9 +165,7 @@ struct Header: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ProjectTile(icon: board.project?.icon ?? "", size: 31)
-                Text(board.project?.name ?? "OpenBoard").font(.system(.title2, weight: .bold))
-                    .padding(.leading, 8).lineLimit(1)
+                SpaceSwitcher()
                 Spacer(minLength: 4)
                 Tool("New task", "plus") { board.newTask() }
             }
@@ -208,6 +224,13 @@ struct Header: View {
     }
 }
 
+private struct CardFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, current in current }
+    }
+}
+
 struct Lanes: View {
     @EnvironmentObject var board: MobileBoard
     var body: some View {
@@ -231,14 +254,14 @@ struct Lanes: View {
                             VStack(spacing: 0) {
                                 heading(lane)
                                 ScrollView {
-                                    LazyVStack(spacing: 11) {
+                                    LazyVStack(spacing: MobileBoard.cardGap) {
                                         cards(lane)
                                         if lane.status == .done { archive }
-                                    }.padding(.horizontal, 9).padding(.bottom, 12)
+                                    }.padding(.horizontal, 8).padding(.bottom, 12)
                                 }
                             }
                             .frame(width: min(460, geo.size.width * 0.91), height: geo.size.height)
-                            .background(.primary.opacity(0.048), in: RoundedRectangle(cornerRadius: 15))
+                            .background(.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 12))
                             .dropDestination(for: String.self) { ids, _ in
                                 guard let id = ids.first else { return false }
                                 return board.move(id, to: lane)
@@ -253,6 +276,7 @@ struct Lanes: View {
                 .scrollIndicators(.hidden)
             }
         }
+        .onPreferenceChange(CardFrames.self) { board.cardFrames = $0 }
     }
 
     private var archive: some View {
@@ -277,6 +301,7 @@ struct Lanes: View {
     private func cards(_ lane: Lane) -> some View {
         ForEach(board.cards(lane), id: \.id) { item in
             MobileCard(item: item)
+                .zIndex(board.moving?.id == item.id ? 1 : 0)
                 .dropDestination(for: String.self) { ids, _ in
                     guard let id = ids.first else { return false }
                     return board.move(id, to: lane, before: item.id)
@@ -285,58 +310,77 @@ struct Lanes: View {
     }
 }
 
-struct MobileCard: View {
+struct TaskFace: View {
     @EnvironmentObject var board: MobileBoard
     @Environment(\.colorScheme) var scheme
     @AppStorage("showCardDetails") private var showDetails = true
     let item: TaskItem
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .top, spacing: 8) {
+                if let type = board.types.first(where: { $0.kind == item.kind }) {
+                    KindIcon(style: type.style, size: 23)
+                }
+                Text(item.title).font(.phoneBody.weight(.medium))
+                    .foregroundStyle(item.status == .done ? .secondary : .primary)
+                    .multilineTextAlignment(.leading).lineLimit(4)
+                Spacer(minLength: 0)
+                if board.pins.contains(where: { $0.itemId == item.id }) {
+                    Image(systemName: "pin.fill").foregroundStyle(.secondary).font(.subheadline)
+                }
+            }
+            if showDetails && (item.priority != .noPriority || !item.labelIds.isEmpty || item.moduleId != nil || item.dueDate != nil) {
+                FlowLayout(spacing: 8) {
+                    if item.priority != .noPriority { PhoneChip { PriorityIcon(priority: item.priority).scaleEffect(1.2) } }
+                    ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
+                    if let module = board.modules.first(where: { $0.id == item.moduleId }) {
+                        PhoneChip { Image(systemName: "shippingbox"); Text(module.name) }.foregroundStyle(.secondary)
+                    }
+                    if let due = item.dueDate {
+                        PhoneChip { Image(systemName: "calendar"); Text(Day.label(for: due)) }
+                            .foregroundStyle(item.status != .done && Day.isOverdue(due) ? Color.red : Color.secondary)
+                    }
+                }
+            }
+        }.padding(14).padding(.trailing, 38).contentShape(Rectangle())
+        .background {
+            if board.options.list { Divider().frame(maxHeight: .infinity, alignment: .top) }
+            else {
+                let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                shape.fill(Color(white: scheme == .dark ? 0.215 : 1))
+                    .overlay(Color.clear.phoneGlass(shape, interactive: false).opacity(0.16))
+                    .overlay(shape.strokeBorder(.primary.opacity(0.055)))
+            }
+        }
+    }
+}
+
+struct MobileCard: View {
+    @EnvironmentObject var board: MobileBoard
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    let item: TaskItem
+
+    var body: some View {
         Button { board.panel = .task(item) } label: {
-            VStack(alignment: .leading, spacing: 11) {
-                HStack(alignment: .top, spacing: 8) {
-                    if let type = board.types.first(where: { $0.kind == item.kind }) {
-                        KindIcon(style: type.style, size: 23)
-                    }
-                    Text(item.title).font(.phoneBody.weight(.medium))
-                        .foregroundStyle(item.status == .done ? .secondary : .primary)
-                        .multilineTextAlignment(.leading).lineLimit(4)
-                    Spacer(minLength: 0)
-                    if board.pins.contains(where: { $0.itemId == item.id }) {
-                        Image(systemName: "pin.fill").foregroundStyle(.secondary).font(.subheadline)
-                    }
-                }
-                if showDetails && (item.priority != .noPriority || !item.labelIds.isEmpty || item.moduleId != nil || item.dueDate != nil) {
-                    FlowLayout(spacing: 8) {
-                        if item.priority != .noPriority { PhoneChip { PriorityIcon(priority: item.priority).scaleEffect(1.2) } }
-                        ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
-                        if let module = board.modules.first(where: { $0.id == item.moduleId }) {
-                            PhoneChip { Image(systemName: "shippingbox"); Text(module.name) }.foregroundStyle(.secondary)
-                        }
-                        if let due = item.dueDate {
-                            PhoneChip { Image(systemName: "calendar"); Text(Day.label(for: due)) }
-                                .foregroundStyle(item.status != .done && Day.isOverdue(due) ? Color.red : Color.secondary)
-                        }
-                    }
-                }
-            }.padding(14).padding(.trailing, 38).contentShape(Rectangle())
+            TaskFace(item: item)
         }
         .draggable(item.id)
         .overlay(alignment: .topTrailing) { MoveGrip(item: item) }
+        .opacity(board.moving?.id == item.id && board.drag.point != nil ? 0.01 : 1)
+        .overlay {
+            if board.moving?.id == item.id && !board.choosingLane {
+                LiftedTask(item: item, drag: board.drag)
+            }
+        }
+        .offset(y: board.shift(for: item))
+        .animation(reduceMotion || board.moving == nil ? nil : Board.motion, value: board.drop)
         .background {
-            if board.options.list { Divider().frame(maxHeight: .infinity, alignment: .top) }
-            else { RoundedRectangle(cornerRadius: 14).fill(Color(white: scheme == .dark ? 0.235 : 1)) }
+            GeometryReader { proxy in
+                Color.clear.preference(key: CardFrames.self, value: [item.id: proxy.frame(in: .named("phone"))])
+            }
         }
-        .opacity(board.moving?.id == item.id ? 0.38 : 1)
-        .offset(y: board.drop?.id == item.id ? (board.drop?.after == true ? -6 : 6) : 0)
-        .overlay(alignment: board.drop?.after == true ? .bottom : .top) {
-            if board.drop?.id == item.id { Capsule().fill(Color.primary).frame(height: 3) }
-        }
-        .animation(.snappy(duration: 0.18), value: board.drop)
-        .onGeometryChange(for: CGRect?.self) { [moving = board.moving != nil] proxy in
-            moving ? proxy.frame(in: .named("phone")) : nil
-        } action: { board.cardFrames[item.id] = $0 }
-        .onDisappear { board.cardFrames[item.id] = nil }
+
         .contextMenu {
             Menu("Move to", systemImage: "arrow.right.square") {
                 ForEach(board.lanes, id: \.id) { lane in

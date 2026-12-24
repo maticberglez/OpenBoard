@@ -108,14 +108,11 @@ struct LabelPill: View {
         let active = selected != false
         let editing = selected != nil
         HStack(spacing: 5) {
-            if let selected {
-                Image(systemName: selected ? "checkmark" : "circle")
-                    .font(.system(size: 12, weight: .semibold)).frame(width: 14)
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .accessibilityHidden(true)
-            } else {
-                Circle().fill(color).frame(width: 8, height: 8)
-            }
+            Circle()
+                .fill(active ? color : .clear)
+                .overlay(Circle().strokeBorder(active ? color : Color.secondary, lineWidth: 1.4))
+                .frame(width: editing ? 12 : 8, height: editing ? 12 : 8)
+                .accessibilityHidden(true)
             Text(label.name).lineLimit(1).frame(maxWidth: editing ? 208 : 174, alignment: .leading)
         }
         .font(.system(size: editing ? 15 : 14, weight: .medium))
@@ -173,7 +170,7 @@ struct LaneChooser: View {
             .frame(height: min(300, CGFloat((board.lanes.count + 1) / 2) * 62))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("phone")) } action: { board.dropBounds = $0 }
         }
-        .padding(dragging ? 8 : 16).backgroundTheme(board.project).clipShape(RoundedRectangle(cornerRadius: 24))
+        .padding(dragging ? 8 : 16).boardSurface().clipShape(RoundedRectangle(cornerRadius: 24))
         .phoneGlass(RoundedRectangle(cornerRadius: 24), interactive: false).padding(10)
     }
 }
@@ -181,10 +178,11 @@ struct LaneChooser: View {
 struct MoveGrip: View {
     @EnvironmentObject var board: MobileBoard
     let item: TaskItem
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @GestureState private var active = false
 
     var body: some View {
-        Button { board.moving = item } label: {
+        Button { board.choosingLane = true; board.moving = item } label: {
             Image(systemName: "line.3.horizontal").font(.system(size: 20)).foregroundStyle(.secondary)
                 .frame(width: 44, height: 48).contentShape(Rectangle())
         }
@@ -192,25 +190,20 @@ struct MoveGrip: View {
         .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("phone"))
             .updating($active) { _, state, _ in state = true }
             .onChanged { value in
-                let point = value.location
-                board.drag.point = point
-                if board.moving == nil { board.moving = item }
-                let lane = board.target(at: point)?.id
-                if lane != board.targetLane { board.targetLane = lane }
-                let drop = board.cardTarget(at: point)
-                if drop != board.drop { board.drop = drop }
+                board.track(item, from: value.startLocation, to: value.location)
             }
             .onEnded { value in
-                withAnimation(Board.motion) { board.finishDrag(at: value.location) }
+                board.release(at: value.location, reduceMotion: reduceMotion)
             })
         .onChange(of: active) { _, dragging in
-            if !dragging && board.moving?.id == item.id { board.cancelMove() }
+            if !dragging && !board.landing && board.moving?.id == item.id { board.cancelMove() }
         }
     }
 }
 
 // Only the lifted row needs to redraw at finger speed.
 final class DragLocation: ObservableObject {
+    var start = CGPoint.zero
     @Published var point: CGPoint?
 }
 
@@ -218,15 +211,17 @@ struct LiftedTask: View {
     let item: TaskItem
     @ObservedObject var drag: DragLocation
     var body: some View {
-        GeometryReader { geo in
-            if let point = drag.point {
-                Text(item.title).font(.phoneBody.bold()).lineLimit(1)
-                    .padding(14).frame(width: geo.size.width * 0.7)
-                    .phoneGlass(Capsule(), interactive: false)
-                    .shadow(radius: 6)
-                    .position(x: min(max(point.x, geo.size.width * 0.36), geo.size.width * 0.64),
-                              y: max(30, point.y - 48))
-            }
-        }.allowsHitTesting(false)
+        if let point = drag.point {
+            TaskFace(item: item)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.background, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 20))
+                        .frame(width: 44, height: 48)
+                }
+                .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
+                .offset(y: point.y - drag.start.y)
+                .allowsHitTesting(false)
+        }
     }
 }

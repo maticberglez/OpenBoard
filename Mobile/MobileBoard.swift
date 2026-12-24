@@ -41,7 +41,9 @@ enum Panel: Identifiable {
 
 @MainActor
 final class MobileBoard: ObservableObject {
+    static let cardGap: CGFloat = 8
     @Published var moving: TaskItem?
+    @Published var choosingLane = false
     @Published var targetLane: String?
     let drag = DragLocation()
     var cardFrames: [String: CGRect] = [:]
@@ -51,20 +53,78 @@ final class MobileBoard: ObservableObject {
     }
     @Published var drop: Drop?
 
+    private(set) var landing = false
+
+    func track(_ item: TaskItem, from start: CGPoint, to point: CGPoint) {
+        guard !landing else { return }
+        drag.start = start
+        drag.point = point
+        if moving == nil { moving = item }
+        // Vertical movement keeps the lane unobscured. Pull sideways to reveal other lanes.
+        if !choosingLane && abs(point.x - start.x) > 54 { choosingLane = true }
+        let lane = target(at: point)?.id
+        if lane != targetLane { targetLane = lane }
+        let next = cardTarget(at: point)
+        if next != drop { drop = next }
+    }
+
+    // Shift the intervening cards by exactly the space the lifted card occupied.
+    // The geometry outside each offset stays fixed until the store commits on release.
+    func shift(for item: TaskItem) -> CGFloat {
+        guard let moving, let drop, item.id != moving.id, item.laneId == moving.laneId,
+              let source = cardFrames[moving.id], let row = cardFrames[item.id],
+              let target = cardFrames[drop.id],
+              tasks.first(where: { $0.id == drop.id })?.laneId == moving.laneId else { return 0 }
+        let span = source.height + (options.list ? 0 : Self.cardGap)
+        let boundary = drop.after ? target.maxY : target.minY
+        if row.midY > source.midY && row.midY < boundary { return -span }
+        if row.midY < source.midY && row.midY > boundary { return span }
+        return 0
+    }
+
     func cardTarget(at point: CGPoint) -> Drop? {
-        guard let moving, !dropBounds.contains(point),
-              let pair = cardFrames.first(where: { $0.key != moving.id && $0.value.contains(point) }),
+        guard let moving, !choosingLane || !dropBounds.contains(point) else { return nil }
+        var center = point
+        if let source = cardFrames[moving.id], drag.point != nil && !choosingLane {
+            center = CGPoint(x: source.midX, y: source.midY + point.y - drag.start.y)
+        }
+        let margin = options.list ? 0 : Self.cardGap / 2
+        guard let pair = cardFrames.first(where: { $0.key != moving.id && $0.value.insetBy(dx: 0, dy: -margin).contains(center) }),
               let other = tasks.first(where: { $0.id == pair.key }),
               pins.contains(where: { $0.itemId == other.id }) == pins.contains(where: { $0.itemId == moving.id }),
               options.sort.sorted([moving, other]).first == moving,
               options.sort.sorted([other, moving]).first == other else { return nil }
-        return Drop(id: pair.key, after: point.y >= pair.value.midY)
+        return Drop(id: pair.key, after: center.y >= pair.value.midY)
+    }
+
+    func release(at point: CGPoint, reduceMotion: Bool) {
+        guard !reduceMotion, !choosingLane, let moving, let source = cardFrames[moving.id],
+              let destination = cardTarget(at: point), let frame = cardFrames[destination.id],
+              tasks.first(where: { $0.id == destination.id })?.laneId == moving.laneId else {
+            finishDrag(at: point)
+            return
+        }
+        let gap = options.list ? 0 : Self.cardGap
+        let boundary = destination.after ? frame.maxY + gap : frame.minY
+        let finalY = boundary > source.minY ? boundary - source.height - gap : boundary
+        landing = true
+        drop = destination
+        withAnimation(.easeOut(duration: 0.16)) {
+            drag.point = CGPoint(x: drag.start.x, y: drag.start.y + finalY - source.minY)
+        } completion: {
+            guard self.landing, self.moving?.id == moving.id else { return }
+            self.commitDrop(destination)
+        }
     }
 
     func finishDrag(at point: CGPoint) {
-        if let lane = target(at: point) { finishMove(to: lane); return }
+        if let lane = target(at: point) { withAnimation(Board.motion) { finishMove(to: lane) }; return }
+        commitDrop(cardTarget(at: point))
+    }
+
+    private func commitDrop(_ drop: Drop?) {
         defer { cancelMove() }
-        guard let moving, let drop = cardTarget(at: point),
+        guard let moving, let drop,
               let other = tasks.first(where: { $0.id == drop.id }),
               let lane = lanes.first(where: { $0.id == other.laneId }) else { return }
         _ = move(moving.id, to: lane, before: drop.id, after: drop.after)
@@ -74,17 +134,18 @@ final class MobileBoard: ObservableObject {
     var dropBounds = CGRect.zero
 
     func target(at point: CGPoint) -> Lane? {
-        guard dropBounds.contains(point) else { return nil }
+        guard choosingLane, dropBounds.contains(point) else { return nil }
         return lanes.first { targets[$0.id]?.contains(point) == true }
     }
 
     func cancelMove() {
+        landing = false
         drag.point = nil
         drop = nil
         moving = nil
         targetLane = nil
         targets.removeAll()
-        cardFrames.removeAll()
+        choosingLane = false
         dropBounds = .zero
     }
 

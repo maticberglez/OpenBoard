@@ -32,6 +32,7 @@ func snapshot(_ board: MobileBoard) {
                     precondition(!editor.string.contains("<"))
                     window.makeFirstResponder(editor)
                     editor.scrollToVisible(editor.bounds)
+                    editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
                 } else {
                     board.panel = nil
                     board.tab = MainTab(rawValue: mode) ?? .board
@@ -42,7 +43,7 @@ func snapshot(_ board: MobileBoard) {
                 if mode == "create" { board.newTask() }
                 if mode == "task", var example = board.tasks.first {
                     example.dueDate = Day.today
-                    example.notes = "<strong>Launch</strong> with <span style=\"color: green\">confidence</span>\n- [ ] Review <em>copy</em>\n- [x] Check links"
+                    example.notes = "<strong>Launch</strong> with <span style=\"color: green\">confidence</span>\n- [ ] Review <em>copy</em>\n    - [x] Check links\n    - [ ] Review images"
                     board.panel = .task(example)
                 }
                 if mode == "task" {
@@ -54,13 +55,32 @@ func snapshot(_ board: MobileBoard) {
                     example.notes = "## Example\n```swift\nlet name = \"OpenBoard\"\nprint(name)\n```\n- [ ] Test"
                     board.panel = .task(example)
                 }
-                if mode == "move" { board.moving = board.tasks.first }
+                if mode == "move" { board.choosingLane = true; board.moving = board.tasks.first }
                 try? await Task.sleep(for: .milliseconds(650))
                 if mode == "code" {
                     guard let editor = findEditor(view) else { preconditionFailure("Missing code editor") }
                     precondition(editor.string.contains("print(name)"))
                 }
                 try capture(mode)
+                if mode == "kanban" || mode == "list" {
+                    let lane = board.lanes.first { $0.status == .backlog }!
+                    let rows = board.cards(lane).filter { row in !board.pins.contains { $0.itemId == row.id } }
+                    for _ in 0..<20 where board.cardFrames[rows[0].id] == nil {
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                    guard let source = board.cardFrames[rows[0].id], let target = board.cardFrames[rows[1].id] else {
+                        preconditionFailure("Missing visible frames: \(board.cardFrames.count) recorded, \(dark)")
+                    }
+                    let start = CGPoint(x: source.maxX - 18, y: source.minY + 22)
+                    let end = CGPoint(x: start.x, y: start.y + target.midY - source.midY + 5)
+                    board.track(rows[0], from: start, to: end)
+                    try? await Task.sleep(for: .milliseconds(450))
+                    precondition(board.shift(for: rows[1]) == -(source.height + (board.options.list ? 0 : MobileBoard.cardGap)),
+                                 "Unexpected gap: \(String(describing: board.drop)) source \(source) target \(target) frames \(board.cardFrames.count)")
+                    precondition(board.cardFrames[rows[1].id] == target)
+                    try capture(mode == "kanban" ? "reorder" : "list-reorder")
+                    board.cancelMove()
+                }
                 if mode == "move" {
                     let lane = board.lanes.first { $0.status == .done }!
                     let rect = board.targets[lane.id]!
@@ -90,11 +110,18 @@ func snapshot(_ board: MobileBoard) {
         board.togglePin(last)
         precondition(board.cards(backlog).firstIndex(of: last)! < board.cards(backlog).firstIndex(of: unpinned.first!)!)
         board.togglePin(last)
-        board.moving = unpinned.first
-        board.cardFrames[last.id] = CGRect(x: 0, y: 80, width: 300, height: 100)
+        let source = unpinned.first!
+        board.cardFrames = [
+            source.id: CGRect(x: 0, y: 0, width: 300, height: 72),
+            last.id: CGRect(x: 0, y: 80, width: 300, height: 100)
+        ]
         let point = CGPoint(x: 60, y: 170)
+        board.track(source, from: CGPoint(x: 60, y: 36), to: point)
+        precondition(!board.choosingLane && board.shift(for: last) == -80)
         precondition(board.cardTarget(at: point) == MobileBoard.Drop(id: last.id, after: true))
-        board.finishDrag(at: point)
+        board.release(at: point, reduceMotion: false)
+        try? await Task.sleep(for: .milliseconds(450))
+        precondition(!board.landing && board.moving == nil)
         precondition(board.cards(backlog).last?.id == unpinned.first?.id)
         let lane = board.lanes.first { $0.status == .todo }!
         let done = board.lanes.first { $0.status == .done }!
@@ -229,6 +256,21 @@ private func checkRichEditor() {
     editor.setSelectedRange(NSRange(location: 0, length: 4))
     session.insertLink("https://example.com")
     precondition(RichNote.encode(editor.attributedString()) == "[Link](https://example.com)")
+    for prefix in ["- [ ] ", "- ", "1. "] {
+        let original = prefix + "Item"
+        session.display(original)
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        session.indent(out: false)
+        precondition(RichNote.encode(editor.attributedString()) == "    " + original)
+        session.indent(out: true)
+        precondition(RichNote.encode(editor.attributedString()) == original)
+    }
+    session.display("    - [ ] Child")
+    precondition(session.check(at: 0))
+    precondition(RichNote.encode(editor.attributedString()) == "    - [x] Child")
+    editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+    editor.insertText("\n", replacementRange: editor.selectedRange())
+    precondition(RichNote.encode(editor.attributedString()) == "    - [x] Child\n    - [ ] ")
     print("Live formatting, native typing, checklist and attachment checks passed")
 }
 #endif

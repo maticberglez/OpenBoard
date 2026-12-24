@@ -2,6 +2,10 @@ import SwiftUI
 #if os(macOS)
 typealias NoteFont = NSFont
 typealias NoteColor = NSColor
+
+private final class ChecklistCell: NSTextAttachmentCell {
+    nonisolated override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -4) }
+}
 #else
 import UIKit
 typealias NoteFont = UIFont
@@ -14,6 +18,7 @@ enum RichNote {
     typealias Attributes = [NSAttributedString.Key: Any]
     static let tags = NSAttributedString.Key("OpenBoard.inline")
     static let source = NSAttributedString.Key("OpenBoard.marker")
+    static let listIndent = NSAttributedString.Key("OpenBoard.listIndent")
     static let heading = NSAttributedString.Key("OpenBoard.heading")
     static let codeBlock = NSAttributedString.Key("OpenBoard.codeBlock")
     #if os(iOS)
@@ -40,6 +45,13 @@ enum RichNote {
     static func style(_ attributes: Attributes) -> Attributes {
         var result = attributes
         result[.paragraphStyle] = attributes[codeBlock] == nil ? paragraph : codeParagraph
+        if let inset = attributes[listIndent] as? CGFloat {
+            let list = paragraph.mutableCopy() as! NSMutableParagraphStyle
+            list.firstLineHeadIndent = inset
+            list.headIndent = inset + 26
+            list.paragraphSpacing = 7
+            result[.paragraphStyle] = list
+        }
         if let marker = attributes[source] as? String, marker.hasPrefix("- ") || marker == "* " || marker == "> " {
             result[.kern] = 5
         } else {
@@ -86,6 +98,30 @@ enum RichNote {
         return delimiters.first { $0.open == tag }?.close ?? ""
     }
 
+    private static func checkbox(_ checked: Bool) -> NSTextAttachment {
+        let symbol = checked ? "checkmark.circle.fill" : "circle"
+        let size = fontSize + 4
+        let attachment = NSTextAttachment()
+        #if os(macOS)
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
+            .applying(.init(paletteColors: checked ? [.white, .systemOrange] : [.secondaryLabelColor]))
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: checked ? "Checked" : "Unchecked")?
+            .withSymbolConfiguration(config) {
+            let padded = NSImage(size: NSSize(width: size + 7, height: size), flipped: false) { _ in
+                image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
+                return true
+            }
+            attachment.attachmentCell = ChecklistCell(imageCell: padded)
+        }
+        #else
+        let config = UIImage.SymbolConfiguration(pointSize: size, weight: .regular)
+            .applying(UIImage.SymbolConfiguration(paletteColors: checked ? [.white, .systemOrange] : [.secondaryLabel]))
+        attachment.image = UIImage(systemName: symbol, withConfiguration: config)?.withRenderingMode(.alwaysOriginal)
+        attachment.bounds = CGRect(x: 0, y: -4, width: size, height: size)
+        #endif
+        return attachment
+    }
+
     static func render(_ text: String) -> NSMutableAttributedString {
         let output = NSMutableAttributedString()
         var fenced = false
@@ -116,10 +152,23 @@ enum RichNote {
                 attributes[heading] = prefix.count - 1
                 marker(prefix, "\u{200B}")
             } else if line == "---" { marker(line, "━━━━━━━━━━━━") }
-            else if line.hasPrefix("- [ ] ") { marker("- [ ] ", "☐") }
-            else if line.lowercased().hasPrefix("- [x] ") { marker(String(line.prefix(6)), "☑") }
-            else if line.hasPrefix("- ") || line.hasPrefix("* ") { marker(String(line.prefix(2)), "•") }
-            else if line.hasPrefix("> ") { marker("> ", "▎") }
+            else if let list = NoteEdit.listPrefix(line) {
+                let indent = list.prefix { $0 == " " || $0 == "\t" }
+                let token = String(list.dropFirst(indent.count))
+                let columns = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+                attributes[listIndent] = CGFloat(min(columns, 24)) * 6
+                if token.contains("[") {
+                    var info = attributes
+                    info[source] = list
+                    info[.attachment] = checkbox(token.lowercased().contains("[x]"))
+                    info = style(info)
+                    info[.kern] = 7
+                    output.append(NSAttributedString(string: "\u{FFFC}", attributes: info))
+                    body.removeFirst(list.count)
+                } else {
+                    marker(list, token.first?.isNumber == true ? token : "•")
+                }
+            } else if line.hasPrefix("> ") { marker("> ", "▎") }
             appendInline(body, attributes: attributes, to: output)
         }
         return output

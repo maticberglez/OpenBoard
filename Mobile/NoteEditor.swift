@@ -13,6 +13,7 @@ final class NoteSession: NSObject, ObservableObject {
     }
     @Published var focused = false
     @Published private(set) var coding = false
+    @Published private(set) var inList = false
     @Published var slash: String?
     var onChange: (String) -> Void = { _ in }
     private var saved: String?
@@ -65,12 +66,16 @@ final class NoteSession: NSObject, ObservableObject {
         let code = insideCode(selection)
         if coding != code { coding = code }
         let cursor = selection.location
+        let start = (storage.string as NSString).lineRange(for: selection).location
+        let list = start < storage.length && storage.attribute(RichNote.listIndent, at: start, effectiveRange: nil) != nil
+        if inList != list { inList = list }
         var info: RichNote.Attributes = [:]
         if cursor > 0, code || (storage.string as NSString).character(at: cursor - 1) != 10 {
             info = storage.attributes(at: cursor - 1, effectiveRange: nil)
         }
         info[RichNote.source] = nil
         info[.link] = nil
+        info[.attachment] = nil
         if let values = info[RichNote.tags] as? [String] {
             info[RichNote.tags] = values.filter { !$0.hasPrefix("](") }
         }
@@ -201,6 +206,23 @@ final class NoteSession: NSObject, ObservableObject {
         replace(line, with: result, cursor: result.length - (edit.text.hasSuffix("\n") ? 1 : 0))
     }
 
+    func indent(out: Bool) {
+        guard let storage, !insideCode(selection) else { return }
+        let caret = selection
+        let lines = (storage.string as NSString).lineRange(for: caret)
+        let raw = RichNote.encode(storage.attributedSubstring(from: lines))
+        let updated = raw.components(separatedBy: "\n").map { line -> String in
+            guard let prefix = NoteEdit.listPrefix(line) else { return line }
+            if out { return NoteEdit.outdent(line) }
+            let columns = prefix.prefix(while: { $0.isWhitespace }).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+            return columns >= 24 ? line : "    " + line
+        }.joined(separator: "\n")
+        guard raw != updated else { return }
+        let replacement = RichNote.render(updated)
+        replace(lines, with: replacement, cursor: min(caret.location - lines.location, replacement.length))
+        if caret.length > 0 && NSMaxRange(caret) <= storage.length { select(caret) }
+    }
+
     private func shouldEdit(_ range: NSRange, _ input: String) -> Bool {
         guard !updating, let storage else { return true }
         if insideCode(range) {
@@ -209,6 +231,10 @@ final class NoteSession: NSObject, ObservableObject {
                 return false
             }
             return true
+        }
+        if input == "\t" && inList {
+            indent(out: false)
+            return false
         }
         if input == "\n", range.length == 0 {
             let line = (storage.string as NSString).lineRange(for: range)
@@ -242,7 +268,9 @@ final class NoteSession: NSObject, ObservableObject {
                     return
                 }
                 let formatted = RichNote.render(raw)
-                if formatted.string != visible {
+                let newNumber = NoteEdit.listPrefix(raw)?.first?.isNumber == true &&
+                    storage.attribute(RichNote.listIndent, at: line.location, effectiveRange: nil) == nil
+                if formatted.string != visible || newNumber {
                     replace(line, with: formatted, cursor: max(0, min(formatted.length, caret.location - line.location + formatted.length - line.length)))
                     return
                 }
@@ -251,11 +279,18 @@ final class NoteSession: NSObject, ObservableObject {
         publish()
     }
 
-    func check(at index: Int) {
+    @discardableResult
+    func check(at index: Int) -> Bool {
         guard let storage, index >= 0, index < storage.length,
-              let source = storage.attribute(RichNote.source, at: index, effectiveRange: nil) as? String,
-              source.lowercased() == "- [x] " || source == "- [ ] " else { return }
-        replace(NSRange(location: index, length: 1), with: RichNote.render(source == "- [ ] " ? "- [x] " : "- [ ] "))
+              storage.attribute(.attachment, at: index, effectiveRange: nil) != nil,
+              let source = storage.attribute(RichNote.source, at: index, effectiveRange: nil) as? String else { return false }
+        let toggled = source.contains("[ ]") ? source.replacingOccurrences(of: "[ ]", with: "[x]")
+            : source.replacingOccurrences(of: "[x]", with: "[ ]", options: .caseInsensitive)
+        let caret = selection
+        replace(NSRange(location: index, length: 1), with: RichNote.render(toggled))
+        select(caret)
+        updateTyping()
+        return true
     }
 }
 
@@ -282,9 +317,23 @@ private final class MacNotes: NSTextView {
         return true
     }
 
+    override func insertTab(_ sender: Any?) {
+        if let session = delegate as? NoteSession, session.inList { session.indent(out: false) }
+        else { super.insertTab(sender) }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if let session = delegate as? NoteSession, session.inList { session.indent(out: true) }
+        else { super.insertBacktab(sender) }
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        (delegate as? NoteSession)?.check(at: characterIndexForInsertion(at: point))
+        if let manager = layoutManager, let container = textContainer {
+            let local = CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+            let index = manager.characterIndex(for: local, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+            if (delegate as? NoteSession)?.check(at: index) == true { return }
+        }
         super.mouseDown(with: event)
     }
 }
@@ -332,9 +381,34 @@ extension NoteSession: UITextViewDelegate {
         shouldEdit(range, text)
     }
 
-    @objc func tapped(_ gesture: UITapGestureRecognizer) {
+    @objc func swipeList(_ gesture: UISwipeGestureRecognizer) {
         guard let view, let position = view.closestPosition(to: gesture.location(in: view)) else { return }
-        check(at: view.offset(from: view.beginningOfDocument, to: position))
+        let index = view.offset(from: view.beginningOfDocument, to: position)
+        let line = (view.textStorage.string as NSString).lineRange(for: NSRange(location: index, length: 0))
+        guard line.location < view.textStorage.length,
+              view.textStorage.attribute(RichNote.listIndent, at: line.location, effectiveRange: nil) != nil else { return }
+        select(NSRange(location: index, length: 0))
+        indent(out: gesture.direction == .left)
+    }
+
+    @objc func tapped(_ gesture: UITapGestureRecognizer) {
+        guard let view, let range = view.characterRange(at: gesture.location(in: view)) else { return }
+        check(at: view.offset(from: view.beginningOfDocument, to: range.start))
+    }
+}
+
+private final class PhoneNotes: UITextView {
+    override var keyCommands: [UIKeyCommand]? {
+        guard (delegate as? NoteSession)?.inList == true else { return super.keyCommands }
+        return [UIKeyModifierFlags(), .shift].map { flags in
+            let key = UIKeyCommand(input: "\t", modifierFlags: flags, action: #selector(changeIndent(_:)))
+            key.wantsPriorityOverSystemBehavior = true
+            return key
+        }
+    }
+
+    @objc private func changeIndent(_ key: UIKeyCommand) {
+        (delegate as? NoteSession)?.indent(out: key.modifierFlags.contains(.shift))
     }
 }
 
@@ -346,7 +420,7 @@ struct NoteEditor: UIViewRepresentable {
     func makeCoordinator() -> UIHostingController<NoteTools> { UIHostingController(rootView: tools) }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = PhoneNotes()
         view.backgroundColor = .clear
         view.tintColor = .label
         view.linkTextAttributes = [.foregroundColor: UIColor.label, .underlineStyle: 1]
@@ -359,6 +433,11 @@ struct NoteEditor: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: session, action: #selector(NoteSession.tapped(_:)))
         tap.cancelsTouchesInView = false
         view.addGestureRecognizer(tap)
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: session, action: #selector(NoteSession.swipeList(_:)))
+            swipe.direction = direction
+            view.addGestureRecognizer(swipe)
+        }
         let accessory = context.coordinator.view!
         accessory.backgroundColor = .clear
         accessory.frame.size.height = 62

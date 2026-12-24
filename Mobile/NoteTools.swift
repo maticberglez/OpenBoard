@@ -11,6 +11,16 @@ struct NoteEdit {
             ?? NSRange(location: start + replacement.utf16.count, length: 0)
     }
 
+    static func listPrefix(_ line: String) -> String? {
+        guard let range = line.range(of: #"^[ \t]*(?:[-*] (?:\[[xX ]\] )?|\d+\. )"#, options: .regularExpression) else { return nil }
+        return String(line[range])
+    }
+
+    static func outdent(_ line: String) -> String {
+        if line.first == "\t" { return String(line.dropFirst()) }
+        return String(line.dropFirst(min(4, line.prefix { $0 == " " }.count)))
+    }
+
     mutating func block(_ command: MarkdownBlockCommand) {
         if let trigger = MarkdownBlockCommand.trigger(in: text, selection: range) {
             range = trigger.range
@@ -25,9 +35,18 @@ struct NoteEdit {
         let parts = content.components(separatedBy: "\n")
         let result = parts.enumerated().map { index, line in
             let prefix = command.id == "number" ? "\(index + 1). " : command.insertion
+            if let existing = Self.listPrefix(line) {
+                let indent = existing.prefix { $0 == " " || $0 == "\t" }
+                let token = existing.dropFirst(indent.count)
+                let body = String(line.dropFirst(existing.count))
+                if (command.id == "check" && token.contains("[")) ||
+                    (command.id == "number" && token.first?.isNumber == true) ||
+                    (command.id == "bullet" && (token == "- " || token == "* ")) { return body }
+                let padding = ["check", "bullet", "number"].contains(command.id) ? String(indent) : ""
+                return padding + prefix + body
+            }
             if line.hasPrefix(prefix) { return String(line.dropFirst(prefix.count)) }
-            let body = line.replacingOccurrences(of: #"^(?:#{1,3} |[-*] (?:\[[xX ]\] )?|\d+\. |> )"#,
-                                                 with: "", options: .regularExpression)
+            let body = line.replacingOccurrences(of: #"^(?:#{1,3} |> )"#, with: "", options: .regularExpression)
             return prefix + body
         }.joined(separator: "\n")
         replace(result + (newline ? "\n" : ""), selecting: NSRange(location: result.utf16.count, length: 0))
@@ -41,7 +60,7 @@ struct NoteEdit {
         var prefix = String(previous[match])
         if prefix == previous {
             range = NSRange(location: range.location - 1 - previous.utf16.count, length: previous.utf16.count + 1)
-            replace("")
+            replace(prefix.first?.isWhitespace == true ? Self.outdent(prefix) : "")
             return
         }
         if let digits = prefix.range(of: #"\d+"#, options: .regularExpression),
@@ -79,6 +98,11 @@ struct NoteTools: View {
                             Label(color.title, systemImage: "circle.fill").foregroundStyle(Palette.color(color.rawValue))
                         }
                     }
+                    if session.inList {
+                        Divider()
+                        Button("Insert link", systemImage: "link", action: link)
+                        Button("Attach image", systemImage: "paperclip", action: attach)
+                    }
                 } label: { icon("textformat", "Format") }
                 Menu {
                     ForEach(MarkdownBlockCommand.all) { command in
@@ -90,8 +114,13 @@ struct NoteTools: View {
                         block(check)
                     }
                 } label: { icon("checklist", "Checklist") }
-                Button(action: link) { icon("link", "Insert link") }
-                Button(action: attach) { icon("paperclip", "Attach image") }
+                if session.inList {
+                    Button { session.indent(out: true) } label: { icon("decrease.indent", "Outdent") }
+                    Button { session.indent(out: false) } label: { icon("increase.indent", "Indent") }
+                } else {
+                    Button(action: link) { icon("link", "Insert link") }
+                    Button(action: attach) { icon("paperclip", "Attach image") }
+                }
             }
             Button(action: session.finish) { icon("checkmark", "Finish editing notes").frame(maxWidth: session.coding ? 48 : nil) }
         }
