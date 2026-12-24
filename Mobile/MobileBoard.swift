@@ -31,6 +31,30 @@ enum Panel: Identifiable {
 
 @MainActor
 final class MobileBoard: ObservableObject {
+    @Published var moving: TaskItem?
+    @Published var targetLane: String?
+    var targets: [String: CGRect] = [:]
+    var dropBounds = CGRect.zero
+
+    func target(at point: CGPoint) -> Lane? {
+        guard dropBounds.contains(point) else { return nil }
+        return lanes.first { targets[$0.id]?.contains(point) == true }
+    }
+
+    func cancelMove() {
+        moving = nil
+        targetLane = nil
+        targets.removeAll()
+        dropBounds = .zero
+    }
+
+    func finishMove(to lane: Lane) {
+        defer { cancelMove() }
+        guard let moving, lane.id != moving.laneId, move(moving.id, to: lane) else { return }
+        if lane.status == .done { options.hideDone = false }
+        options.lane = lane.id
+    }
+
     @Published var previewScheme: ColorScheme?
     @Published var projects: [Project] = []
     @Published var project: Project?

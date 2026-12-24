@@ -112,7 +112,7 @@ struct PanelView: View {
                 HStack {
                     Text(item.title)
                     Spacer()
-                    Button("Restore") { board.change { _ = try $0.restoreTask(id: item.id) } }
+                    Button("Restore", systemImage: "arrow.uturn.backward") { board.change { _ = try $0.restoreTask(id: item.id) } }
                 }.padding().tile()
             }
         case .trash:
@@ -121,7 +121,7 @@ struct PanelView: View {
                 HStack {
                     Text(item.title)
                     Spacer()
-                    Button("Restore") { board.change { try $0.restoreFromTrash(kind: item.kind, id: item.id) } }
+                    Button("Restore", systemImage: "arrow.uturn.backward") { board.change { try $0.restoreFromTrash(kind: item.kind, id: item.id) } }
                 }.padding().tile()
             }
         case .types:
@@ -157,7 +157,7 @@ struct PanelView: View {
                     if lane.status != .backlog {
                         Menu(lane.status.title) {
                             ForEach(TaskStatus.boardKinds, id: \.self) { kind in
-                                Button(kind.title) { board.change { _ = try $0.setLaneStatus(id: lane.id, status: kind) } }
+                                Button(kind.title, systemImage: kind.symbol) { board.change { _ = try $0.setLaneStatus(id: lane.id, status: kind) } }
                             }
                         }.fixedSize()
                     }
@@ -316,7 +316,7 @@ struct PanelView: View {
                 ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
             }.pickerStyle(.menu)
         }.overlay(alignment: .topTrailing) {
-            Button("Save space") { saveSpace() }.buttonStyle(.borderedProminent)
+            Button(action: saveSpace) { Text("Save").actionPill() }
                 .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }

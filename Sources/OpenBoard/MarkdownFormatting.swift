@@ -1,5 +1,6 @@
-import AppKit
 import SwiftUI
+#if !MOBILE
+import AppKit
 
 @MainActor @Observable
 final class NoteMenuPresentation {
@@ -63,10 +64,13 @@ private extension View {
     }
 }
 
+#endif
+
 enum NoteTextColor: String, CaseIterable {
     case red, orange, green, blue, purple
 
     var title: String { rawValue.capitalized }
+    #if !MOBILE
     var color: NSColor {
         switch self {
         case .red: .systemRed
@@ -77,6 +81,7 @@ enum NoteTextColor: String, CaseIterable {
         }
     }
 
+    #endif
     var openingTag: String { "<span style=\"color: \(rawValue)\">" }
     static let closingTag = "</span>"
 }
@@ -84,6 +89,7 @@ enum NoteTextColor: String, CaseIterable {
 enum NoteInlineFormat: CaseIterable {
     case bold, italic, underline, strike, code, subscriptText, superscriptText
 
+    #if !MOBILE
     var emphasisTrait: NSFontTraitMask? {
         switch self {
         case .bold: .boldFontMask
@@ -92,6 +98,7 @@ enum NoteInlineFormat: CaseIterable {
         }
     }
 
+    #endif
     var title: String {
         switch self {
         case .bold: "Bold"
@@ -130,6 +137,7 @@ enum NoteInlineFormat: CaseIterable {
 
 }
 
+#if !MOBILE
 struct NoteFormattingToolbar: View {
     static let size = CGSize(width: 300, height: 40)
     @ViewState private var showsColors = false
@@ -217,3 +225,4 @@ private struct FormattingToolStyle: ButtonStyle {
         }
     }
 }
+#endif

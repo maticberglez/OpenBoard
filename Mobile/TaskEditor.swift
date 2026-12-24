@@ -21,15 +21,14 @@ struct TaskEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 if let item = expected {
-                    Button(showingHistory ? "Details" : "History") { showingHistory.toggle() }
+                    Button { showingHistory.toggle() } label: { Text(showingHistory ? "Details" : "History").actionPill() }
                     Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
                     Tool("Archive", "archivebox") {
                         if board.change({ _ = try $0.archiveTask(id: item.id) }) { board.panel = nil }
                     }
                 }
                 Spacer()
-                Button(expected == nil ? "Create task" : "Save", action: save)
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                Button(action: save) { Text(expected == nil ? "Create task" : "Save").actionPill() }
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if showingHistory {
@@ -46,16 +45,13 @@ struct TaskEditor: View {
                     .textFieldStyle(.plain).font(.title2.bold()).padding().tile()
                 properties
                 Text("Labels").font(.headline)
-                FlowLayout(spacing: 8) {
+                FlowLayout(spacing: 6) {
                     ForEach(board.labels, id: \.id) { label in
                         Button {
                             if labels.contains(label.id) { labels.removeAll { $0 == label.id } }
                             else { labels.append(label.id) }
                         } label: {
-                            HStack(spacing: 4) {
-                                if labels.contains(label.id) { Image(systemName: "checkmark") }
-                                LabelChip(label: label)
-                            }.padding(6).tile(8)
+                            LabelPill(label: label, selected: labels.contains(label.id))
                         }
                     }
                 }
@@ -86,7 +82,7 @@ struct TaskEditor: View {
         VStack(spacing: 0) {
             Menu {
                 ForEach(board.lanes, id: \.id) { lane in
-                    Button(lane.name) { destination = lane.id }
+                    Button(lane.name, systemImage: lane.status.symbol) { destination = lane.id }
                 }
             } label: {
                 property("Status") {
@@ -99,7 +95,7 @@ struct TaskEditor: View {
             Divider()
             Menu {
                 ForEach(Priority.all, id: \.self) { value in
-                    Button(value.title) { priority = value }
+                    Button(value.title, systemImage: value.symbol) { priority = value }
                 }
             } label: {
                 property("Priority") { PriorityIcon(priority: priority); Text(priority.title) }
@@ -107,7 +103,7 @@ struct TaskEditor: View {
             Divider()
             Menu {
                 ForEach(board.types, id: \.id) { type in
-                    Button(type.name) { kind = type.kind }
+                    Button(type.name, systemImage: type.symbol) { kind = type.kind }
                 }
             } label: {
                 property("Type") {
@@ -119,18 +115,24 @@ struct TaskEditor: View {
             }
             Divider()
             Menu {
-                Button("No module") { module = nil }
+                Button("No module", systemImage: "minus.circle") { module = nil }
                 ForEach(board.modules, id: \.id) { value in
-                    Button(value.name) { module = value.id }
+                    Button(value.name, systemImage: "shippingbox") { module = value.id }
                 }
             } label: {
                 property("Module") { Text(board.modules.first { $0.id == module }?.name ?? "No module") }
             }
             Divider()
-            Toggle("Due date", isOn: Binding(get: { due != nil }, set: { due = $0 ? Day.today : nil })).toggleStyle(.switch).frame(minHeight: 44)
+            HStack {
+                Label("Due date", systemImage: "calendar").foregroundStyle(.secondary)
+                Spacer()
+                Toggle("Due date", isOn: Binding(get: { due != nil }, set: { due = $0 ? Day.today : nil }))
+                    .labelsHidden().toggleStyle(.switch)
+            }.frame(minHeight: 44)
             if due != nil {
-                DatePicker("Due", selection: Binding(get: { Day.date(from: due) ?? .now },
+                DatePicker("Due date", selection: Binding(get: { Day.date(from: due) ?? .now },
                                                      set: { due = Day.string(from: $0) }), displayedComponents: .date)
+                    .datePickerStyle(.compact).labelsHidden().padding(.bottom, 10)
             }
         }.menuIndicator(.hidden).padding(.horizontal).tile()
     }

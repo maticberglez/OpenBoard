@@ -31,7 +31,7 @@ mkdir -p "$app"
 )
 echo 'module OpenBoardCoreFFI { header "OpenBoardCoreFFI.h" export * }' > "$out/module.modulemap"
 xcrun --sdk "$sdk" swiftc -sdk "$sdkpath" -target "$target" -I "$out" \
-  "$out/OpenBoardCore.swift" -D MOBILE Sources/OpenBoard/{ViewState,Theme,SpaceTheme,Presentation,TaskParts,TaskTypeSettings,TaskSorting}.swift Mobile/*.swift \
+  "$out/OpenBoardCore.swift" -D MOBILE Sources/OpenBoard/{MarkdownCommands,MarkdownFormatting,ViewState,Theme,SpaceTheme,Presentation,TaskParts,TaskTypeSettings,TaskSorting}.swift Mobile/*.swift \
   "$library" -liconv -lsqlite3 -o "$app/OpenBoard"
 if [[ $mode == preview ]]; then
   sed "/MinimumOSVersion/d; /UIDeviceFamily/d; /UILaunchScreen/d; /LSRequiresIPhoneOS/d; s/mobile</preview</" Mobile/Info.plist > "$app/../Info.plist"
