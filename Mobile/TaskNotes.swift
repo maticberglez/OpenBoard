@@ -9,67 +9,34 @@ struct TaskNotes: View {
     @Binding var notes: String
     @Binding var pending: [PendingTaskImage]
     let taskID: String?
-    @FocusState private var focused: Bool
-    @ViewState private var selection: TextSelection?
+    @StateObject private var session = NoteSession()
+    @ViewState private var linking = false
+    @ViewState private var url = "https://"
     #if os(iOS)
     @ViewState private var sourcePicker = false
     @ViewState private var photos = false
     @ViewState private var photo: PhotosPickerItem?
     #endif
     @ViewState private var importing = false
-    @ViewState private var preview = false
     @ViewState private var attachments: [TaskAttachment] = []
 
     var body: some View {
         VStack(alignment: .leading) {
-            HStack {
-                Text("Notes").font(.headline)
-                Spacer()
-                Button {
-                    focused = false
-                    preview.toggle()
-                } label: { Text(preview ? "Edit" : "Preview").actionPill() }
-            }
-            if preview {
-                NotePreview(notes: $notes)
-            } else {
-                #if os(macOS)
-                tools
-                #else
-                if !focused { tools }
-                #endif
-                TextEditor(text: $notes, selection: $selection)
-                    .focused($focused)
-                    .scrollContentBackground(.hidden)
-                    .padding(8).frame(height: focused ? 205 : 110).tile()
-                    .overlay(alignment: .topLeading) {
-                        if notes.isEmpty {
-                            Text("Add notes…").foregroundStyle(.secondary).padding(14).allowsHitTesting(false)
-                        }
-                    }
-                    .onChange(of: notes) { old, new in
-                        guard focused, new.utf16.count == old.utf16.count + 1,
-                              new.filter({ $0 == "\n" }).count > old.filter({ $0 == "\n" }).count else { return }
-                        let prefix = zip(old, new).prefix { $0 == $1 }.map { $0.0 }
-                        let offset = String(prefix).utf16.count
-                        var change = NoteEdit(text: new, range: NSRange(location: offset + 1, length: 0))
-                        change.continueList()
-                        if change.text != new { apply(change) }
-                    }
-                    #if os(iOS)
-                    .toolbar {
-                        ToolbarItemGroup(placement: .keyboard) {
-                            if focused { tools }
-                        }
-                    }
-                    #endif
-                if focused, let trigger = MarkdownBlockCommand.trigger(in: notes, selection: selected) {
-                    ScrollView(.horizontal) {
-                        HStack {
-                            ForEach(MarkdownBlockCommand.matching(trigger.query)) { command in
-                                Button { edit { $0.block(command) } } label: {
-                                    Label(command.title, systemImage: command.symbol).actionPill()
-                                }
+            Text("Notes").font(.headline)
+            #if os(macOS)
+            if session.focused { tools }
+            NoteEditor(session: session, text: $notes)
+                .frame(height: session.focused ? 195 : 135).tile()
+            #else
+            NoteEditor(session: session, text: $notes, tools: tools)
+                .frame(height: session.focused ? 195 : 135).tile()
+            #endif
+            if session.focused, let query = session.slash {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(MarkdownBlockCommand.matching(query)) { command in
+                            Button { block(command) } label: {
+                                Label(command.title, systemImage: command.symbol).actionPill()
                             }
                         }
                     }
@@ -83,6 +50,11 @@ struct TaskNotes: View {
             ForEach(pending, id: \.id) { image in
                 if notes.contains("openboard-attachment://" + image.id) { thumbnail(image.data) }
             }
+        }
+        .alert("Insert link", isPresented: $linking) {
+            TextField("URL", text: $url)
+            Button("Insert") { session.insertLink(url) }
+            Button("Cancel", role: .cancel) {}
         }
         .onAppear {
             if let taskID { attachments = board.read { try $0.taskAttachments(taskId: taskID) } ?? [] }
@@ -124,7 +96,7 @@ struct TaskNotes: View {
         guard data.count <= 10 * 1024 * 1024 else { board.error = "Choose an image up to 10 MB."; return }
         let id = UUID().uuidString.lowercased()
         pending.append(PendingTaskImage(id: id, name: name, mimeType: mime, data: data))
-        edit { $0.replace("\n![Image](openboard-attachment://\(id))\n") }
+        session.insert("\n![Image](openboard-attachment://\(id))\n")
     }
 
     private func chooseImage() {
@@ -135,31 +107,16 @@ struct TaskNotes: View {
         #endif
     }
 
-    private var selected: NSRange {
-        if let selection, case .selection(let range) = selection.indices,
-           range.upperBound <= notes.endIndex { return NSRange(range, in: notes) }
-        return NSRange(location: notes.utf16.count, length: 0)
+    private func block(_ command: MarkdownBlockCommand) {
+        if command.id == "image" { chooseImage() }
+        else { session.block(command) }
     }
 
     private var tools: some View {
-        NoteTools(edit: edit, attach: chooseImage, done: {
-            focused = false
-            preview = true
-        })
-    }
-
-    private func edit(_ operation: (inout NoteEdit) -> Void) {
-        var change = NoteEdit(text: notes, range: selected)
-        operation(&change)
-        apply(change)
-        focused = true
-    }
-
-    private func apply(_ change: NoteEdit) {
-        notes = change.text
-        if let range = Range(change.range, in: change.text) {
-            selection = TextSelection(range: range)
-        }
+        NoteTools(toggle: session.toggle, block: block, link: {
+            url = "https://"
+            linking = true
+        }, attach: chooseImage, done: session.finish)
     }
 
 }

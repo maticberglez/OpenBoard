@@ -9,9 +9,21 @@ func snapshot(_ board: MobileBoard) {
         for dark in [false, true] {
             board.previewScheme = dark ? .dark : .light
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for mode in ["kanban", "list", "spaces", "task", "move"] {
+            for mode in ["kanban", "list", "spaces", "task", "editing", "move"] {
                 board.options.list = mode == "list"
-                board.panel = mode == "spaces" ? .sidebar : mode == "task" ? board.tasks.first.map(Panel.task) : nil
+                if mode == "editing" {
+                    guard let editor = findEditor(view) else { preconditionFailure("Missing live note editor") }
+                    precondition(editor.string.contains("Launch with confidence"))
+                    precondition(!editor.string.contains("<"))
+                    window.makeFirstResponder(editor)
+                    editor.scrollToVisible(editor.bounds)
+                } else {
+                    board.panel = mode == "spaces" ? .sidebar : nil
+                }
+                if mode == "task", var example = board.tasks.first {
+                    example.notes = "<strong>Launch</strong> with <span style=\"color: green\">confidence</span>\n- [ ] Review <em>copy</em>\n- [x] Check links"
+                    board.panel = .task(example)
+                }
                 if mode == "move" { board.moving = board.tasks.first }
                 try? await Task.sleep(for: .milliseconds(650))
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -28,6 +40,7 @@ func snapshot(_ board: MobileBoard) {
             }
         }
         checkNoteTools()
+        checkRichEditor()
         board.panel = nil
         let first = board.project!
         let lane = board.lanes.first { $0.status == .todo }!
@@ -60,12 +73,17 @@ func snapshot(_ board: MobileBoard) {
     }
 }
 
+@MainActor
+private func findEditor(_ view: NSView) -> NSTextView? {
+    if let editor = view as? NSTextView, editor.delegate is NoteSession { return editor }
+    for child in view.subviews {
+        if let editor = findEditor(child) { return editor }
+    }
+    return nil
+}
+
 private func checkNoteTools() {
     var edit = NoteEdit(text: "🌱 Test", range: NSRange(location: 3, length: 4))
-    edit.wrap("<strong>", "</strong>")
-    precondition(edit.text == "🌱 <strong>Test</strong>")
-    edit.wrap("<strong>", "</strong>")
-    precondition(edit.text == "🌱 Test")
     edit.block(MarkdownBlockCommand.all.first { $0.id == "check" }!)
     precondition(edit.text == "- [ ] 🌱 Test")
     edit.replace("\n")
@@ -77,5 +95,36 @@ private func checkNoteTools() {
     edit.replace("/h2")
     edit.block(MarkdownBlockCommand.all.first { $0.id == "h2" }!)
     precondition(edit.text.hasSuffix("\n## "))
+}
+
+@MainActor
+private func checkRichEditor() {
+    let source = "# Plans\n- [ ] <strong>Test</strong> <span style=\"color: red\">today</span>\n![Image](openboard-attachment://1)"
+    let display = RichNote.render(source)
+    precondition(!display.string.contains("<") && !display.string.contains("#") && !display.string.contains("://"))
+    precondition(RichNote.encode(display) == source)
+    let session = NoteSession()
+    let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: 200))
+    session.view = editor
+    editor.delegate = session
+    session.display("🌱 Hello")
+    editor.setSelectedRange(NSRange(location: 3, length: 5))
+    session.toggle("<strong>")
+    precondition(editor.string == "🌱 Hello")
+    precondition(RichNote.encode(editor.attributedString()) == "🌱 <strong>Hello</strong>")
+    editor.setSelectedRange(NSRange(location: 8, length: 0))
+    session.toggle("<em>")
+    editor.insertText("!", replacementRange: editor.selectedRange())
+    precondition(editor.string == "🌱 Hello!")
+    precondition(RichNote.encode(editor.attributedString()).contains("<em>!</em>"))
+    let saved = RichNote.encode(editor.attributedString())
+    let reopened = RichNote.render(saved)
+    precondition(reopened.string == editor.string)
+    precondition((reopened.attribute(RichNote.tags, at: 8, effectiveRange: nil) as? [String])?.contains("<em>") == true)
+    session.display("- [ ] Item")
+    editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+    editor.insertText("!", replacementRange: editor.selectedRange())
+    precondition(RichNote.encode(editor.attributedString()) == "- [ ] Item!")
+    print("Live formatting, native typing, checklist and attachment checks passed")
 }
 #endif

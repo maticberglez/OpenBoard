@@ -1,0 +1,191 @@
+import SwiftUI
+#if os(macOS)
+typealias NoteFont = NSFont
+typealias NoteColor = NSColor
+#else
+import UIKit
+typealias NoteFont = UIFont
+typealias NoteColor = UIColor
+#endif
+
+// The text system edits visible characters only. These attributes carry the
+// desktop storage syntax through selection changes, paste and undo.
+enum RichNote {
+    typealias Attributes = [NSAttributedString.Key: Any]
+    static let tags = NSAttributedString.Key("OpenBoard.inline")
+    static let source = NSAttributedString.Key("OpenBoard.marker")
+    static let heading = NSAttributedString.Key("OpenBoard.heading")
+    static let codeBlock = NSAttributedString.Key("OpenBoard.codeBlock")
+    static let fontSize: CGFloat = 16
+    private static let paragraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+        style.paragraphSpacing = 5
+        return style
+    }()
+
+    static func style(_ attributes: Attributes) -> Attributes {
+        var result = attributes
+        result[.paragraphStyle] = paragraph
+        if let marker = attributes[source] as? String, marker.hasPrefix("- ") || marker == "* " || marker == "> " {
+            result[.kern] = 5
+        } else {
+            result[.kern] = nil
+        }
+        let formats = attributes[tags] as? [String] ?? []
+        let level = attributes[heading] as? Int ?? 0
+        let size = level == 0 ? fontSize : CGFloat(26 - level * 2)
+        let bold = level > 0 || formats.contains("<strong>")
+        let italic = formats.contains("<em>")
+        let mono = formats.contains("<code>") || attributes[codeBlock] != nil
+        let weight: NoteFont.Weight = bold ? .bold : .regular
+        var font = mono ? NoteFont.monospacedSystemFont(ofSize: size - 1, weight: weight)
+                        : NoteFont.systemFont(ofSize: size, weight: weight)
+        #if os(macOS)
+        if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        result[.foregroundColor] = NoteColor.labelColor
+        #else
+        if italic, let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) {
+            font = UIFont(descriptor: descriptor, size: size)
+        }
+        result[.foregroundColor] = NoteColor.label
+        #endif
+        if let color = NoteTextColor.allCases.first(where: { formats.contains($0.openingTag) }) {
+            result[.foregroundColor] = NoteColor(Palette.color(color.rawValue))
+        }
+        result[.underlineStyle] = formats.contains("<u>") ? 1 : nil
+        result[.strikethroughStyle] = formats.contains("<s>") ? 1 : nil
+        result[.backgroundColor] = mono ? NoteColor.systemGray.withAlphaComponent(0.13) : nil
+        let offset = formats.contains("<sub>") ? -3 : formats.contains("<sup>") ? 5 : 0
+        result[.baselineOffset] = offset
+        result[.font] = offset == 0 ? font : NoteFont.systemFont(ofSize: 12, weight: weight)
+        return result
+    }
+
+    private static let delimiters = NoteInlineFormat.allCases.map(\.delimiters)
+        + NoteTextColor.allCases.map { (open: $0.openingTag, close: NoteTextColor.closingTag) }
+    private static let markdown = [("**", "<strong>"), ("__", "<strong>"), ("~~", "<s>"),
+                                   ("`", "<code>"), ("*", "<em>"), ("_", "<em>")]
+
+    private static func closing(_ tag: String) -> String {
+        if tag.hasPrefix("](") { return tag }
+        return delimiters.first { $0.open == tag }?.close ?? ""
+    }
+
+    static func render(_ text: String) -> NSMutableAttributedString {
+        let output = NSMutableAttributedString()
+        var fenced = false
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
+            if index > 0 { output.append(NSAttributedString(string: "\n", attributes: style([:]))) }
+            var body = line
+            var attributes: Attributes = [:]
+            func marker(_ raw: String, _ symbol: String) {
+                var info = attributes
+                info[source] = raw
+                output.append(NSAttributedString(string: symbol, attributes: style(info)))
+                body.removeFirst(raw.count)
+            }
+            if line.hasPrefix("```") {
+                fenced.toggle()
+                marker(line, "\u{200B}")
+                continue
+            }
+            if fenced {
+                output.append(NSAttributedString(string: line, attributes: style([codeBlock: true])))
+                continue
+            }
+            if let prefix = ["### ", "## ", "# "].first(where: line.hasPrefix) {
+                attributes[heading] = prefix.count - 1
+                marker(prefix, "\u{200B}")
+            } else if line == "---" { marker(line, "━") }
+            else if line.hasPrefix("- [ ] ") { marker("- [ ] ", "☐") }
+            else if line.lowercased().hasPrefix("- [x] ") { marker(String(line.prefix(6)), "☑") }
+            else if line.hasPrefix("- ") || line.hasPrefix("* ") { marker(String(line.prefix(2)), "•") }
+            else if line.hasPrefix("> ") { marker("> ", "▎") }
+            appendInline(body, attributes: attributes, to: output)
+        }
+        return output
+    }
+
+    private static let link = try! NSRegularExpression(pattern: #"!?(?:\[([^\]]*)\])\(([^)]+)\)"#)
+    private static func appendInline(_ line: String, attributes: Attributes, to output: NSMutableAttributedString) {
+        let run = NSMutableAttributedString(string: line, attributes: attributes)
+        func decorate(_ range: NSRange, _ tag: String) {
+            let copy = NSAttributedString(attributedString: run)
+            copy.enumerateAttribute(tags, in: range) { value, part, _ in
+                run.addAttribute(tags, value: (value as? [String] ?? []) + [tag], range: part)
+            }
+        }
+        for match in link.matches(in: line, range: NSRange(location: 0, length: run.length)).reversed() {
+            let raw = (line as NSString).substring(with: match.range)
+            let url = (line as NSString).substring(with: match.range(at: 2))
+            if raw.hasPrefix("!") {
+                run.replaceCharacters(in: match.range, with: NSAttributedString(string: "▧", attributes: [source: raw]))
+            } else {
+                let name = (line as NSString).substring(with: match.range(at: 1))
+                run.replaceCharacters(in: match.range, with: name)
+                decorate(NSRange(location: match.range.location, length: name.utf16.count), "](\(url))")
+            }
+        }
+        let pairs = delimiters.map { ($0.open, $0.close, $0.open) } + markdown.map { ($0.0, $0.0, $0.1) }
+        for (open, close, tag) in pairs {
+            guard run.string.contains(open) else { continue }
+            let start = NSRegularExpression.escapedPattern(for: open)
+            let end = NSRegularExpression.escapedPattern(for: close)
+            let boundary = open.hasPrefix("_") ? #"(?<!\w)"# : ""
+            let regex = try! NSRegularExpression(pattern: boundary + start + "(.+?)" + end)
+            for match in regex.matches(in: run.string, range: NSRange(location: 0, length: run.length)).reversed() {
+                let inner = match.range(at: 1)
+                run.deleteCharacters(in: NSRange(location: NSMaxRange(inner), length: close.utf16.count))
+                decorate(inner, tag)
+                run.deleteCharacters(in: NSRange(location: match.range.location, length: open.utf16.count))
+            }
+        }
+        run.enumerateAttributes(in: NSRange(location: 0, length: run.length)) { info, range, _ in
+            var styled = style(info)
+            if let value = (info[tags] as? [String])?.first(where: { $0.hasPrefix("](") }) {
+                styled[.link] = String(value.dropFirst(2).dropLast())
+            }
+            output.append(NSAttributedString(string: (run.string as NSString).substring(with: range), attributes: styled))
+        }
+    }
+
+    static func encode(_ text: NSAttributedString) -> String {
+        var result = ""
+        var stack: [String] = []
+        func transition(to next: [String]) {
+            let shared = zip(stack, next).prefix { $0 == $1 }.count
+            for tag in stack.dropFirst(shared).reversed() { result += closing(tag) }
+            for tag in next.dropFirst(shared) { result += tag.hasPrefix("](") ? "[" : tag }
+            stack = next
+        }
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { info, range, _ in
+            let raw = (text.string as NSString).substring(with: range)
+            if let marker = info[source] as? String {
+                transition(to: [])
+                result += marker
+                return
+            }
+            for (index, part) in raw.components(separatedBy: "\n").enumerated() {
+                if index > 0 { transition(to: []); result += "\n" }
+                if !part.isEmpty {
+                    transition(to: info[tags] as? [String] ?? [])
+                    result += part
+                }
+            }
+        }
+        transition(to: [])
+        return result
+    }
+
+    static func toggled(_ tag: String, in attributes: Attributes, remove: Bool) -> Attributes {
+        var edited = attributes
+        var values = attributes[tags] as? [String] ?? []
+        if tag.hasPrefix("<span") { values.removeAll { $0.hasPrefix("<span") } }
+        if remove { values.removeAll { $0 == tag } }
+        else if !values.contains(tag) { values.append(tag) }
+        edited[tags] = values
+        edited[source] = nil
+        return style(edited)
+    }
+}

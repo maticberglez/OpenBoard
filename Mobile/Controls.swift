@@ -29,14 +29,17 @@ struct DockBar: View {
     @EnvironmentObject var board: MobileBoard
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 8) {
             tab("Spaces", "square.stack.3d.up") { board.panel = .sidebar }
             tab("Overview", "square.grid.2x2") { board.panel = .overview }
-            tab("Kanban", "rectangle.split.3x1", selected: !board.options.list) { board.options.list = false }
-            tab("List", "list.bullet", selected: board.options.list) { board.options.list = true }
+            tab(board.options.list ? "List" : "Kanban",
+                board.options.list ? "list.bullet" : "rectangle.split.3x1", selected: true) {
+                board.options.list.toggle()
+            }
+            .accessibilityHint(board.options.list ? "Switch to Kanban" : "Switch to List")
             tab("Search", "magnifyingglass") { board.panel = .search }
         }
-        .padding(5)
+        .padding(7)
         .phoneGlass(Capsule(), interactive: false)
         .shadow(color: .black.opacity(0.1), radius: 9, y: 4)
         .padding(.horizontal, 18).padding(.vertical, 9)

@@ -168,7 +168,7 @@ struct Header: View {
                     Label("Sort", systemImage: "arrow.up.arrow.down").actionPill()
                         .foregroundStyle(board.options.sort == .manual ? Color.primary : Color.accentColor)
                 }
-                Spacer().frame(width: 6)
+                Spacer().frame(width: 12)
                 Menu {
                     Toggle("Hide completed", isOn: $board.options.hideDone)
                     Picker("Priority", selection: $board.options.priority) {
@@ -195,12 +195,12 @@ struct Header: View {
                     Label("Filter", systemImage: board.options.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                         .actionPill()
                 }
-            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden)
+            }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.top, 5)
             if board.options.filtered {
                 Button("Clear filters · \(board.tasks.filter(board.options.matches).count) tasks") { board.resetFilters() }
                     .font(.subheadline).padding(.bottom, 8)
             }
-        }.padding(.horizontal, 10).padding(.vertical, 9)
+        }.padding(.horizontal, 12).padding(.vertical, 12)
     }
 }
 

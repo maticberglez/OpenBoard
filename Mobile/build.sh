@@ -12,6 +12,13 @@ case "$mode" in
     library=core/target/release/libopenboard_core.a
     ;;
   ipa)
+    if [[ -z ${DEVELOPER_DIR:-} && -d /Applications/Xcode.app/Contents/Developer ]]; then
+      export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    fi
+    if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+      echo "Install Xcode 26 or newer, open it and install iOS platform support, then run Mobile/build.sh ipa again." >&2
+      exit 1
+    fi
     sdk=iphoneos
     target=arm64-apple-ios18.0
     app="$out/Payload/OpenBoard.app"
@@ -45,6 +52,9 @@ if [[ $mode == preview ]]; then
   open -n "$out/OpenBoard Preview.app"
 else
   cp Mobile/Info.plist "$app/"
+  codesign --force --sign - "$app"
   mkdir -p dist
-  ditto -c -k --keepParent "$out/Payload" dist/OpenBoard.ipa
+  ditto -c -k --keepParent "$out/Payload" "$out/OpenBoard.ipa"
+  mv "$out/OpenBoard.ipa" dist/OpenBoard.ipa
+  echo "Ready for SideStore: $PWD/dist/OpenBoard.ipa"
 fi

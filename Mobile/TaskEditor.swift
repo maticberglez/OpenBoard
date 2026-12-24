@@ -16,10 +16,11 @@ struct TaskEditor: View {
     @ViewState private var destination = ""
     @ViewState private var history: [TaskChange] = []
     @ViewState private var showingHistory = false
+    @ViewState private var expanded: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(spacing: 12) {
                 if let item = expected {
                     Button { showingHistory.toggle() } label: { Text(showingHistory ? "Details" : "History").actionPill() }
                     Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
@@ -44,7 +45,7 @@ struct TaskEditor: View {
                 TextField("Task title", text: $title, axis: .vertical)
                     .textFieldStyle(.plain).font(.title2.bold()).padding().tile()
                 properties
-                Text("Labels").font(.headline)
+                if !board.labels.isEmpty { Text("Labels").font(.headline) }
                 FlowLayout(spacing: 6) {
                     ForEach(board.labels, id: \.id) { label in
                         Button {
@@ -79,71 +80,104 @@ struct TaskEditor: View {
     }
 
     private var properties: some View {
-        VStack(spacing: 0) {
-            Menu {
+        VStack(spacing: 12) {
+            property("Status") {
+                if let lane = board.lanes.first(where: { $0.id == destination }) {
+                    StatusIcon(status: lane.status)
+                    Text(lane.name)
+                }
+            } choices: {
                 ForEach(board.lanes, id: \.id) { lane in
-                    Button(lane.name, systemImage: lane.status.symbol) { destination = lane.id }
-                }
-            } label: {
-                property("Status") {
-                    if let lane = board.lanes.first(where: { $0.id == destination }) {
+                    choice(lane.name, selected: lane.id == destination) {
                         StatusIcon(status: lane.status)
-                        Text(lane.name)
-                    }
+                    } apply: { destination = lane.id }
                 }
             }
-            Divider()
-            Menu {
+            property("Priority") {
+                PriorityIcon(priority: priority)
+                Text(priority.title)
+            } choices: {
                 ForEach(Priority.all, id: \.self) { value in
-                    Button(value.title, systemImage: value.symbol) { priority = value }
+                    choice(value.title, selected: value == priority) {
+                        PriorityIcon(priority: value)
+                    } apply: { priority = value }
                 }
-            } label: {
-                property("Priority") { PriorityIcon(priority: priority); Text(priority.title) }
             }
-            Divider()
-            Menu {
+            property("Type") {
+                if let type = board.types.first(where: { $0.kind == kind }) {
+                    KindIcon(style: type.style)
+                    Text(type.name)
+                }
+            } choices: {
                 ForEach(board.types, id: \.id) { type in
-                    Button(type.name, systemImage: type.symbol) { kind = type.kind }
-                }
-            } label: {
-                property("Type") {
-                    if let type = board.types.first(where: { $0.kind == kind }) {
+                    choice(type.name, selected: type.kind == kind) {
                         KindIcon(style: type.style)
-                        Text(type.name)
-                    }
+                    } apply: { kind = type.kind }
                 }
             }
-            Divider()
-            Menu {
-                Button("No module", systemImage: "minus.circle") { module = nil }
+            property("Module") {
+                Image(systemName: "shippingbox")
+                Text(board.modules.first { $0.id == module }?.name ?? "No module")
+            } choices: {
+                choice("No module", selected: module == nil) {
+                    Image(systemName: "minus.circle")
+                } apply: { module = nil }
                 ForEach(board.modules, id: \.id) { value in
-                    Button(value.name, systemImage: "shippingbox") { module = value.id }
+                    choice(value.name, selected: module == value.id) {
+                        Image(systemName: "shippingbox")
+                    } apply: { module = value.id }
                 }
-            } label: {
-                property("Module") { Text(board.modules.first { $0.id == module }?.name ?? "No module") }
             }
-            Divider()
             HStack {
                 Label("Due date", systemImage: "calendar").foregroundStyle(.secondary)
                 Spacer()
                 Toggle("Due date", isOn: Binding(get: { due != nil }, set: { due = $0 ? Day.today : nil }))
                     .labelsHidden().toggleStyle(.switch)
-            }.frame(minHeight: 44)
+            }.padding(.horizontal, 16).frame(minHeight: 44).phoneGlass(Capsule(), interactive: false)
             if due != nil {
                 DatePicker("Due date", selection: Binding(get: { Day.date(from: due) ?? .now },
                                                      set: { due = Day.string(from: $0) }), displayedComponents: .date)
                     .datePickerStyle(.compact).labelsHidden().padding(.bottom, 10)
             }
-        }.menuIndicator(.hidden).padding(.horizontal).tile()
+        }.animation(.easeInOut(duration: 0.18), value: expanded)
     }
 
-    private func property<V: View>(_ name: String, @ViewBuilder value: () -> V) -> some View {
-        HStack {
-            Text(name).foregroundStyle(.secondary)
-            Spacer()
-            value()
-            Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.secondary)
-        }.frame(minHeight: 44).contentShape(Rectangle())
+    private func property<Value: View, Choices: View>(_ name: String, @ViewBuilder value: () -> Value,
+                                                       @ViewBuilder choices: () -> Choices) -> some View {
+        let open = expanded == name
+        return VStack(spacing: 0) {
+            Button { expanded = open ? nil : name } label: {
+                HStack {
+                    Text(name).foregroundStyle(.secondary)
+                    Spacer()
+                    value()
+                    Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            if open {
+                Divider()
+                choices()
+            }
+        }
+        .padding(.horizontal, 16)
+        .phoneGlass(RoundedRectangle(cornerRadius: 22), interactive: false)
+    }
+
+    private func choice<Icon: View>(_ name: String, selected: Bool, @ViewBuilder icon: () -> Icon,
+                                    apply: @escaping () -> Void) -> some View {
+        Button {
+            apply()
+            expanded = nil
+        } label: {
+            HStack(spacing: 12) {
+                icon().frame(width: 24)
+                Text(name)
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }.accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func save() {
