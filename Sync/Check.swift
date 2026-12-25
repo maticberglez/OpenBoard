@@ -14,13 +14,23 @@ struct Check {
             print(result)
             fflush(stdout)
         }
+        if try store.projects(includeArchived: true).isEmpty {
+            _ = try store.createProject(name: "Sync check")
+        }
         try await expect(a.step(), .sent)
-        try await expect(b.step(), .received)
+        try await expect(b.step(downloadOnly: true), .received)
         let before = try store.syncSnapshot()
         let copy = try peer.syncSnapshot()
         precondition(before == copy)
         print("Initial round trip", copy.utf8.count, "bytes")
         _ = try peer.createProject(name: "Peer test " + UUID().uuidString)
+        do {
+            _ = try await b.step(downloadOnly: true)
+            preconditionFailure("Pairing must not publish local edits")
+        } catch let error as URLError {
+            precondition(error.code == .cannotWriteToFile)
+        }
+        try await expect(a.step(), .current)
         try await expect(b.step(), .sent)
         try await expect(a.step(), .received)
         try await expect(a.step(), .current)
@@ -55,7 +65,7 @@ struct Check {
         let recovered = try peer.syncSnapshot()
         precondition(recovered == current)
         let fresh = try BoardSync(profile: profile, path: root + "/fresh.sqlite", publisher: false)
-        try await expect(fresh.step(), .received)
+        try await expect(fresh.step(downloadOnly: true), .received)
         let replay = try ProjectStore.open(path: root + "/fresh.sqlite").syncSnapshot()
         precondition(replay == current)
         print("Delta replay, offline merge, explicit conflict choice, restart and backup recovery passed")

@@ -279,7 +279,7 @@ final class AppModel {
         guard let version = try? store.dataVersion(), version != seenDataVersion else { return }
         guard dragging == nil, renamingTaskID == nil, projectDraft == nil else { return }
         seenDataVersion = version
-        withTransaction(\.animateTaskChanges, SyncProfile.dedicated) { reload() }
+        withTransaction(\.animateTaskChanges, SyncProfile.dedicated || storePath == SyncProfile.liveStore.path) { reload() }
         if showsTrash { trashRevision += 1 }
     }
 

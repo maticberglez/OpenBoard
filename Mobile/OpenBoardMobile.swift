@@ -10,7 +10,7 @@ struct OpenBoardMobile: App {
         }
         .windowResizability(.contentSize)
         #else
-        WindowGroup { Phone() }
+        WindowGroup { PairedPhone() }
         #endif
     }
 }
@@ -705,3 +705,107 @@ struct MobileCard: View {
         Button("Move to Trash", systemImage: "trash", role: .destructive) { board.change({ try $0.moveToTrash(kind: .task, id: item.id) }, refresh: .animated) }
     }
 }
+
+#if os(iOS)
+import AVFoundation
+import VisionKit
+
+private struct PairedPhone: View {
+    @ViewState private var connected = SyncProfile.dedicated || SyncProfile.paired
+    @ViewState private var scanning = false
+    @ViewState private var connecting = false
+    @ViewState private var message: String?
+
+    var body: some View {
+        if connected {
+            Phone()
+        } else {
+            VStack(spacing: 20) {
+                Image(systemName: "macbook.and.iphone").font(.system(size: 48, weight: .medium))
+                Text("Connect to OpenBoard").font(.title2.bold())
+                Text("On your Mac, open OpenBoard → Settings → General → Pair iPhone.")
+                    .foregroundStyle(.secondary)
+                if connecting {
+                    ProgressView("Downloading your encrypted boards…")
+                } else {
+                    Button("Scan QR code", systemImage: "qrcode.viewfinder") {
+                        Task {
+                            message = nil
+                            guard await AVCaptureDevice.requestAccess(for: .video) else {
+                                message = "Allow camera access for OpenBoard in iPhone Settings, then try again."
+                                return
+                            }
+                            guard DataScannerViewController.isSupported, DataScannerViewController.isAvailable else {
+                                message = "Camera scanning is unavailable. Close other camera apps and try again."
+                                return
+                            }
+                            scanning = true
+                        }
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                }
+                if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+            }
+            .padding(32).multilineTextAlignment(.center)
+            .sheet(isPresented: $scanning) {
+                NavigationStack {
+                    PairScanner { value in
+                        scanning = false
+                        guard let value else { message = "Unable to start the camera. Try again."; return }
+                        connecting = true
+                        Task {
+                            defer { connecting = false }
+                            do {
+                                try await SyncProfile.connect(value)
+                                connected = true
+                            } catch {
+                                message = "Couldn’t connect. Check your internet connection and scan the code from your Mac again."
+                            }
+                        }
+                    }
+                    .navigationTitle("Scan QR code").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Cancel") { scanning = false } }
+                }
+            }
+        }
+    }
+}
+
+private struct PairScanner: UIViewControllerRepresentable {
+    let finish: (String?) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
+                                               recognizesMultipleItems: false, isHighlightingEnabled: true)
+        scanner.delegate = context.coordinator
+        return scanner
+    }
+    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
+        let coordinator = context.coordinator
+        guard !coordinator.started else { return }
+        coordinator.started = true
+        Task { @MainActor in
+            do { try scanner.startScanning() }
+            catch { coordinator.finish(nil) }
+        }
+    }
+    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
+        scanner.stopScanning()
+        scanner.delegate = nil
+    }
+    @MainActor final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        var started = false
+        let finish: (String?) -> Void
+        init(_ finish: @escaping (String?) -> Void) { self.finish = finish }
+        func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
+            for case .barcode(let barcode) in items {
+                guard let payload = barcode.payloadStringValue, payload.hasPrefix("OB2:") else { continue }
+                scanner.delegate = nil
+                scanner.stopScanning()
+                finish(payload)
+                return
+            }
+        }
+    }
+}
+#endif

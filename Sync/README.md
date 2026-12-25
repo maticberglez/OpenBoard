@@ -1,6 +1,18 @@
-# Encrypted preview
+# Encrypted sync
 
-Open **OpenBoard Sync Preview** on macOS and **OpenBoard Dev** on the phone. The original Mac app and the standalone release stay local. Preview data lives in a separate workspace identified by a random UUID. A preview is a copy taken at setup. It does not follow later edits in the original app.
+## Permanent workspace
+
+The regular Mac app and newly started CLI and MCP clients use `~/Library/Application Support/OpenBoard/Live/OpenBoard.sqlite` when it exists. Otherwise they use the original local database. Restart existing MCP clients after migration. Keep the original file as a fallback. Only activate a verified, reconciled copy together with its matching encrypted `.revision` file. Explicit test stores stay separate.
+
+The Mac uses the existing workspace credentials in Keychain. In **Settings → General → Pair iPhone**, show the QR code only in private. It contains the workspace key and access token. Closing the sheet hides the code but does not revoke a copy.
+
+Build the standalone app with `Mobile/build.sh ipa`. Install `dist/OpenBoard.ipa` with SideStore. On first launch, tap **Scan QR code** and scan the Mac code inside OpenBoard. The first transfer only downloads revisions. Pairing is saved in the device Keychain after verification succeeds. Confirm the boards on both devices before removing any development build. Keep the same signing account and application identity for updates.
+
+Permanent and development clients for the same workspace exchange real changes. The preview is no longer a sandbox once its workspace is promoted. Run experiments only on isolated copies.
+
+## Initial preview setup
+
+Open **OpenBoard Sync Preview** on macOS and **OpenBoard Dev** on the phone. An initial preview is a copy taken at setup. Before promotion, it does not follow later edits in the original local app.
 
 ## Using the preview
 

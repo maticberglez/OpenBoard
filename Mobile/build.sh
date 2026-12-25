@@ -59,7 +59,7 @@ else
   /usr/libexec/PlistBuddy -c "Merge '$out/icons.plist'" "$app/Info.plist"
   codesign --force --sign - "$app"
   mkdir -p dist
-  ditto -c -k --keepParent "$out/Payload" "$out/OpenBoard.ipa"
+  ditto -c -k --norsrc --noextattr --keepParent "$out/Payload" "$out/OpenBoard.ipa"
   mv "$out/OpenBoard.ipa" dist/OpenBoard.ipa
   echo "Ready for SideStore: $PWD/dist/OpenBoard.ipa"
 fi

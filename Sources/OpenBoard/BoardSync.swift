@@ -4,7 +4,7 @@ import CryptoKit
 import OpenBoardCore
 #endif
 
-// The preview is deliberately isolated from both devices' main stores.
+// One encrypted workspace per pairing.
 nonisolated struct SyncProfile: Codable, Sendable {
     let endpoint: URL
     let token: String
@@ -134,7 +134,7 @@ actor BoardSync {
         return (data, response.statusCode, response.value(forHTTPHeaderField: "ETag"))
     }
 
-    func step(preferLocal: Bool? = nil) async throws -> Outcome {
+    func step(preferLocal: Bool? = nil, downloadOnly: Bool = false) async throws -> Outcome {
         guard !busy else { return .retry }
         busy = true
         defer { busy = false }
@@ -190,6 +190,7 @@ actor BoardSync {
             return .received
         }
         if local == checkpoint?.snapshot { return .current }
+        guard !downloadOnly else { throw URLError(.cannotWriteToFile) }
         let change = try checkpoint.map { try syncDelta(base: $0.snapshot, next: local) } ?? local
         let bytes = try seal(Data(change.utf8), checkpoint?.tag ?? "initial")
         guard bytes.count <= 24 * 1024 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
@@ -271,16 +272,31 @@ extension SyncProfile {
     static var dedicated: Bool { Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true }
     #endif
 
-    // Credentials enter through a one-time development launch, never app resources.
-    private static let pairing: (SyncProfile?, Bool) = {
-        guard dedicated else { return (nil, false) }
-        let query: [String: Any] = [
+    #if !MOBILE
+    static let liveStore = URL.applicationSupportDirectory.appendingPathComponent("OpenBoard/Live/OpenBoard.sqlite")
+    static var live: Bool {
+        !dedicated && ProcessInfo.processInfo.environment["APP_STORE"] == nil &&
+        FileManager.default.fileExists(atPath: liveStore.path)
+    }
+    #endif
+
+    // Keep the Mac Keychain identity used when this workspace was provisioned.
+    private static var query: [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "OpenBoard Sync Preview",
             kSecAttrAccount as String: "preview-v2"
         ]
+    }
+    @MainActor private static var pairing: (SyncProfile?, Bool) = {
+        #if !MOBILE
+        guard dedicated || live else { return (nil, false) }
+        #elseif os(macOS)
+        return (nil, false)
+        #endif
+        #if !MOBILE || os(iOS)
         let read = query.merging([kSecReturnData as String: true]) { _, new in new }
-        if let encoded = ProcessInfo.processInfo.environment["OPENBOARD_PREVIEW"],
+        if dedicated, let encoded = ProcessInfo.processInfo.environment["OPENBOARD_PREVIEW"],
            let profile = try? decode(encoded), profile.endpoint.path == "/v2/board" {
             let bytes = Data(encoded.utf8)
             var values: [String: Any] = [kSecValueData as String: bytes]
@@ -301,9 +317,33 @@ extension SyncProfile {
               let bytes = result as? Data, let encoded = String(data: bytes, encoding: .utf8),
               let profile = try? decode(encoded), profile.endpoint.path == "/v2/board" else { return (nil, false) }
         return (profile, true)
+        #endif
     }()
-    static var preview: SyncProfile? { pairing.0 }
-    static var paired: Bool { pairing.1 }
+
+    #if os(iOS)
+    @MainActor static func connect(_ code: String) async throws {
+        guard !dedicated, preview == nil, code.hasPrefix("OB2:") else { throw URLError(.badURL) }
+        let encoded = String(code.dropFirst(4))
+        let profile = try decode(encoded)
+        guard profile.endpoint.scheme == "https", profile.endpoint.host != nil,
+              profile.endpoint.user == nil, profile.endpoint.password == nil, profile.endpoint.path == "/v2/board"
+        else { throw URLError(.badURL) }
+        let directory = URL.applicationSupportDirectory.appendingPathComponent("Sync-" + profile.workspace.uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("mobile.sqlite").path
+        let receiver = try BoardSync(profile: profile, path: path, publisher: false)
+        let outcome = try await receiver.step(downloadOnly: true)
+        guard outcome == .received || outcome == .current else { throw URLError(.cannotDecodeContentData) }
+        let bytes = Data(encoded.utf8)
+        let values = query.merging([kSecValueData as String: bytes,
+                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { _, new in new }
+        let result = SecItemAdd(values as CFDictionary, nil)
+        guard result == errSecSuccess else { throw URLError(.cannotCreateFile) }
+        pairing = (profile, true)
+    }
+    #endif
+    @MainActor static var preview: SyncProfile? { pairing.0 }
+    @MainActor static var paired: Bool { pairing.1 }
 }
 
 @MainActor
@@ -330,7 +370,8 @@ final class SyncStatus: ObservableObject {
                 engine = try BoardSync(profile: profile, path: path, publisher: publisher)
                 backups = try await engine?.backups() ?? []
             } catch {
-                text = "Cannot open preview"
+                text = "Cannot open sync state"
+                warning = "Your edits are local. Check your pairing before continuing."
                 return
             }
         }
@@ -373,7 +414,7 @@ final class SyncStatus: ObservableObject {
             if Task.isCancelled { return }
             if let urlError = error as? URLError, urlError.code == .dataLengthExceedsMaximum {
                 text = "Update too large"
-                warning = "This change exceeds the preview upload limit. Reduce the attachment size."
+                warning = "This change exceeds the sync upload limit. Reduce the attachment size."
             } else if let urlError = error as? URLError, [.notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost].contains(urlError.code) {
                 text = "Offline · retrying"
                 warning = "Changes stay on this device until it reconnects."
@@ -394,7 +435,7 @@ final class SyncStatus: ObservableObject {
             warning = nil
             text = "Restored · pending sync"
         } catch {
-            warning = "Could not restore this backup. The preview may have changed."
+            warning = "Could not restore this backup. The workspace may have changed."
         }
         running = false
     }
@@ -410,13 +451,17 @@ struct SyncBadge: View {
     var received: () -> Void = {}
 
     var body: some View {
-        Label("Preview · " + (status.paused ? "Paused" : status.text),
+        let visible = SyncProfile.dedicated || status.paused || status.warning != nil || status.conflict != nil
+        Label((SyncProfile.dedicated ? "Preview · " : "Sync · ") + (status.paused ? "Paused" : status.text),
               systemImage: status.conflict != nil || status.warning != nil ? "exclamationmark.icloud" : "arrow.triangle.2.circlepath.icloud")
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity)
             .background(.bar)
+            .frame(height: visible ? nil : 0)
+            .clipped()
+            .accessibilityHidden(!visible)
             .task(id: active) {
                 if active { await status.attach(profile, path: path, publisher: publisher, ready: ready, received: received) }
             }
@@ -442,10 +487,15 @@ struct SyncSettings: View {
                 if status.running { ProgressView().controlSize(.small) }
             }
             Group {
-                Text(SyncProfile.paired ? "Paired in Keychain · Encrypted preview" : "Temporary session · Keychain unavailable")
+                Text(SyncProfile.paired ? "Paired in Keychain · End-to-end encrypted" : "Temporary session · Keychain unavailable")
                 if let last = status.last { Text("Last checked \(last.formatted(date: .omitted, time: .standard))") }
                 if status.upload > 0 { Text("Last upload \(ByteCountFormatter.string(fromByteCount: Int64(status.upload), countStyle: .file))") }
             }.font(.caption).foregroundStyle(.secondary)
+            #if !MOBILE
+            if !SyncProfile.dedicated, let profile = SyncProfile.preview {
+                PairPhone(profile: profile)
+            }
+            #endif
             if let warning = status.warning { Text(warning).font(.callout) }
             if let conflict = status.conflict {
                 Text(conflict.independentFields ? "Both devices edited the same data. Choose which conflicting fields to keep." :
@@ -475,14 +525,14 @@ struct SyncSettings: View {
                 }
             } label: { Label("Restore backup", systemImage: "clock.arrow.circlepath") }
             .disabled(status.backups.isEmpty || status.conflict != nil || status.running)
-            .confirmationDialog("Restore the preview from this backup?", isPresented: Binding(
+            .confirmationDialog("Restore all synced boards from this backup?", isPresented: Binding(
                 get: { selected != nil }, set: { if !$0 { selected = nil } }), titleVisibility: .visible, presenting: selected) { file in
-                Button("Restore preview", role: .destructive) { Task { await status.restore(file) } }
+                Button("Restore boards", role: .destructive) { Task { await status.restore(file) } }
                 Button("Cancel", role: .cancel) {}
             } message: { file in
-                Text("Restore all preview boards from \(timestamp(file)). The current version will be backed up first. The restored data will sync to paired devices.")
+                Text("Restore all boards from \(timestamp(file)). The current version will be backed up first. The restored data will sync to paired devices.")
             }
-            Text("Up to 10 encrypted backups on this device. Your original boards are separate.")
+            Text("Up to 10 encrypted backups on this device. Restoring affects all paired devices.")
                 .font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
         #if MOBILE

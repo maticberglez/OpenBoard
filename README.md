@@ -15,8 +15,8 @@ A small, native project manager for one person, on your Mac, with room for your 
 
 <p align="center"><img src="site/shared/shots/readme-board.webp" alt="OpenBoard: a project's board in Kanban, with its modules and labels in the sidebar on a lavender theme." width="900"></p>
 
-No accounts, no cloud, no seats. Your data stays in one file on your Mac, and you can export it as
-JSON whenever you like.
+OpenBoard stores your boards locally by default. You can export them as JSON or use
+[encrypted sync](Sync/README.md) with a paired iPhone.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
@@ -109,7 +109,8 @@ SwiftUI app (Sources/OpenBoard)
 Rust core (core/): models, rules, SQLite, export and import, the agent command
 ```
 
-Data lives in `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. The website is in
+Local data lives in `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. A promoted
+workspace uses `Live/OpenBoard.sqlite` in the same folder and retains the original as a fallback. The website is in
 [site/](site/README.md). The second half of [AGENTS.md](AGENTS.md) is the map of the code and its
 rules, for people and agents changing it.
 

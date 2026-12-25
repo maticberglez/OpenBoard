@@ -398,7 +398,7 @@ final class MobileBoard: ObservableObject {
             var directory = URL.applicationSupportDirectory
             #endif
             if let profile = SyncProfile.preview {
-                directory.appendPathComponent("Preview-" + profile.workspace.uuidString)
+                directory.appendPathComponent((SyncProfile.dedicated ? "Preview-" : "Sync-") + profile.workspace.uuidString)
             }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let store = try ProjectStore.open(path: directory.appendingPathComponent("mobile.sqlite").path)
@@ -493,7 +493,7 @@ final class MobileBoard: ObservableObject {
 
     func refreshReminders(request: Bool = false) {
         #if os(iOS)
-        guard SyncProfile.preview == nil else { return }
+        guard !SyncProfile.dedicated || SyncProfile.preview == nil else { return }
         reminderUpdate?.cancel()
         let offsets = Set(["firstDueReminder", "secondDueReminder"].compactMap {
             DueReminderTiming(rawValue: defaults.string(forKey: $0) ?? "")?.daysBefore
