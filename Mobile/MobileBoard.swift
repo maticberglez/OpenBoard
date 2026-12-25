@@ -41,19 +41,20 @@ struct BoardOptions: Equatable {
     var sort = TaskSort.manual
     var due = DueFilter.any
     var priority: Priority?
-    var module: String?
-    var label: String?
-    var kind: TaskKind?
+    // Keep selection order stable for the chip row and new-task defaults.
+    var modules: [String] = []
+    var labels: [String] = []
+    var kinds: [TaskKind] = []
     var lane: String?
     var hideDone = false
 
-    var filtered: Bool { due != .any || priority != nil || module != nil || label != nil || kind != nil || hideDone }
+    var filtered: Bool { due != .any || priority != nil || !modules.isEmpty || !labels.isEmpty || !kinds.isEmpty || hideDone }
 
     func matches(_ item: TaskItem) -> Bool {
         due.matches(item) && (priority == nil || priority == item.priority)
-            && (module == nil || module == item.moduleId)
-            && (label.map(item.labelIds.contains) ?? true)
-            && (kind == nil || kind == item.kind)
+            && (modules.isEmpty || item.moduleId.map(modules.contains) == true)
+            && (labels.isEmpty || labels.contains(where: item.labelIds.contains))
+            && (kinds.isEmpty || kinds.contains(item.kind))
             && !(hideDone && item.status == .done)
     }
 }
@@ -339,24 +340,30 @@ final class MobileBoard: ObservableObject {
             guard let project, options != oldValue else { return }
             var values = ["view": options.list ? "list" : "board", "sort": options.sort.rawValue,
                           "due": options.due.rawValue, "hideDone": String(options.hideDone)]
-            values["label"] = options.label
-            values["module"] = options.module
             values["lane"] = options.lane
             values["priority"] = options.priority?.title
-            values["type"] = types.first { $0.kind == options.kind }?.id
-            defaults.set(values, forKey: "board." + project.id)
+            var saved: [String: Any] = values
+            saved["labels"] = options.labels
+            saved["modules"] = options.modules
+            saved["types"] = options.kinds.compactMap { kind in types.first { $0.kind == kind }?.id }
+            defaults.set(saved, forKey: "board." + project.id)
         }
     }
 
     private func restoredOptions(_ id: String) -> BoardOptions {
-        let values = defaults.dictionary(forKey: "board." + id) as? [String: String] ?? [:]
+        let saved = defaults.dictionary(forKey: "board." + id) ?? [:]
+        func selections(_ key: String) -> [String] {
+            // Older versions saved a single ID under the singular key.
+            saved[key + "s"] as? [String] ?? (saved[key] as? String).map { [$0] } ?? []
+        }
+        let values = saved.compactMapValues { $0 as? String }
         return BoardOptions(list: values["view"] == "list",
                             sort: TaskSort(rawValue: values["sort"] ?? "") ?? .manual,
                             due: DueFilter(rawValue: values["due"] ?? "") ?? .any,
                             priority: Priority.all.first { $0.title == values["priority"] },
-                            module: modules.first { $0.id == values["module"] }?.id,
-                            label: labels.first { $0.id == values["label"] }?.id,
-                            kind: types.first { $0.id == values["type"] }?.kind,
+                            modules: selections("module").filter { id in modules.contains { $0.id == id } },
+                            labels: selections("label").filter { id in labels.contains { $0.id == id } },
+                            kinds: selections("type").compactMap { id in types.first { $0.id == id }?.kind },
                             lane: lanes.first { $0.id == values["lane"] }?.id,
                             hideDone: values["hideDone"] == "true")
     }
@@ -551,9 +558,13 @@ final class MobileBoard: ObservableObject {
         }
     }
 
-    func filter<Value: Equatable>(by key: WritableKeyPath<BoardOptions, Value?>, value: Value) {
+    func filter<Value: Equatable>(by key: WritableKeyPath<BoardOptions, [Value]>, value: Value) {
         var filtered = options
-        filtered[keyPath: key] = filtered[keyPath: key] == value ? nil : value
+        if let index = filtered[keyPath: key].firstIndex(of: value) {
+            filtered[keyPath: key].remove(at: index)
+        } else {
+            filtered[keyPath: key].append(value)
+        }
         if !tasks.contains(where: { $0.laneId == filtered.lane && filtered.matches($0) }) {
             filtered.lane = tasks.first(where: filtered.matches)?.laneId ?? filtered.lane
         }

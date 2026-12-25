@@ -30,10 +30,10 @@ struct TaskEditor: View {
         _title = ViewState(initialValue: original?.title ?? "")
         _notes = ViewState(initialValue: original?.notes ?? "")
         _due = ViewState(initialValue: original?.dueDate)
-        _labels = ViewState(initialValue: original?.labelIds ?? defaults.label.map { [$0] } ?? [])
-        _module = ViewState(initialValue: original?.moduleId ?? defaults.module)
+        _labels = ViewState(initialValue: original?.labelIds ?? Array(defaults.labels.prefix(1)))
+        _module = ViewState(initialValue: original?.moduleId ?? defaults.modules.first)
         _priority = ViewState(initialValue: original?.priority ?? defaults.priority ?? .noPriority)
-        _kind = ViewState(initialValue: original?.kind ?? defaults.kind ?? .task)
+        _kind = ViewState(initialValue: original?.kind ?? defaults.kinds.first ?? .task)
     }
 
     var body: some View {

@@ -288,18 +288,24 @@ struct Header: View {
                     Picker("Due date", selection: $board.options.due) {
                         ForEach(DueFilter.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                     }.pickerStyle(.menu)
-                    Picker("Type", selection: $board.options.kind) {
-                        Text("All types").tag(TaskKind?.none)
-                        ForEach(board.types, id: \.id) { Label($0.name, systemImage: $0.symbol).tag(Optional($0.kind)) }
-                    }.pickerStyle(.menu)
-                    Picker("Label", selection: $board.options.label) {
-                        Text("All labels").tag(String?.none)
-                        ForEach(board.labels, id: \.id) { Label($0.name, systemImage: "tag").tag(Optional($0.id)) }
-                    }.pickerStyle(.menu)
-                    Picker("Module", selection: $board.options.module) {
-                        Text("All modules").tag(String?.none)
-                        ForEach(board.modules, id: \.id) { Label($0.name, systemImage: "shippingbox").tag(Optional($0.id)) }
-                    }.pickerStyle(.menu)
+                    Menu("Type", systemImage: "checkmark.square") {
+                        Button("All types") { board.options.kinds = [] }
+                        ForEach(board.types, id: \.id) { type in
+                            filterToggle(type.name, type.symbol, \.kinds, type.kind)
+                        }
+                    }
+                    Menu("Label", systemImage: "tag") {
+                        Button("All labels") { board.options.labels = [] }
+                        ForEach(board.labels, id: \.id) { label in
+                            filterToggle(label.name, "tag", \.labels, label.id)
+                        }
+                    }
+                    Menu("Module", systemImage: "shippingbox") {
+                        Button("All modules") { board.options.modules = [] }
+                        ForEach(board.modules, id: \.id) { module in
+                            filterToggle(module.name, "shippingbox", \.modules, module.id)
+                        }
+                    }
                     Button("Reset filters", systemImage: "arrow.counterclockwise") { board.resetFilters() }
                 } label: {
                     Label("Filter", systemImage: board.options.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
@@ -311,6 +317,23 @@ struct Header: View {
             }
         }.padding(.bottom, 10)
     }
+
+    private func filterToggle<Value: Equatable>(_ name: String, _ symbol: String,
+                                               _ key: WritableKeyPath<BoardOptions, [Value]>, _ value: Value) -> some View {
+        Toggle(isOn: Binding(
+            get: { board.options[keyPath: key].contains(value) },
+            set: { selected in
+                if selected != board.options[keyPath: key].contains(value) {
+                    board.filter(by: key, value: value)
+                }
+            }
+        )) {
+            Label(name, systemImage: symbol)
+        }
+        #if os(iOS)
+        .menuActionDismissBehavior(.disabled)
+        #endif
+    }
 }
 
 private struct ActiveFilters: View {
@@ -320,20 +343,20 @@ private struct ActiveFilters: View {
         let options = board.options
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                if let id = options.module {
+                ForEach(options.modules, id: \.self) { id in
                     chip("Module", board.modules.first { $0.id == id }?.name ?? "Module", "shippingbox") {
-                        board.options.module = nil
+                        board.filter(by: \.modules, value: id)
                     }
                 }
-                if let id = options.label {
+                ForEach(options.labels, id: \.self) { id in
                     chip("Label", board.labels.first { $0.id == id }?.name ?? "Label", "tag") {
-                        board.options.label = nil
+                        board.filter(by: \.labels, value: id)
                     }
                 }
-                if let kind = options.kind {
+                ForEach(options.kinds, id: \.self) { kind in
                     let type = board.types.first { $0.kind == kind }
                     chip("Type", type?.name ?? "Task type", type?.symbol ?? "checkmark.square") {
-                        board.options.kind = nil
+                        board.filter(by: \.kinds, value: kind)
                     }
                 }
                 if let priority = options.priority {

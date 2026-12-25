@@ -52,8 +52,8 @@ func snapshot(_ board: MobileBoard) {
                     if let index = board.labels.firstIndex(where: { $0.id == item.labelIds[0] }) {
                         board.labels[index].name = "QA group B"
                     }
-                    board.filter(by: \.label, value: item.labelIds[0])
-                    board.filter(by: \.kind, value: item.kind)
+                    board.filter(by: \.labels, value: item.labelIds[0])
+                    board.filter(by: \.kinds, value: item.kind)
                 }
                 if mode == "alternate" { board.select(board.projects[1]) }
                 if mode == "task" { board.select(initialSpace) }
@@ -128,10 +128,10 @@ func snapshot(_ board: MobileBoard) {
                 }
                 try capture(mode)
                 if mode == "filtered" {
-                    let kind = board.options.kind
-                    precondition(board.options.label != nil && kind != nil)
+                    let kind = board.options.kinds
+                    precondition(!board.options.labels.isEmpty && !kind.isEmpty)
                     await tap(130, 130)
-                    precondition(board.options.label == nil && board.options.kind == kind)
+                    precondition(board.options.labels.isEmpty && board.options.kinds == kind)
                     board.options.list = true
                     try? await Task.sleep(for: .milliseconds(500))
                     try capture("filtered-list")
@@ -422,16 +422,36 @@ func snapshot(_ board: MobileBoard) {
                      && archived.laneId == beforeArchive.laneId && archived.notes == beforeArchive.notes)
         precondition(board.change { _ = try $0.restoreTask(id: edit.id) })
         precondition(board.tasks.contains(beforeArchive))
-        board.filter(by: \.module, value: edit.moduleId!)
-        precondition(board.options.module == edit.moduleId && board.options.priority == .urgent)
-        board.filter(by: \.kind, value: edit.kind)
-        precondition(board.options.kind == edit.kind && board.options.module == edit.moduleId)
-        board.filter(by: \.label, value: edit.labelIds[0])
-        precondition(board.options.label == edit.labelIds[0] && board.options.kind == edit.kind)
-        precondition(board.options.matches(beforeArchive))
-        board.filter(by: \.module, value: edit.moduleId!)
-        precondition(board.options.module == nil && board.options.label == edit.labelIds[0])
-        precondition(board.options.kind == edit.kind && board.options.priority == .urgent)
+        board.filter(by: \.modules, value: edit.moduleId!)
+        board.filter(by: \.kinds, value: edit.kind)
+        board.filter(by: \.labels, value: edit.labelIds[0])
+        let single = board.options
+        precondition(single.matches(beforeArchive) && single.priority == .urgent)
+        let secondModule = board.modules.first { $0.id != edit.moduleId }!.id
+        let secondKind = board.types.first { $0.kind != edit.kind }!.kind
+        let secondLabel = board.labels.first { !edit.labelIds.contains($0.id) }!.id
+        var alternate = beforeArchive
+        alternate.moduleId = secondModule
+        alternate.kind = secondKind
+        alternate.labelIds = [secondLabel]
+        board.filter(by: \.modules, value: secondModule)
+        board.filter(by: \.kinds, value: secondKind)
+        precondition(!board.options.matches(alternate))
+        board.filter(by: \.labels, value: secondLabel)
+        let multiple = board.options
+        precondition(multiple.matches(beforeArchive) && multiple.matches(alternate))
+        board.select(board.projects[1])
+        precondition(!board.options.filtered)
+        board.select(first)
+        precondition(board.options == multiple)
+        board.filter(by: \.labels, value: secondLabel)
+        precondition(!board.options.matches(alternate) && board.options.labels == single.labels)
+        board.filter(by: \.kinds, value: secondKind)
+        board.filter(by: \.modules, value: secondModule)
+        precondition(board.options == single)
+        board.filter(by: \.labels, value: edit.labelIds[0])
+        precondition(board.options.labels.isEmpty && board.options.modules == [edit.moduleId!])
+        precondition(board.options.kinds == [edit.kind] && board.options.priority == .urgent)
         board.options = BoardOptions(list: true)
         let other = board.cards(lane).first { row in !board.pins.contains { $0.itemId == row.id } }!
         board.listFrames = [lane.id: CGRect(x: 0, y: 0, width: 300, height: 130),

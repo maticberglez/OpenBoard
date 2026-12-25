@@ -322,15 +322,15 @@ struct PanelView: View {
             }
             filters("Labels", "tag", count: board.labels.count) {
                 ForEach(board.labels, id: \.id) { label in
-                    Button { board.filter(by: \.label, value: label.id) } label: {
-                        managedRow(labelStyle(label), selected: board.options.label == label.id)
+                    Button { board.filter(by: \.labels, value: label.id) } label: {
+                        managedRow(labelStyle(label), selected: board.options.labels.contains(label.id))
                     }
                 }
             }
             filters("Task types", "checkmark.square", count: board.types.count) {
                 ForEach(board.types, id: \.id) { type in
-                    Button { board.filter(by: \.kind, value: type.kind) } label: {
-                        managedRow(type.style, selected: board.options.kind == type.kind)
+                    Button { board.filter(by: \.kinds, value: type.kind) } label: {
+                        managedRow(type.style, selected: board.options.kinds.contains(type.kind))
                     }
                 }
             }
@@ -395,9 +395,9 @@ struct PanelView: View {
 
     private func moduleRow(_ module: Module) -> some View {
         Button {
-            board.filter(by: \.module, value: module.id)
+            board.filter(by: \.modules, value: module.id)
         } label: {
-            managedRow(moduleStyle(module), selected: board.options.module == module.id)
+            managedRow(moduleStyle(module), selected: board.options.modules.contains(module.id))
         }.contextMenu {
             if board.pins.contains(where: { $0.itemId == module.id }) {
                 Button("Unpin") { board.change { try $0.unpinItem(kind: .module, itemId: module.id) } }
