@@ -208,6 +208,39 @@ struct MoveGrip: View {
     }
 }
 
+#if os(iOS)
+// Let the lane pan win when a finger moves before the hold. Once the hold
+// succeeds, the same recognizer tracks the lift through release or cancellation.
+private struct CardHold: UIGestureRecognizerRepresentable {
+    let board: MobileBoard
+    let item: TaskItem
+    let reduceMotion: Bool
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let hold = UILongPressGestureRecognizer()
+        hold.minimumPressDuration = 0.3
+        hold.allowableMovement = 8
+        return hold
+    }
+
+    func handleUIGestureRecognizerAction(_ hold: UILongPressGestureRecognizer, context: Context) {
+        let point = hold.location(in: nil)
+        switch hold.state {
+        case .began:
+            guard board.moving == nil else { return }
+            board.track(item, from: point, to: point)
+        case .changed where board.moving?.id == item.id:
+            board.track(item, from: board.drag.start, to: point)
+        case .ended where board.moving?.id == item.id:
+            board.release(at: point, reduceMotion: reduceMotion)
+        case .cancelled, .failed:
+            if board.moving?.id == item.id && !board.landing { board.cancelMove() }
+        default: break
+        }
+    }
+}
+#endif
+
 struct CardDrag: ViewModifier {
     let item: TaskItem
     var handle = false
@@ -221,19 +254,7 @@ struct CardDrag: ViewModifier {
         Group {
             #if os(iOS)
             if !handle {
-                // A quick swipe stays with the lane's scroll view.
-                button.simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.22, maximumDistance: 9)
-                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                        .updating($active) { value, state, _ in
-                            if case .second(true, _) = value { state = true }
-                        }
-                        .onChanged { value in
-                            if case .second(true, let movement?) = value { track(movement) }
-                        }
-                        .onEnded { value in
-                            if case .second(true, let movement?) = value { release(movement) }
-                        })
+                button.gesture(CardHold(board: board, item: item, reduceMotion: reduceMotion))
             } else {
                 button.highPriorityGesture(immediate(drag))
             }

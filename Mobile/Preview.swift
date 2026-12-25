@@ -500,6 +500,34 @@ private func checkLaneReturn(_ board: MobileBoard, in view: NSView) async {
         preconditionFailure("Kanban reset: \(before) -> \(String(describing: offset(view))), saved \(String(describing: board.options.lane))")
     }
     print("Kanban → List → Kanban retained \(lane.name) at \(after)")
+    // Make only this lane long, without writing any sample or user data.
+    let original = board.tasks
+    board.tasks += (0..<30).map { index in
+        var item = original[0]
+        item.id = "scroll-test-\(index)"
+        item.laneId = lane.id
+        return item
+    }
+    try? await Task.sleep(for: .milliseconds(500))
+    func longLane(_ root: NSView) -> NSScrollView? {
+        if let scroll = root as? NSScrollView, let document = scroll.documentView,
+           document.bounds.height > 1500, scroll.bounds.height > 100 {
+            return scroll
+        }
+        for child in root.subviews {
+            if let lane = longLane(child) { return lane }
+        }
+        return nil
+    }
+    guard let scroll = longLane(view), let document = scroll.documentView else {
+        preconditionFailure("Long lane did not create a vertical scroll range")
+    }
+    document.scrollToVisible(CGRect(x: 0, y: document.bounds.maxY - 1, width: 1, height: 1))
+    try? await Task.sleep(for: .milliseconds(500))
+    precondition(scroll.contentView.bounds.minY > scroll.bounds.height && board.options.lane == lane.id,
+                 "Vertical scrolling failed or changed lanes")
+    print("Long lane scrolled to", scroll.contentView.bounds.minY)
+    board.tasks = original
     board.options = initial
     try? await Task.sleep(for: .milliseconds(350))
 }

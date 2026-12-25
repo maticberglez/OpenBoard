@@ -471,7 +471,7 @@ struct Lanes: View {
                 .contentMargins(.horizontal, 6, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .modifier(KanbanPosition())
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.hidden, axes: .horizontal)
             }
         }
         .onPreferenceChange(CardFrames.self) { board.cardFrames = $0 }
