@@ -212,20 +212,20 @@ actor BoardSync {
 import SwiftUI
 import Security
 
-// Mark only incoming reloads. The board consumes the mark locally so
-// toolbars, navigation and editing controls never inherit a sync animation.
-private struct IncomingTasks: TransactionKey {
+// Mark local task insertions/removals and incoming sync updates so
+// toolbars, navigation and editing controls never inherit the card animation.
+private struct AnimateTaskChanges: TransactionKey {
     static let defaultValue = false
 }
 
 extension Transaction {
-    var incomingTasks: Bool {
-        get { self[IncomingTasks.self] }
-        set { self[IncomingTasks.self] = newValue }
+    var animateTaskChanges: Bool {
+        get { self[AnimateTaskChanges.self] }
+        set { self[AnimateTaskChanges.self] = newValue }
     }
 }
 
-struct SyncedTaskMotion: ViewModifier {
+struct TaskCardMotion: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Keep the moving card inside the gap made by the neighbouring rows.
@@ -258,7 +258,7 @@ struct SyncedTaskMotion: ViewModifier {
 
     func body(content: Content) -> some View {
         content.transaction { transaction in
-            guard transaction.incomingTasks else { return }
+            guard transaction.animateTaskChanges else { return }
             transaction.animation = reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12)
         }
     }

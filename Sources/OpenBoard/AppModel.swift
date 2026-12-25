@@ -256,6 +256,7 @@ final class AppModel {
         watchCompletedTasks()
     }
 
+    @ObservationIgnored var refreshTasksAfterDismissal = false
     @ObservationIgnored private var seenDataVersion: Int64 = 0
 
     /// The `openboard` command and agents write to the same store. Once a second, if another connection
@@ -278,7 +279,7 @@ final class AppModel {
         guard let version = try? store.dataVersion(), version != seenDataVersion else { return }
         guard dragging == nil, renamingTaskID == nil, projectDraft == nil else { return }
         seenDataVersion = version
-        withTransaction(\.incomingTasks, SyncProfile.dedicated) { reload() }
+        withTransaction(\.animateTaskChanges, SyncProfile.dedicated) { reload() }
         if showsTrash { trashRevision += 1 }
     }
 

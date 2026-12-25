@@ -155,7 +155,7 @@ struct PanelView: View {
                     TaskFace(item: item)
                         .overlay(alignment: .topTrailing) {
                             Button {
-                                board.change { _ = try $0.restoreTask(id: item.id) }
+                                board.change({ _ = try $0.restoreTask(id: item.id) }, refresh: .animated)
                             } label: {
                                 Image(systemName: "arrow.uturn.backward")
                                     .font(.system(size: 16, weight: .semibold))

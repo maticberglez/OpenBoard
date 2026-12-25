@@ -459,13 +459,31 @@ final class MobileBoard: ObservableObject {
         defaults.set(next.id, forKey: "mobileSpace")
     }
 
+    enum CardRefresh { case regular, animated, afterDismissal }
+    private var pendingCardRefresh = false
+
     @discardableResult
-    func change(_ action: (ProjectStore) throws -> Void) -> Bool {
-        guard let project, read(action) != nil else { return false }
-        select(project)
-        if tab == .search { refreshSearch() }
+    func change(_ action: (ProjectStore) throws -> Void, refresh: CardRefresh = .regular) -> Bool {
+        guard project != nil, read(action) != nil else { return false }
+        if refresh == .afterDismissal {
+            pendingCardRefresh = true
+        } else {
+            reloadCards(animated: refresh == .animated)
+        }
         refreshReminders()
         return true
+    }
+
+    func panelDismissed() {
+        guard pendingCardRefresh else { return }
+        pendingCardRefresh = false
+        reloadCards(animated: true)
+    }
+
+    private func reloadCards(animated: Bool) {
+        guard let project else { return }
+        withTransaction(\.animateTaskChanges, animated) { select(project) }
+        if tab == .search { refreshSearch() }
     }
 
     #if os(iOS)

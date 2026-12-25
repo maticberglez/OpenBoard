@@ -33,7 +33,7 @@ struct Phone: View {
                                   return board.panel == nil && board.moving == nil
                               },
                               received: {
-                                  withTransaction(\.incomingTasks, board.project != nil && board.moving == nil) {
+                                  withTransaction(\.animateTaskChanges, board.project != nil && board.moving == nil) {
                                       board.reloadPreview()
                                   }
                               })
@@ -130,6 +130,7 @@ struct Phone: View {
             #if os(macOS)
             if let panel = board.panel {
                 PanelView(panel: panel).id(panel.id)
+                    .onDisappear(perform: board.panelDismissed)
                     .transition(.move(edge: .bottom))
             }
             #endif
@@ -142,7 +143,7 @@ struct Phone: View {
         .sensoryFeedback(.selection, trigger: board.drop) { _, drop in drop != nil }
         #endif
         #if os(iOS)
-        .sheet(item: $board.panel) { panel in
+        .sheet(item: $board.panel, onDismiss: board.panelDismissed) { panel in
             PanelView(panel: panel)
                 .presentationDragIndicator(.visible)
                 .presentationBackground(.clear)
@@ -538,7 +539,7 @@ struct Lanes: View {
                 .scrollIndicators(.hidden, axes: .horizontal)
             }
         }
-        .modifier(SyncedTaskMotion())
+        .modifier(TaskCardMotion())
         .onPreferenceChange(CardFrames.self) {
             board.cardFrames = $0
             board.updateHover()
@@ -598,7 +599,7 @@ struct Lanes: View {
         ForEach(board.cards(lane), id: \.id) { item in
             MobileCard(item: item)
                 .zIndex(board.moving?.id == item.id ? 1 : 0)
-                .transition(board.moving == nil ? SyncedTaskMotion.transition : .identity)
+                .transition(board.moving == nil ? TaskCardMotion.transition : .identity)
                 .dropDestination(for: String.self) { ids, _ in
                     guard let id = ids.first else { return false }
                     return board.move(id, to: lane, before: item.id)
@@ -700,7 +701,7 @@ struct MobileCard: View {
             }
         }
         Button(board.pins.contains { $0.itemId == item.id } ? "Unpin" : "Pin", systemImage: "pin") { board.togglePin(item) }
-        Button("Archive", systemImage: "archivebox") { board.change { _ = try $0.archiveTask(id: item.id) } }
-        Button("Move to Trash", systemImage: "trash", role: .destructive) { board.change { try $0.moveToTrash(kind: .task, id: item.id) } }
+        Button("Archive", systemImage: "archivebox") { board.change({ _ = try $0.archiveTask(id: item.id) }, refresh: .animated) }
+        Button("Move to Trash", systemImage: "trash", role: .destructive) { board.change({ try $0.moveToTrash(kind: .task, id: item.id) }, refresh: .animated) }
     }
 }

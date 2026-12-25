@@ -236,7 +236,7 @@ private struct LaneColumn: View {
                 BoardCard(model: model, task: task, drag: drag, isCollapsed: isCollapsed)
                     .padding(.bottom, isCollapsed ? 0 : density.spacing)
                     .id(task.id)
-                    .transition(SyncProfile.dedicated && model.dragging == nil ? SyncedTaskMotion.transition : .identity)
+                    .transition(model.dragging == nil ? TaskCardMotion.transition : .identity)
             }
             if let dropSlot, dropSlot >= others.count {
                 spaced(placeholder)
@@ -259,7 +259,7 @@ private struct LaneColumn: View {
                     .padding(.horizontal, 4)
             }
         }
-        .modifier(SyncedTaskMotion())
+        .modifier(TaskCardMotion())
         .animation(.smooth(duration: 0.22), value: isAdding)
     }
 

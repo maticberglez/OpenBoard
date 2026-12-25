@@ -53,7 +53,7 @@ struct TaskEditor: View {
                     if !reading {
                         Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
                         Tool("Archive", "archivebox") {
-                            if board.change({ _ = try $0.archiveTask(id: item.id) }) { board.panel = nil }
+                            if board.change({ _ = try $0.archiveTask(id: item.id) }, refresh: .afterDismissal) { board.panel = nil }
                         }
                     }
                 }
@@ -328,7 +328,8 @@ struct TaskEditor: View {
         task.kind = kind
         task.priority = priority
         task.dueDate = due
-        if board.change({ _ = try $0.saveTaskEdit(task: task, expected: expected, pendingImages: images, pruneAttachments: false) }) {
+        if board.change({ _ = try $0.saveTaskEdit(task: task, expected: expected, pendingImages: images, pruneAttachments: false) },
+                        refresh: original == nil ? .afterDismissal : .regular) {
             board.options.lane = destination
             guard original != nil, let saved = board.tasks.first(where: { $0.id == task.id }) else {
                 board.panel = nil

@@ -227,7 +227,7 @@ struct NewTaskSheet: View {
             }
             return
         }
-        guard model.create(draft) else { return }
+        guard model.create(draft, dismissing: !createsMore) else { return }
         if createsMore {
             draft.title = ""
             draft.notes = ""
