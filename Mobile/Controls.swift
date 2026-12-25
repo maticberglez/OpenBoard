@@ -34,7 +34,7 @@ struct PhoneChip<Content: View>: View {
         HStack(spacing: detail ? 7 : 5, content: content)
             .lineLimit(1).frame(maxWidth: detail ? 238 : 182)
             .font(.system(size: detail ? 16 : 14, weight: .medium))
-            .padding(.horizontal, detail ? 12 : 9).frame(minHeight: detail ? 36 : 28)
+            .padding(.horizontal, detail ? 12 : 9).frame(height: detail ? 36 : 28)
             .background {
                 if priority {
                     let shape = RoundedRectangle(cornerRadius: detail ? 8 : 6, style: .continuous)
@@ -133,11 +133,7 @@ struct LabelPill: View {
         let active = selected != false
         let editing = selected != nil
         PhoneChip(detail: detail || editing, labelColor: active ? color : nil, editing: editing) {
-            Circle()
-                .fill(active ? color : .clear)
-                .overlay(Circle().strokeBorder(active ? color : Color.secondary, lineWidth: 1.4))
-                .frame(width: editing ? 14 : (detail ? 10 : 8), height: editing ? 14 : (detail ? 10 : 8))
-                .accessibilityHidden(true)
+            TaskLabelDot(color: active ? color : .secondary.opacity(0.65))
             Text(label.name)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)

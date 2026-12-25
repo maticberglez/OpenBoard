@@ -257,7 +257,7 @@ private struct PropertyMenu<Content: View>: View {
                 } else {
                     HStack(spacing: 3) {
                         ForEach(Array(colors.prefix(3).enumerated()), id: \.offset) { _, color in
-                            Circle().fill(color).frame(width: 8, height: 8)
+                            TaskLabelDot(color: color)
                         }
                     }
                 }

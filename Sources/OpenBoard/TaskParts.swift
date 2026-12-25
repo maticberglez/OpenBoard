@@ -100,13 +100,13 @@ struct TaskCard: View {
             if hasProperties {
                 FlowLayout(spacing: 4) {
                     if priorityShown {
-                        Chip { PriorityIcon(priority: task.priority) }
+                        Chip(style: .priority) { PriorityIcon(priority: task.priority) }
                     }
                     if showsLabels {
                         if labels.count > 2 {
                             let color = Palette.color(labels[0].color)
-                            Chip(capsule: true, tint: color) {
-                                Circle().fill(color).frame(width: 7, height: 7)
+                            Chip(style: .capsule, tint: color) {
+                                TaskLabelDot(color: color)
                                 Text("\(labels.count) labels")
                             }
                             .help(labels.map(\.name).joined(separator: ", "))
@@ -115,7 +115,7 @@ struct TaskCard: View {
                         }
                     }
                     if showsModule, let module {
-                        Chip(capsule: true) {
+                        Chip(style: .capsule) {
                             Image(systemName: "shippingbox").foregroundStyle(.secondary)
                             Text(module.name).lineLimit(1).foregroundStyle(.secondary)
                         }

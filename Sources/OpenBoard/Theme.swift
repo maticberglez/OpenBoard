@@ -163,24 +163,46 @@ struct PriorityIcon: View {
     }
 }
 
+/// Match the solid swatch in task details across the board and editor.
+struct TaskLabelDot: View {
+    let color: Color
+    #if MOBILE
+    nonisolated static let diameter: CGFloat = 10
+    #else
+    nonisolated static let diameter: CGFloat = 8
+    #endif
+
+    var body: some View {
+        Circle().fill(color)
+            .frame(width: Self.diameter, height: Self.diameter)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A small bordered pill, the building block of card properties.
 struct Chip<Content: View>: View {
-    var capsule = false
+    enum Style { case standard, priority, capsule }
+    var style: Style = .standard
     var tint: Color?
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 4) { content }
             .font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, capsule ? 8 : 6)
+            .padding(.horizontal, style == .capsule ? 8 : 6)
             .frame(height: 20)
             .background {
-                if capsule {
+                if style == .capsule {
                     Capsule().fill(tint?.opacity(0.19) ?? .clear)
                         .overlay(Capsule().strokeBorder(tint?.opacity(0.55) ?? Color.primary.opacity(0.16)))
                 } else {
                     let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    shape.fill(.background.opacity(0.6)).overlay(shape.strokeBorder(.separator))
+                    if style == .priority {
+                        shape.fill(.primary.opacity(0.06))
+                            .overlay(shape.strokeBorder(.primary.opacity(0.16)))
+                    } else {
+                        shape.fill(.background.opacity(0.6)).overlay(shape.strokeBorder(.separator))
+                    }
                 }
             }
     }
@@ -191,8 +213,8 @@ struct LabelChip: View {
 
     var body: some View {
         let color = Palette.color(label.color)
-        Chip(capsule: true, tint: color) {
-            Circle().fill(color).frame(width: 7, height: 7)
+        Chip(style: .capsule, tint: color) {
+            TaskLabelDot(color: color)
             Text(label.name).lineLimit(1)
         }
     }
@@ -207,7 +229,8 @@ struct LabelMenuItem: View {
         let color = NSColor(Palette.color(label.color))
         let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             color.setFill()
-            NSBezierPath(ovalIn: rect.insetBy(dx: 4, dy: 4)).fill()
+            let inset = (rect.width - TaskLabelDot.diameter) / 2
+            NSBezierPath(ovalIn: rect.insetBy(dx: inset, dy: inset)).fill()
             return true
         }
         image.isTemplate = false

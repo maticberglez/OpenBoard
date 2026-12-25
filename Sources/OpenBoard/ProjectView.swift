@@ -487,7 +487,7 @@ struct WorkItemRow: View {
                 .foregroundStyle(.secondary)
             }
             if let module = model.module(of: task) {
-                Chip(capsule: true) {
+                Chip(style: .capsule) {
                     Image(systemName: "shippingbox")
                     Text(module.name).lineLimit(1)
                 }
@@ -498,7 +498,7 @@ struct WorkItemRow: View {
                 DueChip(dueDate: dueDate, isDone: task.status == .done)
             }
             if task.priority != .noPriority {
-                Chip { PriorityIcon(priority: task.priority) }
+                Chip(style: .priority) { PriorityIcon(priority: task.priority) }
             }
         }
         .padding(.vertical, 3)

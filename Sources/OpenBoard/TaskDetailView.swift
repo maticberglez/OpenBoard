@@ -212,7 +212,7 @@ struct TaskDetailView: View {
                 }
                 ForEach(labels, id: \.id) { label in
                     detailChip("Label") {
-                        Circle().fill(Palette.color(label.color)).frame(width: 8, height: 8)
+                        TaskLabelDot(color: Palette.color(label.color))
                         Text(label.name)
                     }
                 }
