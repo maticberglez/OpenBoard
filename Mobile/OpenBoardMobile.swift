@@ -28,6 +28,7 @@ struct Phone: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let path = board.previewPath, let profile = SyncProfile.preview {
                     SyncBadge(profile: profile, path: path, publisher: false,
+                              defaults: board.defaults, spaces: { board.projects.map(\.id) },
                               active: phase == .active, ready: {
                                   if case .general = board.panel { return true }
                                   return board.panel == nil && board.moving == nil
@@ -297,10 +298,12 @@ struct Header: View {
                 }
                 Menu {
                     Toggle("Hide completed", isOn: $board.options.hideDone)
-                    Picker("Priority", selection: $board.options.priority) {
-                        Text("All priorities").tag(Priority?.none)
-                        ForEach(Priority.all, id: \.self) { Label($0.title, systemImage: $0.symbol).tag(Optional($0)) }
-                    }.pickerStyle(.menu)
+                    Menu("Priority", systemImage: "cellularbars") {
+                        Button("All priorities") { board.options.priorities = [] }
+                        ForEach(Priority.all, id: \.self) { priority in
+                            filterToggle(priority.title, priority.symbol, \.priorities, priority)
+                        }
+                    }
                     Picker("Due date", selection: $board.options.due) {
                         ForEach(DueFilter.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                     }.pickerStyle(.menu)
@@ -375,8 +378,8 @@ private struct ActiveFilters: View {
                         board.filter(by: \.kinds, value: kind)
                     }
                 }
-                if let priority = options.priority {
-                    chip("Priority", priority.title, priority.symbol) { board.options.priority = nil }
+                ForEach(options.priorities, id: \.self) { priority in
+                    chip("Priority", priority.title, priority.symbol) { board.filter(by: \.priorities, value: priority) }
                 }
                 if options.due != .any {
                     chip("Due date", options.due.title, options.due.symbol) { board.options.due = .any }
@@ -597,13 +600,10 @@ struct Lanes: View {
 
     private func cards(_ lane: Lane) -> some View {
         ForEach(board.cards(lane), id: \.id) { item in
-            MobileCard(item: item)
+            MobileCard(item: item, lane: lane)
                 .zIndex(board.moving?.id == item.id ? 1 : 0)
-                .transition(board.moving == nil ? TaskCardMotion.transition : .identity)
-                .dropDestination(for: String.self) { ids, _ in
-                    guard let id = ids.first else { return false }
-                    return board.move(id, to: lane, before: item.id)
-                }
+                // A reveal mask at the original row clips displaced neighbours on iOS.
+                .transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
         }
     }
 }
@@ -618,7 +618,7 @@ struct TaskFace: View {
         if board.options.list && !lifted {
             face.overlay(alignment: .top) { Divider() }
         } else {
-            face.phoneGlass(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            face.phoneGlass(RoundedRectangle(cornerRadius: 8, style: .continuous), interactive: false)
         }
     }
 
@@ -657,21 +657,39 @@ struct MobileCard: View {
     @EnvironmentObject var board: MobileBoard
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     let item: TaskItem
+    let lane: Lane
 
     var body: some View {
         let shift = board.shift(for: item)
         let lifted = board.moving?.id == item.id && board.drag.point != nil
         TaskFace(item: item)
         .opacity(lifted ? 0 : 1)
+        .animation(nil, value: lifted)
         .contentShape(Rectangle())
         .modifier(CardDrag(item: item))
         .accessibilityHint("Hold and drag to reorder")
         .overlay(alignment: .topTrailing) {
             MoveGrip(item: item)
                 .opacity(lifted ? 0.02 : 1)
+                .animation(nil, value: lifted)
                 #if os(iOS)
                 .contextMenu { actions }
                 #endif
+        }
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first else { return false }
+            return board.move(id, to: lane, before: item.id)
+        }
+        .background {
+            if lifted, !board.nearLanes, let source = board.cardFrames[item.id] {
+                let slot = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                slot.fill(.primary.opacity(0.045))
+                    .overlay(slot.strokeBorder(.secondary.opacity(0.75),
+                                               style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                    .offset(y: board.slotOffset(source, board.drop))
+                    .animation(reduceMotion ? nil : Board.motion, value: board.drop)
+                    .allowsHitTesting(false)
+            }
         }
         .offset(y: shift)
         .animation(reduceMotion || board.moving == nil ? nil : Board.motion, value: shift)

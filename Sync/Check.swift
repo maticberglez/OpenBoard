@@ -68,6 +68,34 @@ struct Check {
         try await expect(fresh.step(downloadOnly: true), .received)
         let replay = try ProjectStore.open(path: root + "/fresh.sqlite").syncSnapshot()
         precondition(replay == current)
+        let original = BoardViews(spaces: [project.id: ["sort": ["priority"], "labels": ["a", "b"], "modules": ["m", "n"]]])
+        try await expect(restored.step(preferences: original), .sent)
+        try await expect(a.step(), .received)
+        let received = await a.views
+        precondition(received == original)
+        var desktop = original
+        desktop.spaces[project.id]?["sort"] = ["title"]
+        var phone = original
+        phone.spaces[project.id]?["labels"] = []
+        try await expect(a.step(preferences: desktop), .sent)
+        try await expect(restored.step(preferences: phone), .received)
+        let combined = desktop.merging(phone, since: original)
+        precondition(combined.spaces[project.id]?["labels"] == [] && combined.spaces[project.id]?["sort"] == ["title"])
+        try await expect(restored.step(preferences: combined), .sent)
+        try await expect(a.step(), .received)
+        try await expect(a.step(preferences: combined), .current)
+        let unchanged = try store.syncSnapshot()
+        precondition(unchanged == current)
+        _ = try store.createProject(name: UUID().uuidString)
+        try await expect(a.step(), .sent)
+        let clean = try BoardSync(profile: profile, path: root + "/clean.sqlite", publisher: false)
+        try await expect(clean.step(downloadOnly: true), .received)
+        let replayed = await clean.views
+        precondition(replayed == combined)
+        let cleanSnapshot = try ProjectStore.open(path: root + "/clean.sqlite").syncSnapshot()
+        let latest = try store.syncSnapshot()
+        precondition(cleanSnapshot == latest)
+        print("View-only sync, clearing, concurrent choices and mixed revision replay passed")
         print("Delta replay, offline merge, explicit conflict choice, restart and backup recovery passed")
     }
 }

@@ -40,7 +40,11 @@ struct BoardOptions: Equatable {
     var list = false
     var sort = TaskSort.manual
     var due = DueFilter.any
-    var priority: Priority?
+    var priorities: [Priority] = []
+    var priority: Priority? {
+        get { priorities.first }
+        set { priorities = newValue.map { [$0] } ?? [] }
+    }
     // Keep selection order stable for the chip row and new-task defaults.
     var modules: [String] = []
     var labels: [String] = []
@@ -51,7 +55,7 @@ struct BoardOptions: Equatable {
     var filtered: Bool { due != .any || priority != nil || !modules.isEmpty || !labels.isEmpty || !kinds.isEmpty || hideDone }
 
     func matches(_ item: TaskItem) -> Bool {
-        due.matches(item) && (priority == nil || priority == item.priority)
+        due.matches(item) && (priorities.isEmpty || priorities.contains(item.priority))
             && (modules.isEmpty || item.moduleId.map(modules.contains) == true)
             && (labels.isEmpty || labels.contains(where: item.labelIds.contains))
             && (kinds.isEmpty || kinds.contains(item.kind))
@@ -234,20 +238,21 @@ final class MobileBoard: ObservableObject {
         return Drop(id: pair.key, after: center.y >= pair.value.midY)
     }
 
+    // All coordinates come from the stationary row frames, including during edge scrolling.
+    func slotOffset(_ source: CGRect, _ destination: Drop?) -> CGFloat {
+        guard let destination, let edge = boundary(destination) else { return 0 }
+        let gap = options.list ? 0 : Self.cardGap
+        let insertion = edge + (destination.after ? gap : 0)
+        return insertion - source.minY - (insertion > source.minY ? source.height + gap : 0)
+    }
+
     func release(at point: CGPoint, reduceMotion: Bool) {
         guard !reduceMotion, !choosingLane, !dropBounds.contains(point), let moving, let source = cardFrames[moving.id] else {
             finishDrag(at: point)
             return
         }
         let destination = cardTarget(at: point)
-        let finalY: CGFloat
-        if let destination, let edge = boundary(destination) {
-            let gap = options.list ? 0 : Self.cardGap
-            let boundary = edge + (destination.after ? gap : 0)
-            finalY = boundary > source.minY ? boundary - source.height - gap : boundary
-        } else {
-            finalY = source.minY
-        }
+        let finalY = source.minY + slotOffset(source, destination)
         landing = true
         drop = destination
         withAnimation(.easeOut(duration: options.list ? 0.16 : 0.22)) {
@@ -344,8 +349,9 @@ final class MobileBoard: ObservableObject {
             var values = ["view": options.list ? "list" : "board", "sort": options.sort.rawValue,
                           "due": options.due.rawValue, "hideDone": String(options.hideDone)]
             values["lane"] = options.lane
-            values["priority"] = options.priority?.title
+
             var saved: [String: Any] = values
+            saved["priorities"] = options.priorities.map(String.init(describing:))
             saved["labels"] = options.labels
             saved["modules"] = options.modules
             saved["types"] = options.kinds.compactMap { kind in types.first { $0.kind == kind }?.id }
@@ -363,7 +369,10 @@ final class MobileBoard: ObservableObject {
         return BoardOptions(list: values["view"] == "list",
                             sort: TaskSort(rawValue: values["sort"] ?? "") ?? .manual,
                             due: DueFilter(rawValue: values["due"] ?? "") ?? .any,
-                            priority: Priority.all.first { $0.title == values["priority"] },
+                            priorities: Priority.all.filter { priority in
+                                (saved["priorities"] as? [String])?.contains(String(describing: priority))
+                                    ?? (priority.title == values["priority"])
+                            },
                             modules: selections("module").filter { id in modules.contains { $0.id == id } },
                             labels: selections("label").filter { id in labels.contains { $0.id == id } },
                             kinds: selections("type").compactMap { id in types.first { $0.id == id }?.kind },

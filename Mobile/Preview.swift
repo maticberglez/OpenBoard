@@ -48,6 +48,7 @@ func snapshot(_ board: MobileBoard) {
             let initialSpace = board.project!
             let initialLabels = board.labels
             for mode in ["filtered", "kanban", "list", "alternate", "task", "editing", "code", "blocks", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "space-settings", "new-space", "archive", "general", "move"] {
+                if ProcessInfo.processInfo.environment["MOBILE_DRAG_ONLY"] == "1", mode == "alternate" { break }
                 if mode == "filtered", let item = board.tasks.first(where: { !$0.labelIds.isEmpty }) {
                     if let index = board.labels.firstIndex(where: { $0.id == item.labelIds[0] }) {
                         board.labels[index].name = "QA group B"
@@ -218,6 +219,8 @@ func snapshot(_ board: MobileBoard) {
                         drag(to: crossing + 2)
                         precondition(board.shift(for: rows[1]) == -(source.height + MobileBoard.cardGap))
                         try? await Task.sleep(for: .milliseconds(95))
+                        precondition(abs(source.minY + board.slotOffset(source, board.drop)
+                                         - (target.maxY - source.height)) < 0.5)
                         try capture("crossing")
                         drag(to: crossing - 2)
                         precondition(board.drop == nil)
@@ -328,6 +331,7 @@ func snapshot(_ board: MobileBoard) {
                 }
             }
         }
+        if ProcessInfo.processInfo.environment["MOBILE_DRAG_ONLY"] == "1" { NSApp.terminate(nil); return }
         board.options.list = false
         for tab in [MainTab.spaces, .overview, .search, .board] {
             board.activate(tab)
@@ -431,6 +435,11 @@ func snapshot(_ board: MobileBoard) {
         board.filter(by: \.modules, value: edit.moduleId!)
         board.filter(by: \.kinds, value: edit.kind)
         board.filter(by: \.labels, value: edit.labelIds[0])
+        board.filter(by: \.priorities, value: .low)
+        precondition(board.options.priorities == [.urgent, .low])
+        board.reloadPreview()
+        precondition(Set(board.options.priorities) == [.low, .urgent])
+        board.filter(by: \.priorities, value: .low)
         let single = board.options
         precondition(single.matches(beforeArchive) && single.priority == .urgent)
         let secondModule = board.modules.first { $0.id != edit.moduleId }!.id

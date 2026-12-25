@@ -349,6 +349,8 @@ final class DragLocation: ObservableObject {
 }
 
 struct LiftedTask: View {
+    @EnvironmentObject private var board: MobileBoard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: TaskItem
     @ObservedObject var drag: DragLocation
     let source: CGRect
@@ -359,6 +361,8 @@ struct LiftedTask: View {
                 let origin = geo.frame(in: .global).origin
                 let anchor = UnitPoint(x: (drag.start.x - source.minX) / source.width,
                                        y: (drag.start.y - source.minY) / source.height)
+                let tilted = !reduceMotion && !board.landing
+                let travel = max(0, point.y - drag.start.y)
                 TaskFace(item: item, lifted: true)
                     .frame(width: source.width, height: source.height)
                     .overlay(alignment: .topTrailing) {
@@ -366,7 +370,10 @@ struct LiftedTask: View {
                             .frame(width: 44, height: 48)
                     }
                     .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
-                    .scaleEffect(1 - min(0.42, max(0, point.y - drag.start.y) / 650), anchor: anchor)
+                    .rotationEffect(.degrees(tilted ? 1.2 : 0), anchor: anchor)
+                    .scaleEffect(tilted ? 1.012 - min(0.42, travel / 650) : 1, anchor: anchor)
+                    // Keep translation outside the lift animation so the grab point tracks the finger.
+                    .transition(.scale(scale: 0.97, anchor: anchor).animation(reduceMotion ? nil : .spring(duration: 0.18)))
                     .position(x: source.midX - origin.x + point.x - drag.start.x,
                               y: source.midY - origin.y + point.y - drag.start.y)
             }

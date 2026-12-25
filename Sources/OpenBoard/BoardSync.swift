@@ -29,10 +29,31 @@ private final class NoSyncRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// One map per space. Empty selections are explicit so clearing a filter propagates.
+// A missing space is local to the other device (e.g. archived) and must survive.
+nonisolated struct BoardViews: Codable, Equatable, Sendable {
+    typealias Fields = [String: [String]]
+    var spaces: [String: Fields] = [:]
+
+    func merging(_ local: Self, since base: Self?) -> Self {
+        var result = self
+        for (id, fields) in local.spaces {
+            for (key, value) in fields {
+                let previous = base?.spaces[id]?[key]
+                if previous == value { continue }
+                if previous == nil, result.spaces[id]?[key] != nil, value.isEmpty { continue }
+                result.spaces[id, default: [:]][key] = value
+            }
+        }
+        return result
+    }
+}
+
 actor BoardSync {
     nonisolated struct Checkpoint: Codable, Sendable {
         let tag: String
         let snapshot: String
+        var views: BoardViews? = nil
     }
 
     nonisolated struct Conflict: Equatable, Sendable {
@@ -48,6 +69,7 @@ actor BoardSync {
     private let publisher: Bool
     private let session: URLSession
     private var checkpoint: Checkpoint?
+    var views: BoardViews? { checkpoint?.views }
     private var version: Int64?
     private var local: String?
     private var busy = false
@@ -93,8 +115,8 @@ actor BoardSync {
         return try (bytes as NSData).decompressed(using: .lzfse) as Data
     }
 
-    private func remember(_ tag: String, _ snapshot: String) throws {
-        let next = Checkpoint(tag: tag, snapshot: snapshot)
+    private func remember(_ tag: String, _ snapshot: String, _ views: BoardViews?) throws {
+        let next = Checkpoint(tag: tag, snapshot: snapshot, views: views)
         try seal(JSONEncoder().encode(next), "checkpoint").write(to: stateFile, options: .atomic)
         checkpoint = next
         conflict = nil
@@ -134,7 +156,10 @@ actor BoardSync {
         return (data, response.statusCode, response.value(forHTTPHeaderField: "ETag"))
     }
 
-    func step(preferLocal: Bool? = nil, downloadOnly: Bool = false) async throws -> Outcome {
+    // A view-only revision never passes through the task importer or rotates task backups.
+    private static let viewHeader = Data("OpenBoard/views/1\n".utf8)
+
+    func step(preferLocal: Bool? = nil, downloadOnly: Bool = false, preferences: BoardViews? = nil) async throws -> Outcome {
         guard !busy else { return .retry }
         busy = true
         defer { busy = false }
@@ -155,13 +180,22 @@ actor BoardSync {
             if status == 304, let tag, tag == remote?.tag { break }
             guard status == 200, let tag, tag != remote?.tag else { throw URLError(.badServerResponse) }
             let bytes = try Self.open(body, profile, remote?.tag ?? "initial")
+            if let parent = remote, bytes.starts(with: Self.viewHeader) {
+                let views = try JSONDecoder().decode(BoardViews.self, from: bytes.dropFirst(Self.viewHeader.count))
+                remote = Checkpoint(tag: tag, snapshot: parent.snapshot, views: views)
+                continue
+            }
             guard let change = String(data: bytes, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
             let snapshot = try remote.map { try syncPatched(base: $0.snapshot, delta: change) } ?? change
-            remote = Checkpoint(tag: tag, snapshot: snapshot)
+            remote = Checkpoint(tag: tag, snapshot: snapshot, views: remote?.views)
         }
         try Task.checkCancellation()
         if let remote, remote.tag != checkpoint?.tag {
-            if local == remote.snapshot { try remember(remote.tag, local); return .current }
+            if local == remote.snapshot || remote.snapshot == checkpoint?.snapshot {
+                let changed = remote.views != views
+                try remember(remote.tag, remote.snapshot, remote.views)
+                return changed || local != remote.snapshot ? .received : .current
+            }
             let empty = try checkpoint == nil && !publisher && db.projects(includeArchived: true).isEmpty
             var incoming = remote.snapshot
             if !empty && local != checkpoint?.snapshot {
@@ -186,13 +220,21 @@ actor BoardSync {
             if !empty { try backup(local) }
             guard try db.syncApply(expected: local, incoming: incoming) else { return .retry }
             version = nil
-            try remember(remote.tag, remote.snapshot)
+            try remember(remote.tag, remote.snapshot, remote.views)
             return .received
         }
-        if local == checkpoint?.snapshot { return .current }
+        let viewsOnly = local == checkpoint?.snapshot
+        let nextViews = viewsOnly ? preferences ?? views : views
+        if viewsOnly && views == nextViews { return .current }
         guard !downloadOnly else { throw URLError(.cannotWriteToFile) }
-        let change = try checkpoint.map { try syncDelta(base: $0.snapshot, next: local) } ?? local
-        let bytes = try seal(Data(change.utf8), checkpoint?.tag ?? "initial")
+        let payload: Data
+        if viewsOnly, let nextViews {
+            payload = try Self.viewHeader + JSONEncoder().encode(nextViews)
+        } else {
+            let change = try checkpoint.map { try syncDelta(base: $0.snapshot, next: local) } ?? local
+            payload = Data(change.utf8)
+        }
+        let bytes = try seal(payload, checkpoint?.tag ?? "initial")
         guard bytes.count <= 24 * 1024 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
         var put = request("PUT")
         if let checkpoint { put.setValue(checkpoint.tag, forHTTPHeaderField: "If-Match") }
@@ -203,8 +245,8 @@ actor BoardSync {
         if code == 412 { return .retry }
         guard code == 200, let updated else { throw URLError(.badServerResponse) }
         lastUpload = bytes.count
-        try backup(checkpoint?.snapshot ?? local)
-        try remember(updated, local)
+        if !viewsOnly { try backup(checkpoint?.snapshot ?? local) }
+        try remember(updated, local, nextViews)
         return .sent
     }
 }
@@ -334,6 +376,9 @@ extension SyncProfile {
         let receiver = try BoardSync(profile: profile, path: path, publisher: false)
         let outcome = try await receiver.step(downloadOnly: true)
         guard outcome == .received || outcome == .current else { throw URLError(.cannotDecodeContentData) }
+        if let views = await receiver.views, let defaults = UserDefaults(suiteName: "Preview-" + profile.workspace.uuidString) {
+            ViewPreferences(defaults: defaults, spaces: { [] }).apply(views, previous: BoardViews())
+        }
         let bytes = Data(encoded.utf8)
         let values = query.merging([kSecValueData as String: bytes,
                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { _, new in new }
@@ -344,6 +389,65 @@ extension SyncProfile {
     #endif
     @MainActor static var preview: SyncProfile? { pairing.0 }
     @MainActor static var paired: Bool { pairing.1 }
+}
+
+// Translate the two native defaults formats. Never send navigation, credentials,
+// device-specific settings or the rest of the defaults domain.
+@MainActor
+private struct ViewPreferences {
+    let defaults: UserDefaults
+    let spaces: () -> [String]
+
+    func read() -> BoardViews {
+        var result = BoardViews()
+        for id in spaces() {
+            #if MOBILE
+            let saved = defaults.dictionary(forKey: "board." + id) ?? [:]
+            let sort = saved["sort"] as? String
+            let list = saved["view"] as? String == "list"
+            #else
+            let saved = defaults.dictionary(forKey: SettingKey.boardFilters(forProject: id)) ?? [:]
+            let sort = defaults.string(forKey: SettingKey.boardSort(forProject: id))
+            let list = (defaults.string(forKey: "boardLayout." + id) ?? defaults.string(forKey: SettingKey.workLayout)) == "list"
+            #endif
+            var fields: BoardViews.Fields = [:]
+            for key in ["module", "type", "label"] {
+                let values = saved[key + "s"] as? [String] ?? (saved[key] as? String).map { [$0] } ?? []
+                fields[key + "s"] = values.sorted()
+            }
+            let legacy = Priority.all.filter { $0.title == saved["priority"] as? String }.map(String.init(describing:))
+            fields["priorities"] = (saved["priorities"] as? [String] ?? legacy).sorted()
+            fields["sort"] = sort.flatMap { $0 == "manual" ? nil : [$0] } ?? []
+            fields["due"] = (saved["due"] as? String).flatMap { $0 == "any" ? nil : [$0] } ?? []
+            fields["hideDone"] = saved["hideDone"] as? String == "true" ? ["true"] : []
+            fields["list"] = list ? ["list"] : []
+            result.spaces[id] = fields
+        }
+        return result
+    }
+
+    func apply(_ views: BoardViews, previous: BoardViews) {
+        for (id, fields) in views.spaces where previous.spaces[id] != fields {
+            #if MOBILE
+            let key = "board." + id
+            var saved = defaults.dictionary(forKey: key) ?? [:]
+            saved["sort"] = fields["sort"]?.first ?? "manual"
+            saved["view"] = fields["list"]?.first ?? "board"
+            #else
+            let key = SettingKey.boardFilters(forProject: id)
+            var saved: [String: Any] = [:]
+            defaults.set(fields["sort"]?.first ?? "manual", forKey: SettingKey.boardSort(forProject: id))
+            defaults.set(fields["list"]?.first ?? "kanban", forKey: "boardLayout." + id)
+            #endif
+            for name in ["modules", "types", "labels", "priorities"] {
+                let ids = fields[name] ?? []
+                if (saved[name] as? [String])?.sorted() != ids { saved[name] = ids }
+            }
+            saved["due"] = fields["due"]?.first ?? "any"
+            saved["hideDone"] = fields["hideDone"]?.first ?? "false"
+            defaults.set(saved, forKey: key)
+        }
+    }
 }
 
 @MainActor
@@ -358,11 +462,14 @@ final class SyncStatus: ObservableObject {
     @Published var upload = 0
     @Published var warning: String?
     private var engine: BoardSync?
+    private var preferences: ViewPreferences?
     private var reload: () -> Void = {}
     private var ready: () -> Bool = { false }
 
     func attach(_ profile: SyncProfile, path: String, publisher: Bool,
+                defaults: UserDefaults, spaces: @escaping () -> [String],
                 ready: @escaping () -> Bool, received: @escaping () -> Void) async {
+        preferences = ViewPreferences(defaults: defaults, spaces: spaces)
         self.ready = ready
         reload = received
         if engine == nil {
@@ -384,16 +491,32 @@ final class SyncStatus: ObservableObject {
         }
     }
 
+    private func exchange(_ engine: BoardSync, choice: Bool? = nil) async throws -> BoardSync.Outcome {
+        guard let preferences else { return .retry }
+        let base = await engine.views
+        var outgoing: BoardViews? = (base ?? BoardViews()).merging(preferences.read(), since: base)
+        #if !MOBILE
+        // Wait for the upgraded iPhone before publishing the first view revision.
+        if base == nil { outgoing = nil }
+        #endif
+        let result = try await engine.step(preferLocal: choice, preferences: outgoing)
+        if result == .received, let incoming = await engine.views, incoming != base {
+            let current = preferences.read()
+            preferences.apply(incoming.merging(current, since: base), previous: current)
+        }
+        return result
+    }
+
     func sync(preferLocal: Bool? = nil) async {
         guard let engine, !running, !paused, ready() else { return }
         running = true
         defer { running = false }
         do {
-            var outcome = try await engine.step(preferLocal: preferLocal)
+            var outcome = try await exchange(engine, choice: preferLocal)
             if outcome == .received {
                 reload()
                 // A merge may have kept local edits that still need publishing.
-                outcome = try await engine.step()
+                outcome = try await exchange(engine)
                 if outcome == .received { reload() }
             }
             conflict = await engine.conflict
@@ -446,6 +569,8 @@ struct SyncBadge: View {
     let profile: SyncProfile
     let path: String
     let publisher: Bool
+    let defaults: UserDefaults
+    let spaces: () -> [String]
     var active = true
     var ready: () -> Bool = { true }
     var received: () -> Void = {}
@@ -463,7 +588,7 @@ struct SyncBadge: View {
             .clipped()
             .accessibilityHidden(!visible)
             .task(id: active) {
-                if active { await status.attach(profile, path: path, publisher: publisher, ready: ready, received: received) }
+                if active { await status.attach(profile, path: path, publisher: publisher, defaults: defaults, spaces: spaces, ready: ready, received: received) }
             }
     }
 }

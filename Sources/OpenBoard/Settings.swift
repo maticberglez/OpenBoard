@@ -12,6 +12,7 @@ enum SettingKey {
     static let showModule = "showModule"
     static let showBacklogColumn = "showBacklogColumn"
     static let workLayout = "workLayout"
+    static let legacyTaskSort = "taskSort"
     static let doneWindow = "doneWindow"
     static let doneArchiveDelay = "doneArchiveDelay"
     static let launchPage = "launchPage"
@@ -34,6 +35,9 @@ enum SettingKey {
     static let pageFrameInFullScreen = "pageFrameInFullScreen"
     static let firstDueReminder = "firstDueReminder"
     static let secondDueReminder = "secondDueReminder"
+
+    static func boardFilters(forProject id: String) -> String { "boardFilters.\(id)" }
+    static func boardSort(forProject id: String) -> String { "boardSort.\(id)" }
 
     static func registerDefaults(in defaults: UserDefaults) {
         defaults.register(defaults: [

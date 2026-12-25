@@ -10,6 +10,14 @@ Build the standalone app with `Mobile/build.sh ipa`. Install `dist/OpenBoard.ipa
 
 Permanent and development clients for the same workspace exchange real changes. The preview is no longer a sandbox once its workspace is promoted. Run experiments only on isolated copies.
 
+## Updating to shared board views
+
+Open the updated Mac app first, then update the existing iPhone app in place to build 3 or later. The Mac waits for the updated iPhone to send the first encrypted view revision. Older clients cannot read past that revision. Update them before using them again.
+
+Sort, layout, hide completed, due date, priorities, task types, modules and labels travel per space. The selected lane, current space, navigation and notification settings stay local. On first exchange, existing nondefault Mac choices take precedence for the same field. Later, each device keeps its own pending changes to a field and takes remote changes to other fields. Clearing a filter counts as a change.
+
+View revisions use the encrypted payload prefix `OpenBoard/views/1\n` followed by the JSON view map. They advance the same authenticated chain without applying a task import or rotating database backups. Ordinary task revisions retain the last view map. Only whitelisted board settings are included.
+
 ## Initial preview setup
 
 Open **OpenBoard Sync Preview** on macOS and **OpenBoard Dev** on the phone. An initial preview is a copy taken at setup. Before promotion, it does not follow later edits in the original local app.
