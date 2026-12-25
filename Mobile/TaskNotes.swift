@@ -40,7 +40,10 @@ struct TaskNotes: View {
                             .contentShape(Rectangle())
                     }
                 }
-            }.frame(maxWidth: .infinity).frame(height: session.focused ? 208 : 164).tile()
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: readOnly ? nil : (session.focused ? 208 : 164))
+            .tile()
             if !readOnly && session.focused, let query = session.slash {
                 ScrollView(.horizontal) {
                     HStack {
@@ -67,7 +70,11 @@ struct TaskNotes: View {
                 do {
                     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    let url = directory.appendingPathComponent((file.name as NSString).lastPathComponent)
+                    let name = (file.name as NSString).lastPathComponent
+                    var url = directory.appendingPathComponent(["", "/", ".", ".."].contains(name) ? "Attachment" : name)
+                    if url.pathExtension.isEmpty, let ext = UTType(mimeType: file.mimeType)?.preferredFilenameExtension {
+                        url.appendPathExtension(ext)
+                    }
                     try file.data.write(to: url, options: .atomic)
                     preview.wrappedValue = url
                 } catch { board?.error = error.userMessage }

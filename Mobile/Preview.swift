@@ -38,6 +38,7 @@ func snapshot(_ board: MobileBoard) {
             @MainActor func tap(_ x: CGFloat, _ y: CGFloat) async {
                 let point = CGPoint(x: x, y: window.frame.height - window.contentLayoutRect.maxY + y)
                 mouse(.leftMouseDown, at: point)
+                try? await Task.sleep(for: .milliseconds(90))
                 mouse(.leftMouseUp, at: point)
                 try? await Task.sleep(for: .milliseconds(300))
             }
@@ -45,7 +46,11 @@ func snapshot(_ board: MobileBoard) {
             board.tab = .spaces
             try? await Task.sleep(for: .milliseconds(350))
             let initialSpace = board.project!
-            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "blocks", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "space-settings", "new-space", "archive", "general", "move"] {
+            for mode in ["filtered", "kanban", "list", "alternate", "task", "editing", "code", "blocks", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "space-settings", "new-space", "archive", "general", "move"] {
+                if mode == "filtered", let item = board.tasks.first(where: { !$0.labelIds.isEmpty }) {
+                    board.filter(by: \.label, value: item.labelIds[0])
+                    board.filter(by: \.kind, value: item.kind)
+                }
                 if mode == "alternate" { board.select(board.projects[1]) }
                 if mode == "task" { board.select(initialSpace) }
                 board.options.list = mode == "list"
@@ -118,6 +123,20 @@ func snapshot(_ board: MobileBoard) {
                     precondition(editor.string.contains("print(name)"))
                 }
                 try capture(mode)
+                if mode == "filtered" {
+                    let kind = board.options.kind
+                    precondition(board.options.label != nil && kind != nil)
+                    await tap(130, 130)
+                    precondition(board.options.label == nil && board.options.kind == kind)
+                    board.options.list = true
+                    try? await Task.sleep(for: .milliseconds(500))
+                    try capture("filtered-list")
+                    // Return to Spaces before setting up the independent Backlog drag check.
+                    board.activate(.spaces)
+                    board.resetFilters()
+                    board.options.lane = board.lanes.first { $0.status == .backlog }?.id
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
                 if ["modules", "manage-labels", "types"].contains(mode) {
                     let before = board.options
                     await tap(90, 110)
@@ -356,13 +375,25 @@ func snapshot(_ board: MobileBoard) {
         edit.priority = .urgent
         edit.labelIds = [board.labels.first!.id]
         edit.moduleId = board.modules.first!.id
-        edit.notes = "Verify metadata"
+        let file = PendingTaskImage(id: UUID().uuidString.lowercased(), name: "Notes.txt",
+                                    mimeType: "text/plain", data: Data("OpenBoard preview".utf8))
+        edit.notes = "![Notes.txt](openboard-attachment://\(file.id))\n" + String(repeating: "Verify metadata\n", count: 18)
         edit.dueDate = Day.today
-        precondition(board.change { _ = try $0.saveTaskEdit(task: edit, expected: original, pendingImages: [], pruneAttachments: false) })
+        precondition(board.change { _ = try $0.saveTaskEdit(task: edit, expected: original, pendingImages: [file], pruneAttachments: false) })
         board.panel = nil
         precondition(board.tab == .search && board.searchQuery == "Check mobile")
         precondition(!board.searchResults.contains { $0.id == original.id })
         board.showBoard()
+        board.panel = .task(board.tasks.first { $0.id == edit.id }!)
+        try? await Task.sleep(for: .milliseconds(500))
+        guard let reader = findEditor(view), let notes = reader.delegate as? NoteSession else {
+            preconditionFailure("Missing saved notes")
+        }
+        precondition(!reader.isEditable && reader.enclosingScrollView!.bounds.height > 300)
+        var openedFile = false
+        notes.openFile = { openedFile = $0.name == file.name && $0.data == file.data }
+        precondition(notes.activate(at: 0) && openedFile)
+        board.panel = nil
         board.options.priority = .urgent
         board.options.sort = .priority
         precondition(board.cards(lane).contains { $0.id == edit.id && $0.labelIds == edit.labelIds })
@@ -387,11 +418,15 @@ func snapshot(_ board: MobileBoard) {
         precondition(board.change { _ = try $0.restoreTask(id: edit.id) })
         precondition(board.tasks.contains(beforeArchive))
         board.filter(by: \.module, value: edit.moduleId!)
-        precondition(board.options.module == edit.moduleId && board.options.priority == nil)
+        precondition(board.options.module == edit.moduleId && board.options.priority == .urgent)
         board.filter(by: \.kind, value: edit.kind)
-        precondition(board.options.kind == edit.kind && board.options.module == nil)
+        precondition(board.options.kind == edit.kind && board.options.module == edit.moduleId)
         board.filter(by: \.label, value: edit.labelIds[0])
-        precondition(board.options.label == edit.labelIds[0] && board.options.kind == nil)
+        precondition(board.options.label == edit.labelIds[0] && board.options.kind == edit.kind)
+        precondition(board.options.matches(beforeArchive))
+        board.filter(by: \.module, value: edit.moduleId!)
+        precondition(board.options.module == nil && board.options.label == edit.labelIds[0])
+        precondition(board.options.kind == edit.kind && board.options.priority == .urgent)
         board.options = BoardOptions(list: true)
         let other = board.cards(lane).first { row in !board.pins.contains { $0.itemId == row.id } }!
         board.listFrames = [lane.id: CGRect(x: 0, y: 0, width: 300, height: 130),

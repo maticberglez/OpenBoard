@@ -500,6 +500,17 @@ struct NoteEditor: NSViewRepresentable {
         return scroll
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
+        guard readOnly, let width = proposal.width, width > 40,
+              let view = scroll.documentView as? NSTextView, let container = view.textContainer,
+              let manager = view.layoutManager else { return nil }
+        let inset = view.textContainerInset
+        container.containerSize = CGSize(width: width - 2 * inset.width, height: CGFloat.greatestFiniteMagnitude)
+        session.resize(to: container.containerSize.width - 2 * container.lineFragmentPadding - 1)
+        manager.ensureLayout(for: container)
+        return CGSize(width: width, height: ceil(manager.usedRect(for: container).height + 2 * inset.height))
+    }
+
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         session.onChange = { [binding = $text] in binding.wrappedValue = $0 }
         session.display(text)
@@ -533,6 +544,22 @@ extension NoteSession: UITextViewDelegate, UIGestureRecognizerDelegate {
     @objc func tapped(_ gesture: UITapGestureRecognizer) {
         guard let view else { return }
         let point = gesture.location(in: view)
+        // A wide attachment is one character. Caret hit testing can resolve to the next
+        // character over most of its image, so test the rendered glyph first.
+        if !files.isEmpty {
+            let local = CGPoint(x: point.x - view.textContainerInset.left, y: point.y - view.textContainerInset.top)
+            let manager = view.layoutManager
+            let glyph = manager.glyphIndex(for: local, in: view.textContainer)
+            if glyph < manager.numberOfGlyphs {
+                let index = manager.characterIndexForGlyph(at: glyph)
+                if let marker = view.textStorage.attribute(RichNote.source, at: index, effectiveRange: nil) as? String,
+                   let file = file(for: marker),
+                   manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: view.textContainer).contains(local) {
+                    openFile(file)
+                    return
+                }
+            }
+        }
         // Find the closest checkbox even when UIKit maps the tap to adjacent whitespace.
         let beginning = view.beginningOfDocument
         var nearest: (index: Int, distance: CGFloat)?
@@ -590,7 +617,8 @@ struct NoteEditor: UIViewRepresentable {
     func makeCoordinator() -> UIHostingController<NoteTools> { UIHostingController(rootView: tools) }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = PhoneNotes()
+        let view = PhoneNotes(usingTextLayoutManager: false)
+        view.isScrollEnabled = !readOnly
         view.isEditable = !readOnly
         view.backgroundColor = .clear
         view.tintColor = .label
@@ -618,6 +646,13 @@ struct NoteEditor: UIViewRepresentable {
         accessory.autoresizingMask = .flexibleWidth
         view.inputAccessoryView = accessory
         return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: UITextView, context: Context) -> CGSize? {
+        guard readOnly, let width = proposal.width, width > 40 else { return nil }
+        let inset = view.textContainerInset
+        session.resize(to: width - inset.left - inset.right - 2 * view.textContainer.lineFragmentPadding - 1)
+        return view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
     }
 
     func updateUIView(_ view: UITextView, context: Context) {

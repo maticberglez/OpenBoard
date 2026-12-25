@@ -551,12 +551,12 @@ final class MobileBoard: ObservableObject {
         }
     }
 
-    func filter<Value>(by key: WritableKeyPath<BoardOptions, Value?>, value: Value) {
-        var filtered = BoardOptions(list: options.list, sort: options.sort)
-        filtered[keyPath: key] = value
-        filtered.lane = lanes.first { lane in
-            tasks.contains { $0.laneId == lane.id && filtered.matches($0) }
-        }?.id
+    func filter<Value: Equatable>(by key: WritableKeyPath<BoardOptions, Value?>, value: Value) {
+        var filtered = options
+        filtered[keyPath: key] = filtered[keyPath: key] == value ? nil : value
+        if !tasks.contains(where: { $0.laneId == filtered.lane && filtered.matches($0) }) {
+            filtered.lane = tasks.first(where: filtered.matches)?.laneId ?? filtered.lane
+        }
         options = filtered
         showBoard()
     }

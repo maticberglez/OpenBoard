@@ -307,10 +307,65 @@ struct Header: View {
                 }
             }.font(.system(size: 14, weight: .medium)).menuIndicator(.hidden).padding(.horizontal, 12)
             if board.options.filtered {
-                Button("Clear filters · \(board.tasks.filter(board.options.matches).count) tasks") { board.resetFilters() }
-                    .font(.subheadline).padding(.top, 10)
+                ActiveFilters().padding(.top, 5)
             }
         }.padding(.bottom, 10)
+    }
+}
+
+private struct ActiveFilters: View {
+    @EnvironmentObject var board: MobileBoard
+
+    var body: some View {
+        let options = board.options
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                if let id = options.module {
+                    chip("Module", board.modules.first { $0.id == id }?.name ?? "Module", "shippingbox") {
+                        board.options.module = nil
+                    }
+                }
+                if let id = options.label {
+                    chip("Label", board.labels.first { $0.id == id }?.name ?? "Label", "tag") {
+                        board.options.label = nil
+                    }
+                }
+                if let kind = options.kind {
+                    let type = board.types.first { $0.kind == kind }
+                    chip("Type", type?.name ?? "Task type", type?.symbol ?? "checkmark.square") {
+                        board.options.kind = nil
+                    }
+                }
+                if let priority = options.priority {
+                    chip("Priority", priority.title, priority.symbol) { board.options.priority = nil }
+                }
+                if options.due != .any {
+                    chip("Due date", options.due.title, options.due.symbol) { board.options.due = .any }
+                }
+                if options.hideDone {
+                    chip("Status", "Hide completed", "eye.slash") { board.options.hideDone = false }
+                }
+                let count = board.tasks.filter(options.matches).count
+                Text(count == 1 ? "1 task" : "\(count) tasks")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }.padding(.horizontal, 12)
+        }.scrollIndicators(.hidden)
+    }
+
+    private func chip(_ category: String, _ name: String, _ icon: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 7) {
+                Image(systemName: icon)
+                Text(category).foregroundStyle(.secondary)
+                Text(name).lineLimit(1).frame(maxWidth: 154)
+                Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12).frame(minHeight: 34)
+            .phoneGlass(Capsule()).background(.background, in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Remove \(category) filter, \(name)")
     }
 }
 
