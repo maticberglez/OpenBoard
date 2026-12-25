@@ -509,12 +509,19 @@ struct Lanes: View {
 
 struct TaskFace: View {
     @EnvironmentObject var board: MobileBoard
-    @Environment(\.colorScheme) var scheme
     @AppStorage("showCardDetails") private var showDetails = true
     let item: TaskItem
     var lifted = false
 
     var body: some View {
+        if board.options.list && !lifted {
+            face.overlay(alignment: .top) { Divider() }
+        } else {
+            face.phoneGlass(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    private var face: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 8) {
                 if let type = board.types.first(where: { $0.kind == item.kind }) {
@@ -530,7 +537,7 @@ struct TaskFace: View {
             }
             if showDetails && (item.priority != .noPriority || !item.labelIds.isEmpty || item.moduleId != nil || item.dueDate != nil) {
                 FlowLayout(spacing: 8) {
-                    if item.priority != .noPriority { PhoneChip { PriorityIcon(priority: item.priority).scaleEffect(1.2) } }
+                    if item.priority != .noPriority { PhoneChip(priority: true) { PriorityIcon(priority: item.priority).scaleEffect(1.2) } }
                     ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
                     if let module = board.modules.first(where: { $0.id == item.moduleId }) {
                         PhoneChip { Image(systemName: "shippingbox"); Text(module.name) }.foregroundStyle(.secondary)
@@ -542,15 +549,6 @@ struct TaskFace: View {
                 }
             }
         }.padding(14).padding(.trailing, 38).contentShape(Rectangle())
-        .background {
-            if board.options.list && !lifted { Divider().frame(maxHeight: .infinity, alignment: .top) }
-            else {
-                let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                shape.fill(Color(white: scheme == .dark ? 0.215 : 1))
-                    .overlay(Color.clear.phoneGlass(shape, interactive: false).opacity(0.16))
-                    .overlay(shape.strokeBorder(.primary.opacity(0.055)))
-            }
-        }
     }
 }
 

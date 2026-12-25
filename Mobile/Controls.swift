@@ -25,12 +25,26 @@ struct PhonePress: ButtonStyle {
 
 struct PhoneChip<Content: View>: View {
     var detail = false
+    var priority = false
+    var labelColor: Color?
+    var editing = false
     @ViewBuilder let content: () -> Content
+
     var body: some View {
-        HStack(spacing: detail ? 7 : 5, content: content).lineLimit(1).frame(maxWidth: detail ? 238 : 182)
+        HStack(spacing: detail ? 7 : 5, content: content)
+            .lineLimit(1).frame(maxWidth: detail ? 238 : 182)
             .font(.system(size: detail ? 16 : 14, weight: .medium))
             .padding(.horizontal, detail ? 12 : 9).frame(minHeight: detail ? 36 : 28)
-            .overlay(Capsule().strokeBorder(.primary.opacity(0.16)))
+            .background {
+                if priority {
+                    let shape = RoundedRectangle(cornerRadius: detail ? 8 : 6, style: .continuous)
+                    shape.fill(.primary.opacity(0.06))
+                        .overlay(shape.strokeBorder(.primary.opacity(0.16)))
+                } else {
+                    Capsule().fill(labelColor?.opacity(0.19) ?? Color.primary.opacity(editing ? 0.045 : 0))
+                        .overlay(Capsule().strokeBorder(labelColor?.opacity(0.55) ?? Color.primary.opacity(0.16)))
+                }
+            }
     }
 }
 
@@ -118,20 +132,16 @@ struct LabelPill: View {
         let color = Palette.color(label.color)
         let active = selected != false
         let editing = selected != nil
-        HStack(spacing: 5) {
+        PhoneChip(detail: detail || editing, labelColor: active ? color : nil, editing: editing) {
             Circle()
                 .fill(active ? color : .clear)
                 .overlay(Circle().strokeBorder(active ? color : Color.secondary, lineWidth: 1.4))
                 .frame(width: editing ? 14 : (detail ? 10 : 8), height: editing ? 14 : (detail ? 10 : 8))
                 .accessibilityHidden(true)
-            Text(label.name).lineLimit(1).frame(maxWidth: editing ? 208 : 174, alignment: .leading)
+            Text(label.name)
         }
-        .font(.system(size: editing ? 17 : (detail ? 16 : 14), weight: .medium))
-        .padding(.horizontal, editing || detail ? 12 : 9).frame(minHeight: editing ? 38 : (detail ? 36 : 30))
-        .background(active ? color.opacity(0.19) : Color.primary.opacity(0.045), in: Capsule())
-        .overlay(Capsule().strokeBorder(active ? color.opacity(0.55) : Color.primary.opacity(0.16)))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
-        .frame(minWidth: 44, minHeight: editing ? 48 : 30).contentShape(Rectangle())
+        .frame(minWidth: editing ? 44 : nil, minHeight: editing ? 48 : nil).contentShape(Rectangle())
     }
 }
 

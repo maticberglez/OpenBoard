@@ -171,7 +171,7 @@ struct TaskEditor: View {
                         .accessibilityHint("Type")
                 }
                 if item.priority != .noPriority {
-                    PhoneChip(detail: true) { PriorityIcon(priority: item.priority); Text(item.priority.title) }
+                    PhoneChip(detail: true, priority: true) { PriorityIcon(priority: item.priority); Text(item.priority.title) }
                         .accessibilityHint("Priority")
                 }
                 if let due = item.dueDate {
@@ -185,15 +185,17 @@ struct TaskEditor: View {
                 }
                 ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0, detail: true) }
             }
+            if !item.notes.isEmpty {
+                TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
+                          session: session, readOnly: true)
+            } else {
+                Spacer(minLength: 0)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 timestamp("Created", item.createdAt)
                 if let updated = history.first?.at, updated > item.createdAt + 1000 { timestamp("Updated", updated) }
                 if let completed = item.completedAt { timestamp("Completed", completed) }
             }.font(.caption).foregroundStyle(.secondary)
-            if !item.notes.isEmpty {
-                TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
-                          session: session, readOnly: true)
-            }
         }.frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { history = board.read { try $0.taskHistory(taskId: item.id) } ?? [] }
     }
