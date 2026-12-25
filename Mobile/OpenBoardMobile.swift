@@ -357,10 +357,11 @@ private struct ActiveFilters: View {
             HStack(spacing: 7) {
                 Image(systemName: icon)
                 Text(category).foregroundStyle(.secondary)
-                Text(name).lineLimit(1).frame(maxWidth: 154)
+                Text(name)
                 Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary)
             }
             .font(.subheadline.weight(.medium))
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 12).frame(minHeight: 34)
             .phoneGlass(Capsule()).background(.background, in: Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())

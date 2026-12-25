@@ -70,9 +70,13 @@ struct TaskEditor: View {
                         .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }.padding(.horizontal, 12).padding(.bottom, 6)
-            ScrollView {
-                fields.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
-            }.id(showingHistory).id(reading).scrollDismissesKeyboard(.interactively)
+            GeometryReader { viewport in
+                ScrollView {
+                    fields.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
+                        .frame(minHeight: reading && !showingHistory ? viewport.size.height : nil,
+                               alignment: .topLeading)
+                }.id(showingHistory).id(reading).scrollDismissesKeyboard(.interactively)
+            }
         }
         #if os(iOS)
         .toolbar {
@@ -181,15 +185,15 @@ struct TaskEditor: View {
                 }
                 ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0, detail: true) }
             }
-            if !item.notes.isEmpty {
-                TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
-                          session: session, readOnly: true)
-            }
             VStack(alignment: .leading, spacing: 3) {
                 timestamp("Created", item.createdAt)
                 if let updated = history.first?.at, updated > item.createdAt + 1000 { timestamp("Updated", updated) }
                 if let completed = item.completedAt { timestamp("Completed", completed) }
             }.font(.caption).foregroundStyle(.secondary)
+            if !item.notes.isEmpty {
+                TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
+                          session: session, readOnly: true)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { history = board.read { try $0.taskHistory(taskId: item.id) } ?? [] }
     }

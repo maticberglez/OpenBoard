@@ -279,7 +279,7 @@ struct PanelView: View {
     private func managedRow(_ style: TaskKindStyle, selected: Bool = false) -> some View {
         HStack(spacing: 12) {
             KindIcon(style: style, size: 26).accessibilityHidden(true)
-            Text(style.title).font(.phoneBody.weight(.medium)).multilineTextAlignment(.leading)
+            Text(style.title).font(.phoneBody.weight(.medium)).lineLimit(1).minimumScaleFactor(0.9)
             Spacer(minLength: 0)
             Image(systemName: selected ? "checkmark" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
         }.padding(.horizontal, 14).frame(minHeight: 48).contentShape(Rectangle())

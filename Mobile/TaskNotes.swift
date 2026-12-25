@@ -41,7 +41,7 @@ struct TaskNotes: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: readOnly ? .infinity : nil, alignment: .topLeading)
             .frame(height: readOnly ? nil : (session.focused ? 208 : 164))
             .tile()
             if !readOnly && session.focused, let query = session.slash {

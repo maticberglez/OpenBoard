@@ -619,6 +619,7 @@ struct NoteEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = PhoneNotes(usingTextLayoutManager: false)
         view.isScrollEnabled = !readOnly
+        if readOnly { view.contentInsetAdjustmentBehavior = .never }
         view.isEditable = !readOnly
         view.backgroundColor = .clear
         view.tintColor = .label
@@ -652,7 +653,8 @@ struct NoteEditor: UIViewRepresentable {
         guard readOnly, let width = proposal.width, width > 40 else { return nil }
         let inset = view.textContainerInset
         session.resize(to: width - inset.left - inset.right - 2 * view.textContainer.lineFragmentPadding - 1)
-        return view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let size = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(size.height))
     }
 
     func updateUIView(_ view: UITextView, context: Context) {

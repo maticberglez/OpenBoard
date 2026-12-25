@@ -46,8 +46,12 @@ func snapshot(_ board: MobileBoard) {
             board.tab = .spaces
             try? await Task.sleep(for: .milliseconds(350))
             let initialSpace = board.project!
+            let initialLabels = board.labels
             for mode in ["filtered", "kanban", "list", "alternate", "task", "editing", "code", "blocks", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "space-settings", "new-space", "archive", "general", "move"] {
                 if mode == "filtered", let item = board.tasks.first(where: { !$0.labelIds.isEmpty }) {
+                    if let index = board.labels.firstIndex(where: { $0.id == item.labelIds[0] }) {
+                        board.labels[index].name = "QA group B"
+                    }
                     board.filter(by: \.label, value: item.labelIds[0])
                     board.filter(by: \.kind, value: item.kind)
                 }
@@ -134,6 +138,7 @@ func snapshot(_ board: MobileBoard) {
                     // Return to Spaces before setting up the independent Backlog drag check.
                     board.activate(.spaces)
                     board.resetFilters()
+                    board.labels = initialLabels
                     board.options.lane = board.lanes.first { $0.status == .backlog }?.id
                     try? await Task.sleep(for: .milliseconds(350))
                 }
