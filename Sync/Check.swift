@@ -95,6 +95,38 @@ struct Check {
         let cleanSnapshot = try ProjectStore.open(path: root + "/clean.sqlite").syncSnapshot()
         let latest = try store.syncSnapshot()
         precondition(cleanSnapshot == latest)
+        if await a.usage != nil {
+            // Exercise a real multipart encrypted snapshot and an older, dirty client.
+            let offline = try BoardSync(profile: profile, path: root + "/offline.sqlite", publisher: false)
+            try await expect(offline.step(downloadOnly: true), .received)
+            let local = try ProjectStore.open(path: root + "/offline.sqlite")
+            _ = try local.createProject(name: "Offline " + UUID().uuidString)
+            let content = Data((0..<2_000_000).map { _ in UInt8.random(in: 32...126) })
+            _ = try store.addTaskAttachment(taskId: item.id, name: "fixture.txt", mimeType: "text/plain", data: content)
+            try await expect(a.step(), .sent)
+            for i in 0..<128 {
+                var view = combined
+                view.spaces[project.id]?["labels"] = [String(i)]
+                try await expect(a.step(preferences: view), .sent)
+            }
+            try await expect(a.step(), .current)
+            try await expect(a.step(), .current)
+            let compacted = await a.usage
+            precondition(compacted?.changes == 0 && (compacted?.payload ?? 0) > 1024 * 1024)
+            let newPeer = try BoardSync(profile: profile, path: root + "/new.sqlite", publisher: false)
+            try await expect(newPeer.step(downloadOnly: true), .received)
+            let downloaded = try ProjectStore.open(path: root + "/new.sqlite").syncSnapshot()
+            let source = try store.syncSnapshot()
+            let newViews = await newPeer.views
+            precondition(downloaded == source && newViews?.spaces[project.id]?["labels"] == ["127"])
+            try await expect(offline.step(), .received)
+            try await expect(offline.step(), .sent)
+            try await expect(a.step(), .received)
+            let merged = try store.syncSnapshot()
+            let peerMerged = try local.syncSnapshot()
+            precondition(merged == peerMerged && merged != source)
+            print("Verified multipart compaction, attachment, new pairing and offline merge")
+        }
         print("View-only sync, clearing, concurrent choices and mixed revision replay passed")
         print("Delta replay, offline merge, explicit conflict choice, restart and backup recovery passed")
     }

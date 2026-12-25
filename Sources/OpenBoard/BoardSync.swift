@@ -75,6 +75,18 @@ actor BoardSync {
     private var busy = false
     private(set) var conflict: Conflict?
     private(set) var lastUpload = 0
+    nonisolated struct Usage: Equatable, Sendable {
+        let bytes: Int
+        let payload: Int
+        let changes: Int
+        let growth: Int
+        static let capacity = 1_000_000_000
+        var due: Bool { changes >= 128 || growth >= 16 * 1024 * 1024 }
+    }
+    private(set) var usage: Usage?
+    private var retryCleanup = Date.distantPast
+    private(set) var cleanupPending = false
+    private static let pageSize = 1024 * 1024
 
     enum Outcome: Equatable { case current, received, sent, conflict, retry }
 
@@ -150,10 +162,83 @@ actor BoardSync {
         return request
     }
 
-    private func exchange(_ request: URLRequest) async throws -> (Data, Int, String?) {
+    private func exchange(_ request: URLRequest) async throws -> (Data, Int, String?, Int?) {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, response.statusCode, response.value(forHTTPHeaderField: "ETag"))
+        func number(_ name: String) -> Int? { response.value(forHTTPHeaderField: "X-OB-" + name).flatMap(Int.init) }
+        if let bytes = number("Storage"), let payload = number("Bytes"),
+           let changes = number("Changes"), let growth = number("Growth") {
+            usage = Usage(bytes: bytes, payload: payload, changes: changes, growth: growth)
+        }
+        return (data, response.statusCode, response.value(forHTTPHeaderField: "ETag"), number("Pages"))
+    }
+
+    // A complete, independently authenticated root for new or long-offline clients.
+    // Keep the original local checkpoint as the common ancestor for the normal merge.
+    private func readRoot(first: Data, pages: Int, tag: String) async throws -> Checkpoint {
+        guard (1...1024).contains(pages) else { throw URLError(.badServerResponse) }
+        var data = first
+        for index in 1..<pages {
+            try Task.checkCancellation()
+            var get = request("GET")
+            get.setValue(tag, forHTTPHeaderField: "If-Match")
+            get.setValue(String(index), forHTTPHeaderField: "X-OB-Part")
+            let (page, code, version, count) = try await exchange(get)
+            guard code == 200, version == tag, count == pages else { throw URLError(.badServerResponse) }
+            data.append(page)
+        }
+        let bytes = try Self.open(data, profile, "root/" + tag)
+        let root = try JSONDecoder().decode(Checkpoint.self, from: bytes)
+        guard root.tag == tag else { throw URLError(.cannotDecodeContentData) }
+        return root
+    }
+
+    private func compact(_ current: Checkpoint, usage: Usage) async throws {
+        let plain = try JSONEncoder().encode(current)
+        let context = "root/" + current.tag
+        let sealed = try seal(plain, context)
+        guard sealed.count < usage.payload else { return }
+        guard try Self.open(sealed, profile, context) == plain else { throw URLError(.cannotDecodeContentData) }
+        let count = (sealed.count + Self.pageSize - 1) / Self.pageSize
+        let upload = UUID().uuidString
+        func operation(_ method: String) -> URLRequest {
+            var req = request(method)
+            req.setValue(current.tag, forHTTPHeaderField: "If-Match")
+            req.setValue(upload, forHTTPHeaderField: "X-OB-Upload")
+            req.setValue(String(count), forHTTPHeaderField: "X-OB-Pages")
+            return req
+        }
+        for index in 0..<count {
+            try Task.checkCancellation()
+            let offset = index * Self.pageSize
+            let page = sealed.subdata(in: offset..<min(sealed.count, offset + Self.pageSize))
+            var stage = operation("PATCH")
+            stage.setValue(String(index), forHTTPHeaderField: "X-OB-Part")
+            stage.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            stage.httpBody = page
+            let (stored, code, _, _) = try await exchange(stage)
+            guard code == 200, stored == page else { throw URLError(.cannotWriteToFile) }
+        }
+        try Task.checkCancellation()
+        try backup(current.snapshot)
+        let (_, code, tag, _) = try await exchange(operation("POST"))
+        guard code == 204, tag == current.tag else { throw URLError(.cannotWriteToFile) }
+        self.usage = nil // The next poll measures database pages after reclamation.
+    }
+
+    private func maintain() async {
+        guard let usage, let checkpoint else { return }
+        guard usage.due else { cleanupPending = false; return }
+        guard Date() >= retryCleanup else { return }
+        retryCleanup = Date().addingTimeInterval(3600)
+        do {
+            try await compact(checkpoint, usage: usage)
+            cleanupPending = false
+        } catch {
+            // Maintenance must never block edits or turn a successful sync into a conflict.
+            cleanupPending = true
+            retryCleanup = Date().addingTimeInterval(300)
+        }
     }
 
     // A view-only revision never passes through the task importer or rotates task backups.
@@ -175,10 +260,15 @@ actor BoardSync {
             try Task.checkCancellation()
             var poll = request("GET")
             poll.setValue(remote?.tag, forHTTPHeaderField: "If-None-Match")
-            let (body, status, tag) = try await exchange(poll)
+            poll.setValue("1", forHTTPHeaderField: "X-OB-Recover")
+            let (body, status, tag, pages) = try await exchange(poll)
             if status == 204 && remote == nil && publisher { break }
             if status == 304, let tag, tag == remote?.tag { break }
             guard status == 200, let tag, tag != remote?.tag else { throw URLError(.badServerResponse) }
+            if let pages {
+                remote = try await readRoot(first: body, pages: pages, tag: tag)
+                continue
+            }
             let bytes = try Self.open(body, profile, remote?.tag ?? "initial")
             if let parent = remote, bytes.starts(with: Self.viewHeader) {
                 let views = try JSONDecoder().decode(BoardViews.self, from: bytes.dropFirst(Self.viewHeader.count))
@@ -225,7 +315,10 @@ actor BoardSync {
         }
         let viewsOnly = local == checkpoint?.snapshot
         let nextViews = viewsOnly ? preferences ?? views : views
-        if viewsOnly && views == nextViews { return .current }
+        if viewsOnly && views == nextViews {
+            if !downloadOnly { await maintain() }
+            return .current
+        }
         guard !downloadOnly else { throw URLError(.cannotWriteToFile) }
         let payload: Data
         if viewsOnly, let nextViews {
@@ -241,7 +334,7 @@ actor BoardSync {
         else { put.setValue("*", forHTTPHeaderField: "If-None-Match") }
         put.httpBody = bytes
         put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (_, code, updated) = try await exchange(put)
+        let (_, code, updated, _) = try await exchange(put)
         if code == 412 { return .retry }
         guard code == 200, let updated else { throw URLError(.badServerResponse) }
         lastUpload = bytes.count
@@ -460,6 +553,8 @@ final class SyncStatus: ObservableObject {
     @Published var running = false
     @Published var paused = false
     @Published var upload = 0
+    @Published var usage: BoardSync.Usage?
+    @Published var cleanupPending = false
     @Published var warning: String?
     private var engine: BoardSync?
     private var preferences: ViewPreferences?
@@ -520,6 +615,9 @@ final class SyncStatus: ObservableObject {
                 if outcome == .received { reload() }
             }
             conflict = await engine.conflict
+            let measured = await engine.usage
+            if measured != usage { usage = measured }
+            cleanupPending = await engine.cleanupPending
             let bytes = await engine.lastUpload
             if outcome != .current || last == nil || upload != bytes {
                 backups = try await engine.backups()
@@ -616,6 +714,27 @@ struct SyncSettings: View {
                 if let last = status.last { Text("Last checked \(last.formatted(date: .omitted, time: .standard))") }
                 if status.upload > 0 { Text("Last upload \(ByteCountFormatter.string(fromByteCount: Int64(status.upload), countStyle: .file))") }
             }.font(.caption).foregroundStyle(.secondary)
+            if let usage = status.usage {
+                let fraction = Double(usage.bytes) / Double(BoardSync.Usage.capacity)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("Cloud storage", systemImage: "externaldrive.icloud")
+                        Spacer()
+                        Text(fraction, format: .percent.precision(.fractionLength(1))).monospacedDigit()
+                    }.font(.subheadline.weight(.medium))
+                    ProgressView(value: min(1, fraction))
+                        .tint(fraction >= 0.8 ? Color.orange : Color.accentColor)
+                        .accessibilityLabel("Cloud storage used")
+                    Text("\(ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .decimal)) of 1 GB · Free plan")
+                    if status.cleanupPending {
+                        Text("History cleanup paused. OpenBoard will retry automatically.")
+                    } else if fraction >= 0.8 {
+                        Text("Storage is nearly full. Large attachments may stop syncing.")
+                    } else {
+                        Text("Older sync changes are combined automatically. Task history is kept.")
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
             #if !MOBILE
             if !SyncProfile.dedicated, let profile = SyncProfile.preview {
                 PairPhone(profile: profile)

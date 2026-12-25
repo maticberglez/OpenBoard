@@ -39,3 +39,59 @@ it("replays missing revisions in sequence and refuses stale writers", async () =
 	expect((await get(next.headers.get("ETag")!)).status).toBe(304);
 	expect((await get('"unknown"')).status).toBe(409);
 });
+
+it("keeps the active chain through interrupted, incomplete and stale snapshot uploads", async () => {
+	const stub = exports.Board.getByName("compact");
+	const url = "https://example.com/v2/board";
+	const send = (method: string, headers: Record<string, string>, body?: Uint8Array<ArrayBuffer>) =>
+		stub.fetch(url, { method, headers, body });
+	const add = async (parent?: string) =>
+		(
+			await send(
+				"PUT",
+				parent ? { "If-Match": parent } : { "If-None-Match": "*" },
+				new Uint8Array(900_000),
+			)
+		).headers.get("ETag")!;
+	const a = await add();
+	const b = await add(a);
+	const old = start(b);
+	const first = new Uint8Array(1024 * 1024).fill(13);
+	const last = new Uint8Array(234).fill(57);
+	const stage = (headers: Record<string, string>, part: number, bytes: Uint8Array<ArrayBuffer>) =>
+		send("PATCH", { ...headers, "X-OB-Part": String(part) }, bytes);
+	expect((await stage(old, 0, first)).status).toBe(200);
+	expect((await send("POST", old)).status).toBe(409);
+	expect((await stub.fetch(url)).headers.get("ETag")).toBe(a);
+	const c = await add(b);
+	expect((await stage(old, 1, last)).status).toBe(412);
+	expect((await send("POST", old)).status).toBe(412);
+	const active = start(c);
+	expect((await stage(active, 0, first)).status).toBe(200);
+	expect(new Uint8Array(await (await stage(active, 1, last)).arrayBuffer())[0]).toBe(57);
+	expect((await send("POST", active)).status).toBe(204);
+	const poll = await send("GET", { "If-None-Match": c });
+	expect(poll.status).toBe(304);
+	expect(Number(poll.headers.get("X-OB-Storage"))).toBeGreaterThan(0);
+	expect(poll.headers.get("X-OB-Changes")).toBe("0");
+	expect(Number(poll.headers.get("X-OB-Bytes"))).toBe(first.length + last.length);
+	const stale = await send("GET", { "If-None-Match": a, "X-OB-Recover": "1" });
+	expect(stale.headers.get("ETag")).toBe(c);
+	expect(new Uint8Array(await stale.arrayBuffer())[0]).toBe(13);
+	expect((await send("GET", { "If-Match": a, "X-OB-Part": "1" })).status).toBe(412);
+	expect(
+		new Uint8Array(await (await send("GET", { "If-Match": c, "X-OB-Part": "1" })).arrayBuffer())[0],
+	).toBe(57);
+	const d = await add(c);
+	expect((await send("GET", { "If-None-Match": c })).headers.get("ETag")).toBe(d);
+	const again = { ...start(d), "X-OB-Pages": "1" };
+	expect((await stage(again, 0, last)).status).toBe(200);
+	expect((await send("POST", again)).status).toBe(204);
+	expect((await stub.fetch(url)).headers.get("ETag")).toBe(d);
+});
+
+const start = (tag: string) => ({
+	"If-Match": tag,
+	"X-OB-Upload": crypto.randomUUID(),
+	"X-OB-Pages": "2",
+});
