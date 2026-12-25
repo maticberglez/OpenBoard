@@ -32,7 +32,11 @@ struct Phone: View {
                                   if case .general = board.panel { return true }
                                   return board.panel == nil && board.moving == nil
                               },
-                              received: board.reloadPreview)
+                              received: {
+                                  withTransaction(\.incomingTasks, board.project != nil && board.moving == nil) {
+                                      board.reloadPreview()
+                                  }
+                              })
                 }
             }
             .tint(.primary)
@@ -534,6 +538,7 @@ struct Lanes: View {
                 .scrollIndicators(.hidden, axes: .horizontal)
             }
         }
+        .modifier(SyncedTaskMotion())
         .onPreferenceChange(CardFrames.self) {
             board.cardFrames = $0
             board.updateHover()
@@ -593,6 +598,7 @@ struct Lanes: View {
         ForEach(board.cards(lane), id: \.id) { item in
             MobileCard(item: item)
                 .zIndex(board.moving?.id == item.id ? 1 : 0)
+                .transition(board.moving == nil ? SyncedTaskMotion.transition : .identity)
                 .dropDestination(for: String.self) { ids, _ in
                     guard let id = ids.first else { return false }
                     return board.move(id, to: lane, before: item.id)

@@ -212,6 +212,58 @@ actor BoardSync {
 import SwiftUI
 import Security
 
+// Mark only incoming reloads. The board consumes the mark locally so
+// toolbars, navigation and editing controls never inherit a sync animation.
+private struct IncomingTasks: TransactionKey {
+    static let defaultValue = false
+}
+
+extension Transaction {
+    var incomingTasks: Bool {
+        get { self[IncomingTasks.self] }
+        set { self[IncomingTasks.self] = newValue }
+    }
+}
+
+struct SyncedTaskMotion: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // Keep the moving card inside the gap made by the neighbouring rows.
+    private struct Reveal: Shape {
+        var fraction: CGFloat
+        var animatableData: CGFloat {
+            get { fraction }
+            set { fraction = newValue }
+        }
+        func path(in rect: CGRect) -> Path {
+            var visible = rect
+            visible.size.height *= min(1, max(0, fraction))
+            return Path(visible)
+        }
+    }
+
+    private struct Crop: ViewModifier {
+        let fraction: CGFloat
+        func body(content: Content) -> some View {
+            content.clipShape(Reveal(fraction: fraction))
+        }
+    }
+
+    static var transition: AnyTransition {
+        let reveal = AnyTransition.modifier(active: Crop(fraction: 0), identity: Crop(fraction: 1))
+        return .asymmetric(insertion: .scale(scale: 0.94, anchor: .top),
+                           removal: .scale(scale: 0.96, anchor: .top))
+            .combined(with: .opacity).combined(with: reveal)
+    }
+
+    func body(content: Content) -> some View {
+        content.transaction { transaction in
+            guard transaction.incomingTasks else { return }
+            transaction.animation = reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12)
+        }
+    }
+}
+
 extension SyncProfile {
     #if os(macOS)
     static var dedicated: Bool { Bundle.main.bundleIdentifier == "org.openboard.syncpreview" }
@@ -433,7 +485,7 @@ struct SyncSettings: View {
             Text("Up to 10 encrypted backups on this device. Your original boards are separate.")
                 .font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
-        #if os(iOS)
+        #if MOBILE
         .buttonStyle(.bordered)
         #else
         .glassButton()

@@ -19,6 +19,7 @@ struct ListLayoutView: View {
                             section(lane, tasks: visibleTasks(in: lane))
                         }
                     }
+                    .modifier(SyncedTaskMotion())
                     .padding(16)
                     .frame(minHeight: model.archiveRequest == nil ? scrollGeometry?.containerSize.height ?? 0 : 0,
                            alignment: .top)
@@ -155,7 +156,7 @@ struct ListLayoutView: View {
         .transaction { transaction in
             if model.settlingTaskID == task.id { transaction.animation = nil }
         }
-        .transition(.identity)
+        .transition(SyncProfile.dedicated && dragging == nil ? SyncedTaskMotion.transition : .identity)
     }
 
     private func scrollVertically(by step: CGFloat) {

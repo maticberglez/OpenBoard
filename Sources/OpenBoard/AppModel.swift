@@ -267,13 +267,19 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self else { return }
-                guard let version = try? self.store.dataVersion(), version != self.seenDataVersion else { continue }
-                guard self.dragging == nil, self.renamingTaskID == nil, self.projectDraft == nil else { continue }
-                self.seenDataVersion = version
-                self.reload()
-                if self.showsTrash { self.trashRevision += 1 }
+                self.reloadOutsideChanges()
             }
         }
+    }
+
+    // The sync callback and the database watcher can observe the same commit.
+    // Whichever reaches it first owns the single refresh.
+    func reloadOutsideChanges() {
+        guard let version = try? store.dataVersion(), version != seenDataVersion else { return }
+        guard dragging == nil, renamingTaskID == nil, projectDraft == nil else { return }
+        seenDataVersion = version
+        withTransaction(\.incomingTasks, SyncProfile.dedicated) { reload() }
+        if showsTrash { trashRevision += 1 }
     }
 
     private func watchTrashExpiration() {

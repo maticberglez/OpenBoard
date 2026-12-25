@@ -30,7 +30,7 @@ extension View {
                     SyncBadge(profile: profile, path: model.storePath, publisher: true,
                               ready: { model.dragging == nil && model.taskDraft == nil &&
                                        model.renamingTaskID == nil && model.projectDraft == nil },
-                              received: { model.reload() })
+                              received: model.reloadOutsideChanges)
                 }
             }
             .task { await StressRunner.runIfRequested(model: model) }
