@@ -38,7 +38,7 @@ struct PhoneChip<Content: View>: View {
             .background {
                 if priority {
                     let shape = RoundedRectangle(cornerRadius: detail ? 8 : 6, style: .continuous)
-                    shape.fill(.primary.opacity(0.06))
+                    shape.fill(.primary.opacity(detail ? 0 : 0.06))
                         .overlay(shape.strokeBorder(.primary.opacity(0.16)))
                 } else {
                     Capsule().fill(labelColor?.opacity(0.19) ?? Color.primary.opacity(editing ? 0.045 : 0))
