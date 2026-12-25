@@ -100,7 +100,9 @@ struct Phone: View {
                 LaneChooser(item: moving).frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 if board.nearLanes {
-                    DragPreview(item: moving, drag: board.drag, top: board.dropBounds.minY)
+                    DragPreview(item: moving, drag: board.drag, top: board.dropBounds.minY,
+                                destination: board.lanes.first { $0.id == board.targetLane && $0.id != moving.laneId }?.name)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
             }
@@ -111,9 +113,9 @@ struct Phone: View {
             }
             #endif
         }
-        .coordinateSpace(name: "phone")
         .animation(.smooth(duration: 0.18), value: board.presentingTargets)
         #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in board.refreshReminders() }
         .sensoryFeedback(.impact(weight: .light), trigger: board.moving?.id)
         .sensoryFeedback(.selection, trigger: board.targetLane) { _, lane in lane != nil }
         .sensoryFeedback(.selection, trigger: board.drop) { _, drop in drop != nil }
@@ -454,13 +456,15 @@ struct MobileCard: View {
         .overlay {
             if board.moving?.id == item.id && !board.choosingLane && !board.nearLanes {
                 LiftedTask(item: item, drag: board.drag)
+                    .transition(.scale(scale: 0.35).combined(with: .opacity))
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: board.nearLanes)
         .offset(y: shift)
         .animation(reduceMotion || board.moving == nil ? nil : Board.motion, value: shift)
         .background {
             GeometryReader { proxy in
-                Color.clear.preference(key: CardFrames.self, value: [item.id: proxy.frame(in: .named("phone"))])
+                Color.clear.preference(key: CardFrames.self, value: [item.id: proxy.frame(in: .global)])
             }
         }
         #if os(macOS)

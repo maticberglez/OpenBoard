@@ -14,7 +14,6 @@ struct TaskNotes: View {
     @ViewState private var linking = false
     @ViewState private var url = "https://"
     #if os(iOS)
-    @ViewState private var sourcePicker = false
     @ViewState private var photos = false
     @ViewState private var photo: PhotosPickerItem?
     #endif
@@ -44,8 +43,8 @@ struct TaskNotes: View {
             if session.focused, let query = session.slash {
                 ScrollView(.horizontal) {
                     HStack {
-                        ForEach(MarkdownBlockCommand.matching(query)) { command in
-                            Button { block(command) } label: {
+                        ForEach(MarkdownBlockCommand.matching(query).filter { $0.id != "image" }) { command in
+                            Button { session.block(command) } label: {
                                 Label(command.title, systemImage: command.symbol).actionPill()
                             }
                         }
@@ -82,10 +81,6 @@ struct TaskNotes: View {
             }
         }
         #if os(iOS)
-        .confirmationDialog("Attach file", isPresented: $sourcePicker) {
-            Button("Photo Library") { photos = true }
-            Button("Choose File") { importing = true }
-        }
         .photosPicker(isPresented: $photos, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
@@ -122,25 +117,18 @@ struct TaskNotes: View {
         session.attach(file)
     }
 
-    private func chooseFile() {
-        session.rememberInsertion()
-        #if os(iOS)
-        sourcePicker = true
-        #else
-        importing = true
-        #endif
-    }
-
-    private func block(_ command: MarkdownBlockCommand) {
-        if command.id == "image" { chooseFile() }
-        else { session.block(command) }
-    }
-
     private var tools: NoteTools {
-        NoteTools(session: session, block: block, link: {
+        NoteTools(session: session, block: session.block, link: {
             url = "https://"
             linking = true
-        }, attach: chooseFile)
+        }, attach: {
+            session.rememberInsertion()
+            importing = true
+        }, photo: {
+            #if os(iOS)
+            session.rememberInsertion()
+            photos = true
+            #endif
+        })
     }
-
 }

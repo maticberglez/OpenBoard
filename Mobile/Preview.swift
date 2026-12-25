@@ -117,7 +117,9 @@ func snapshot(_ board: MobileBoard) {
                         preconditionFailure("Missing visible frames: \(board.cardFrames.count) recorded, \(dark)")
                     }
                     let start = CGPoint(x: source.midX, y: source.midY)
-                    let end = CGPoint(x: start.x, y: start.y + target.midY - source.midY + 5)
+                    // Cross the next row without entering the lane picker on short screens.
+                    let end = CGPoint(x: start.x, y: start.y + target.midY - source.midY + 5
+                                      - (mode == "kanban" ? source.height * 0.25 : 0))
                     if mode == "kanban" {
                         let crossing = start.y + target.midY - source.maxY
                         @MainActor func drag(to y: CGFloat) {
@@ -134,7 +136,8 @@ func snapshot(_ board: MobileBoard) {
                         board.cancelMove()
                     }
                     @MainActor func mouse(_ kind: NSEvent.EventType, at point: CGPoint) {
-                        let location = CGPoint(x: point.x, y: window.contentLayoutRect.maxY - point.y)
+                        // Global coordinates include the window title bar.
+                        let location = CGPoint(x: point.x, y: window.frame.height - point.y)
                         let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
@@ -153,7 +156,8 @@ func snapshot(_ board: MobileBoard) {
                        let frame = board.targets[todo.id] {
                         mouse(.leftMouseDragged, at: CGPoint(x: frame.midX, y: frame.midY))
                         try? await Task.sleep(for: .milliseconds(350))
-                        precondition(board.targetLane == todo.id && board.nearLanes)
+                        precondition(board.targetLane == todo.id && board.nearLanes,
+                                     "Expected \(todo.id) at \(frame), got \(String(describing: board.targetLane)) point \(String(describing: board.drag.point)) bounds \(board.dropBounds) targets \(board.targets)")
                         try capture("hover")
                         mouse(.leftMouseDragged, at: end)
                         try? await Task.sleep(for: .milliseconds(350))
@@ -177,7 +181,16 @@ func snapshot(_ board: MobileBoard) {
                     let rect = board.targets[lane.id]!
                     precondition(board.target(at: CGPoint(x: rect.midX, y: rect.midY))?.id == lane.id)
                     precondition(board.target(at: .zero) == nil)
-                    board.cancelMove()
+                    let item = board.moving!
+                    let origin = board.lanes.first { $0.id == item.laneId }!
+                    board.choosingLane = false
+                    let point = CGPoint(x: rect.midX, y: rect.midY)
+                    board.track(item, from: .zero, to: point)
+                    precondition(board.targetLane == lane.id)
+                    board.release(at: point, reduceMotion: false)
+                    precondition(board.cards(lane).contains { $0.id == item.id })
+                    precondition(board.move(item.id, to: origin))
+                    board.options.lane = origin.id
                 }
             }
         }
@@ -408,7 +421,10 @@ private func checkRichEditor() {
     let rule = RichNote.render("---")
     precondition(rule.length == 1 && rule.attribute(.attachment, at: 0, effectiveRange: nil) != nil)
     precondition(!RichNote.render("```\nhello\n```").string.contains("❯"))
-    let alert = MobileBoard.reminderDate(due: "2027-01-01", minutes: 540, early: true)!
+    precondition(DueReminderTiming.allCases.compactMap(\.daysBefore) == [0, 1, 2, 7])
+    let alert = MobileBoard.reminderComponents(due: "2027-01-01", daysBefore: 1, calendar: .current)!.date!
+    let overdue = MobileBoard.reminderComponents(due: "2028-02-28", daysBefore: -1, calendar: .current)!.date!
+    precondition(Day.string(from: overdue) == "2028-02-29")
     precondition(Day.string(from: alert) == "2026-12-31" && Calendar.current.component(.hour, from: alert) == 9)
     print("Live formatting, native typing, checklist and attachment checks passed")
 }

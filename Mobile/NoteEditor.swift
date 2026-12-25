@@ -402,7 +402,19 @@ final class NoteSession: NSObject, ObservableObject {
         let caret = selection
         let line = (storage.string as NSString).lineRange(for: NSRange(location: index, length: 0))
         let raw = RichNote.encode(storage.attributedSubstring(from: line))
-        replace(line, with: render(toggled + raw.dropFirst(source.count)))
+        let updated = render(toggled + raw.dropFirst(source.count))
+        #if os(iOS)
+        if let view, !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(with: view, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                self.replace(line, with: updated)
+                view.layoutIfNeeded()
+            }
+        } else {
+            replace(line, with: updated)
+        }
+        #else
+        replace(line, with: updated)
+        #endif
         select(caret)
         updateTyping()
         return true
@@ -519,6 +531,25 @@ extension NoteSession: UITextViewDelegate, UIGestureRecognizerDelegate {
     @objc func tapped(_ gesture: UITapGestureRecognizer) {
         guard let view else { return }
         let point = gesture.location(in: view)
+        // Find the closest checkbox even when UIKit maps the tap to adjacent whitespace.
+        let beginning = view.beginningOfDocument
+        var nearest: (index: Int, distance: CGFloat)?
+        for dy: CGFloat in [0, -20, 20] {
+            guard let caret = view.closestPosition(to: CGPoint(x: point.x, y: point.y + dy)) else { continue }
+            let index = view.offset(from: beginning, to: caret)
+            let start = (view.textStorage.string as NSString).lineRange(for: NSRange(location: index, length: 0)).location
+            guard start < view.textStorage.length,
+                  view.textStorage.attribute(RichNote.listIndent, at: start, effectiveRange: nil) != nil,
+                  view.textStorage.attribute(.attachment, at: start, effectiveRange: nil) != nil,
+                  let a = view.position(from: beginning, offset: start),
+                  let b = view.position(from: a, offset: 1), let range = view.textRange(from: a, to: b) else { continue }
+            let rect = view.firstRect(for: range)
+            let dx = abs(point.x - rect.midX), distance = abs(point.y - rect.midY)
+            if dx <= 22, distance <= 22, distance < (nearest?.distance ?? .infinity) {
+                nearest = (start, distance)
+            }
+        }
+        if let nearest, check(at: nearest.index) { return }
         if let range = view.characterRange(at: point), view.firstRect(for: range).insetBy(dx: -4, dy: -5).contains(point),
            activate(at: view.offset(from: view.beginningOfDocument, to: range.start)) { return }
         if !view.isFirstResponder {

@@ -7,10 +7,34 @@ private final class ReminderPresentation: NSObject, UNUserNotificationCenterDele
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        [.banner, .list, .sound]
     }
 }
 #endif
+
+enum DueReminderTiming: String, CaseIterable {
+    case off, dueDate, oneDay, twoDays, oneWeek
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .dueDate: "On the due date"
+        case .oneDay: "1 day before"
+        case .twoDays: "2 days before"
+        case .oneWeek: "1 week before"
+        }
+    }
+
+    var daysBefore: Int? {
+        switch self {
+        case .off: nil
+        case .dueDate: 0
+        case .oneDay: 1
+        case .twoDays: 2
+        case .oneWeek: 7
+        }
+    }
+}
 
 struct BoardOptions: Equatable {
     var list = false
@@ -85,6 +109,11 @@ final class MobileBoard: ObservableObject {
                 }.map(\.id))
             }
         }
+        updateHover()
+    }
+
+    func updateHover() {
+        guard presentingTargets, let point = drag.point else { return }
         let near = !dropBounds.isEmpty && point.y >= dropBounds.minY - 38
         if near != nearLanes { nearLanes = near }
         let lane = target(at: point)?.id
@@ -185,7 +214,7 @@ final class MobileBoard: ObservableObject {
 
     func target(at point: CGPoint) -> Lane? {
         guard presentingTargets, dropBounds.contains(point) else { return nil }
-        return lanes.first { targets[$0.id]?.contains(point) == true }
+        return lanes.first { targets[$0.id]?.insetBy(dx: -2.5, dy: -3).contains(point) == true }
     }
 
     func cancelMove() {
@@ -285,6 +314,10 @@ final class MobileBoard: ObservableObject {
     }
 
     func load() {
+        if defaults.object(forKey: "firstDueReminder") == nil, defaults.bool(forKey: "dueAlerts") {
+            let timing: DueReminderTiming = defaults.bool(forKey: "dueEarly") ? .oneDay : .dueDate
+            defaults.set(timing.rawValue, forKey: "firstDueReminder")
+        }
         do {
             #if os(macOS)
             let directory = ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1"
@@ -351,35 +384,62 @@ final class MobileBoard: ObservableObject {
     func refreshReminders(request: Bool = false) {
         #if os(iOS)
         reminderUpdate?.cancel()
-        let enabled = defaults.bool(forKey: "dueAlerts")
+        let offsets = Set(["firstDueReminder", "secondDueReminder"].compactMap {
+            DueReminderTiming(rawValue: defaults.string(forKey: $0) ?? "")?.daysBefore
+        })
+        let daily = defaults.bool(forKey: "dailyOverdueReminders")
+        let badge = defaults.bool(forKey: "overdueBadge")
+        let alertsEnabled = daily || !offsets.isEmpty
         reminderUpdate = Task {
+            guard let database else { return }
             let center = UNUserNotificationCenter.current()
             center.delegate = ReminderPresentation.shared
             do {
-                if enabled && request { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
+                if request && (alertsEnabled || badge) {
+                    _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                }
                 let settings = await center.notificationSettings()
-                guard !Task.isCancelled else { return }
-                notificationsDenied = enabled && settings.authorizationStatus == .denied
-                let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("due.") }
-                guard !Task.isCancelled else { return }
-                center.removePendingNotificationRequests(withIdentifiers: pending)
-                guard enabled, !notificationsDenied, settings.authorizationStatus != .notDetermined, let database else { return }
-                let time = defaults.object(forKey: "dueTime") as? Int ?? 540
-                let early = defaults.bool(forKey: "dueEarly")
+                try Task.checkCancellation()
+                notificationsDenied = (alertsEnabled && settings.alertSetting == .disabled)
+                    || (badge && settings.badgeSetting == .disabled)
                 var alerts: [(Date, UNNotificationRequest)] = []
-                for space in projects {
-                    for item in try database.tasks(projectId: space.id) where item.status != .done {
-                        guard let fire = Self.reminderDate(due: item.dueDate, minutes: time, early: early), fire > Date() else { continue }
-                        let content = UNMutableNotificationContent()
-                        content.title = space.name + (early ? " · Due tomorrow" : " · Due today")
-                        content.body = item.title
-                        content.sound = .default
-                        let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-                        let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-                        alerts.append((fire, UNNotificationRequest(identifier: "due." + item.id, content: content, trigger: trigger)))
+                var count = 0
+                let now = Date()
+                let calendar = Calendar(identifier: .gregorian)
+                for space in projects where alertsEnabled || badge {
+                    for item in try database.tasks(projectId: space.id) where item.status != .done && item.archivedAt == nil {
+                        let overdue = DueFilter.overdue.matches(item)
+                        if overdue { count += 1 }
+                        guard alertsEnabled, settings.alertSetting == .enabled, let due = item.dueDate else { continue }
+                        // A future overdue date starts with a single alert, then becomes daily on refresh.
+                        for offset in daily ? offsets.union([-1]) : offsets {
+                            let repeating = offset == -1 && overdue
+                            let parts = repeating ? DateComponents(hour: 9, minute: 0)
+                                : Self.reminderComponents(due: due, daysBefore: offset, calendar: calendar)
+                            guard let parts else { continue }
+                            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: repeating)
+                            guard let fire = trigger.nextTriggerDate(), fire > now else { continue }
+                            let content = UNMutableNotificationContent()
+                            content.title = item.title
+                            content.subtitle = space.name
+                            content.body = switch offset {
+                            case -1: "Overdue"
+                            case 0: "Due today"
+                            case 1: "Due tomorrow"
+                            default: "Due in \(offset) days"
+                            }
+                            content.sound = .default
+                            alerts.append((fire, UNNotificationRequest(identifier: "due.\(item.id).\(offset)", content: content, trigger: trigger)))
+                        }
                     }
                 }
-                for (_, alert) in alerts.sorted(by: { $0.0 < $1.0 }).prefix(60) {
+                let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix("due.") }
+                try Task.checkCancellation()
+                let desired = alerts.sorted { $0.0 < $1.0 }.prefix(60).map(\.1)
+                let ids = Set(desired.map(\.identifier))
+                center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { !ids.contains($0) })
+                if settings.badgeSetting == .enabled { try await center.setBadgeCount(badge ? count : 0) }
+                for alert in desired {
                     try Task.checkCancellation()
                     try await center.add(alert)
                 }
@@ -390,11 +450,14 @@ final class MobileBoard: ObservableObject {
         #endif
     }
 
-    static func reminderDate(due: String?, minutes: Int, early: Bool) -> Date? {
-        let calendar = Calendar.current
+    static func reminderComponents(due: String, daysBefore: Int, calendar: Calendar) -> DateComponents? {
         guard let day = Day.date(from: due),
-              let date = calendar.date(byAdding: .day, value: early ? -1 : 0, to: day) else { return nil }
-        return calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date)
+              let date = calendar.date(byAdding: .day, value: -daysBefore, to: day) else { return nil }
+        var parts = calendar.dateComponents([.year, .month, .day], from: date)
+        parts.calendar = calendar
+        parts.hour = 9
+        parts.minute = 0
+        return parts
     }
 
     func newTask(_ lane: Lane? = nil) {

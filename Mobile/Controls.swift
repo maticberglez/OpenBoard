@@ -139,8 +139,8 @@ struct LaneChooser: View {
     let item: TaskItem
 
     var body: some View {
-        let dragging = board.drag.point != nil
-        let columns = dragging ? min(5, max(1, board.lanes.count)) : 2
+        let dragging = !board.choosingLane
+        let columns = min(5, max(1, board.lanes.count))
         let rows = (board.lanes.count + columns - 1) / columns
         VStack(spacing: 10) {
             if !dragging {
@@ -158,33 +158,33 @@ struct LaneChooser: View {
                         let current = lane.id == item.laneId
                         let hovered = board.targetLane == lane.id && !current
                         Button { board.finishMove(to: lane) } label: {
-                            let layout = dragging ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
-                            layout {
+                            VStack(spacing: 4) {
                                 StatusIcon(status: lane.status)
-                                Text(lane.name).font(.system(size: dragging ? 12 : 16, weight: .medium))
-                                    .lineLimit(2).minimumScaleFactor(0.8)
-                                if !dragging {
-                                    Spacer(minLength: 0)
-                                    if current { Image(systemName: "checkmark") }
-                                }
+                                Text(lane.name).font(.system(size: columns > 4 ? 12 : 13, weight: hovered ? .bold : .medium))
+                                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.78)
                             }
-                            .padding(.horizontal, dragging ? 2 : 10).frame(maxWidth: .infinity, minHeight: dragging ? 62 : 54)
+                            .padding(.horizontal, 2).frame(maxWidth: .infinity).frame(height: 62)
+                            .contentShape(Rectangle())
                             .background(hovered ? Color.primary.opacity(0.25) : .primary.opacity(0.06),
                                         in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hovered ? Color.primary : .clear, lineWidth: 2))
                         }
                         .animation(.snappy(duration: 0.2), value: hovered)
                         .disabled(current)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("phone")) } action: {
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                             board.targets[lane.id] = $0
+                            board.updateHover()
                         }
                     }
                 }
             }
-            .frame(height: min(300, CGFloat(rows) * (dragging ? 68 : 60) - 6))
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("phone")) } action: { board.dropBounds = $0 }
+            .frame(height: min(300, CGFloat(rows) * 68 - 6))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                board.dropBounds = $0
+                board.updateHover()
+            }
         }
-        .padding(dragging ? 8 : 16).boardSurface().clipShape(RoundedRectangle(cornerRadius: 24))
+        .padding(10).boardSurface().clipShape(RoundedRectangle(cornerRadius: 24))
         .phoneGlass(RoundedRectangle(cornerRadius: 24), interactive: false).padding(10)
     }
 }
@@ -210,14 +210,14 @@ struct CardDrag: ViewModifier {
     @GestureState private var active = false
 
     func body(content: Content) -> some View {
-        let drag = DragGesture(minimumDistance: 4, coordinateSpace: .named("phone"))
+        let drag = DragGesture(minimumDistance: 4, coordinateSpace: .global)
         Group {
             #if os(iOS)
             if !handle {
                 // A quick swipe stays with the lane's scroll view.
                 content.highPriorityGesture(
                     LongPressGesture(minimumDuration: 0.22, maximumDistance: 9)
-                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("phone")))
+                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                         .updating($active) { value, state, _ in
                             if case .second(true, _) = value { state = true }
                         }
@@ -258,17 +258,22 @@ struct DragPreview: View {
     let item: TaskItem
     @ObservedObject var drag: DragLocation
     let top: CGFloat
+    let destination: String?
 
     var body: some View {
         GeometryReader { geo in
             if let point = drag.point {
                 let width = min(210, geo.size.width * 0.58)
-                Text(item.title).font(.subheadline.bold()).lineLimit(1)
+                let origin = geo.frame(in: .global).origin
+                Text(destination.map { "Move to " + $0 } ?? item.title)
+                    .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.75)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.14), value: destination)
                     .padding(.horizontal, 12).frame(width: width, height: 40)
                     .phoneGlass(Capsule(), interactive: false).background(.background, in: Capsule())
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
-                    .position(x: min(max(point.x, width / 2 + 8), geo.size.width - width / 2 - 8),
-                              y: min(point.y - 42, top - 40))
+                    .position(x: min(max(point.x - origin.x, width / 2 + 8), geo.size.width - width / 2 - 8),
+                              y: min(point.y - 42, top - 40) - origin.y)
             }
         }
     }
@@ -293,7 +298,7 @@ struct LiftedTask: View {
                         .frame(width: 44, height: 48)
                 }
                 .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
-                .scaleEffect(1 - min(0.24, max(0, point.y - drag.start.y) / 850))
+                .scaleEffect(1 - min(0.42, max(0, point.y - drag.start.y) / 650))
                 .offset(y: point.y - drag.start.y)
                 .allowsHitTesting(false)
         }

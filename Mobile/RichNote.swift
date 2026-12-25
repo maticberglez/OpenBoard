@@ -151,8 +151,11 @@ enum RichNote {
         #if os(macOS)
         let image: NSImage
         if isImage, let original = NSImage(data: file.data) {
-            original.size = fitted(original.size)
-            image = original
+            image = NSImage(size: fitted(original.size), flipped: false) { rect in
+                NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10).addClip()
+                original.draw(in: rect)
+                return true
+            }
         } else {
             image = NSImage(size: box, flipped: false) { rect in
                 NSColor.systemGray.withAlphaComponent(0.13).setFill()
@@ -166,7 +169,9 @@ enum RichNote {
         if isImage, let original = UIImage(data: file.data) {
             let size = fitted(original.size)
             attachment.image = UIGraphicsImageRenderer(size: size).image { _ in
-                original.draw(in: CGRect(origin: .zero, size: size))
+                let rect = CGRect(origin: .zero, size: size)
+                UIBezierPath(roundedRect: rect, cornerRadius: 10).addClip()
+                original.draw(in: rect)
             }
         } else {
             attachment.image = UIGraphicsImageRenderer(size: box).image { _ in

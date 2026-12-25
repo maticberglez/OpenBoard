@@ -33,7 +33,7 @@ struct PanelView: View {
                 scrollingContent
                 Divider()
                 link("General settings", "gearshape", .general)
-                    .padding(.horizontal, 16).padding(.top, 4)
+                    .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
             }
         case .search: TaskSearch()
         default: scrollingContent
@@ -551,6 +551,14 @@ private struct TaskSearch: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44)
                     }.accessibilityLabel("Clear search")
                 }
+                #if os(iOS)
+                if searching {
+                    Button { searching = false } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Hide keyboard")
+                }
+                #endif
             }.padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 50).phoneGlass(Capsule(), interactive: false)
             ScrollView {
                 if items.isEmpty {
@@ -596,9 +604,16 @@ private struct TaskSearch: View {
 
 private struct NotificationSettings: View {
     @EnvironmentObject var board: MobileBoard
-    @AppStorage("dueAlerts") private var enabled = false
-    @AppStorage("dueEarly") private var early = false
-    @AppStorage("dueTime") private var time = 540
+    @AppStorage("firstDueReminder") private var first: DueReminderTiming = .off
+    @AppStorage("secondDueReminder") private var second: DueReminderTiming = .off
+    @AppStorage("dailyOverdueReminders") private var daily = false
+    @AppStorage("overdueBadge") private var badge = false
+
+    private func timing(_ title: String, _ selection: Binding<DueReminderTiming>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(DueReminderTiming.allCases, id: \.self) { Text($0.title).tag($0) }
+        }.pickerStyle(.menu).frame(minHeight: 52)
+    }
 
     private func reminderSwitch(_ title: String, isOn: Binding<Bool>) -> some View {
         HStack {
@@ -608,36 +623,30 @@ private struct NotificationSettings: View {
         }.frame(minHeight: 56)
     }
 
-    private var clock: Binding<Date> {
-        Binding(get: {
-            MobileBoard.reminderDate(due: Day.today, minutes: time, early: false) ?? Date()
-        }, set: { date in
-            let calendar = Calendar.current
-            time = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
-        })
-    }
-
     var body: some View {
         Text("Notifications").font(.phoneBody.bold()).padding(.top, 12)
         VStack(spacing: 0) {
-            reminderSwitch("Due date reminders", isOn: $enabled)
-            if enabled {
-                Divider()
-                reminderSwitch("Remind a day early", isOn: $early)
-                Divider()
-                DatePicker("Time", selection: clock, displayedComponents: .hourAndMinute).frame(minHeight: 54)
-                #if os(iOS)
-                if board.notificationsDenied {
-                    Button("Allow notifications in Settings") {
-                        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
-                    }.frame(minHeight: 44)
-                }
-                #endif
+            timing("First reminder", $first)
+            Divider()
+            timing("Second reminder", $second)
+            Divider()
+            reminderSwitch("Repeat daily for overdue tasks", isOn: $daily)
+            Divider()
+            reminderSwitch("Show overdue task count on app icon", isOn: $badge)
+            #if os(iOS)
+            if board.notificationsDenied {
+                Button("Allow notifications in Settings") {
+                    UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+                }.frame(minHeight: 44)
             }
+            #endif
         }
         .padding(.horizontal, 14).tile()
-        .onChange(of: enabled) { _, value in board.refreshReminders(request: value) }
-        .onChange(of: early) { board.refreshReminders() }
-        .onChange(of: time) { board.refreshReminders() }
+        .onChange(of: first) { board.refreshReminders(request: first != .off) }
+        .onChange(of: second) { board.refreshReminders(request: second != .off) }
+        .onChange(of: daily) { board.refreshReminders(request: daily) }
+        .onChange(of: badge) { board.refreshReminders(request: badge) }
+        Text("Reminders arrive at 9 AM local time. Daily reminders start the day after the due date. The badge counts overdue tasks across all active spaces.")
+            .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

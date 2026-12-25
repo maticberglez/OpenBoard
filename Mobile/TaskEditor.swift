@@ -17,6 +17,7 @@ struct TaskEditor: View {
     @ViewState private var showingHistory = false
     @ViewState private var expanded: String?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var titleFocused: Bool
     @StateObject private var session = NoteSession()
 
@@ -63,7 +64,10 @@ struct TaskEditor: View {
             ToolbarItemGroup(placement: .keyboard) {
                 if titleFocused {
                     Spacer()
-                    Button("Done") { titleFocused = false }
+                    Button { titleFocused = false } label: {
+                        Text("Done").font(.body.weight(.medium))
+                            .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+                    }.padding(.trailing, 8)
                 }
             }
         }
@@ -159,13 +163,13 @@ struct TaskEditor: View {
             }
             property("Type") {
                 if let type = board.types.first(where: { $0.kind == kind }) {
-                    KindIcon(style: type.style)
+                    KindIcon(style: type.style, size: 24)
                     Text(type.name)
                 }
             } choices: {
                 ForEach(board.types, id: \.id) { type in
                     choice(type.name, selected: type.kind == kind) {
-                        KindIcon(style: type.style)
+                        KindIcon(style: type.style, size: 24)
                     } apply: { kind = type.kind }
                 }
             }
@@ -189,17 +193,20 @@ struct TaskEditor: View {
                 }.foregroundStyle(.secondary)
                 Spacer()
                 if due != nil {
-                    DatePicker("Due date", selection: Binding(get: { Day.date(from: due) ?? .now },
-                        set: { due = Day.string(from: $0) }), displayedComponents: .date)
-                        .datePickerStyle(.compact).labelsHidden().fixedSize().layoutPriority(1)
-                    Button { due = nil } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Clear due date")
+                    HStack(spacing: 6) {
+                        DatePicker("Due date", selection: Binding(get: { Day.date(from: due) ?? .now },
+                            set: { due = Day.string(from: $0) }), displayedComponents: .date)
+                            .datePickerStyle(.compact).labelsHidden().fixedSize().layoutPriority(1)
+                        Button { due = nil } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Clear due date")
+                    }.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
                 } else {
                     Button("Add date") { due = Day.today }.foregroundStyle(Color.primary)
                         .frame(minHeight: 44)
                 }
             }.padding(.leading, 16).padding(.trailing, due == nil ? 16 : 6).frame(minHeight: 54).phoneGlass(Capsule(), interactive: false)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: due != nil)
         }.animation(.snappy, value: expanded)
     }
 
@@ -211,7 +218,7 @@ struct TaskEditor: View {
                 HStack {
                     Text(name).foregroundStyle(.secondary).layoutPriority(1)
                     Spacer()
-                    HStack(spacing: 8) { value() }.lineLimit(2).multilineTextAlignment(.trailing)
+                    HStack(spacing: 8) { value() }.font(.phoneBody).lineLimit(2).multilineTextAlignment(.trailing)
                     Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }.frame(minHeight: 50).contentShape(Rectangle())
@@ -233,7 +240,7 @@ struct TaskEditor: View {
         } label: {
             HStack(spacing: 12) {
                 icon().frame(width: 24)
-                Text(name)
+                Text(name).font(.phoneBody)
                 Spacer()
                 if selected { Image(systemName: "checkmark").foregroundStyle(Color.primary) }
             }

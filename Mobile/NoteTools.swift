@@ -72,14 +72,23 @@ struct NoteEdit {
 }
 
 private extension NoteTextColor {
-    var swatch: String {
-        switch self {
-        case .red: "🔴"
-        case .orange: "🟠"
-        case .green: "🟢"
-        case .blue: "🔵"
-        case .purple: "🟣"
+    var swatch: Image {
+        let size = CGSize(width: 16, height: 16)
+        let rect = CGRect(origin: .zero, size: size)
+        let ink = NoteColor(Palette.color(rawValue))
+        #if os(iOS)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            ink.setFill()
+            UIBezierPath(ovalIn: rect).fill()
         }
+        return Image(uiImage: image.withRenderingMode(.alwaysOriginal)).renderingMode(.original)
+        #else
+        return Image(nsImage: NSImage(size: size, flipped: false) { bounds in
+            ink.setFill()
+            NSBezierPath(ovalIn: bounds).fill()
+            return true
+        }).renderingMode(.original)
+        #endif
     }
 }
 
@@ -88,6 +97,14 @@ struct NoteTools: View {
     let block: (MarkdownBlockCommand) -> Void
     let link: () -> Void
     let attach: () -> Void
+    let photo: () -> Void
+
+    @ViewBuilder private var attachmentOptions: some View {
+        #if os(iOS)
+        Button("Photo Library", systemImage: "photo.on.rectangle", action: photo)
+        #endif
+        Button("Choose File", systemImage: "folder", action: attach)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -107,17 +124,17 @@ struct NoteTools: View {
                     Divider()
                     ForEach(NoteTextColor.allCases, id: \.rawValue) { color in
                         Button { session.toggle(color.openingTag) } label: {
-                            Text("\(color.swatch)  \(color.title)")
+                            Label { Text(color.title) } icon: { color.swatch }
                         }
                     }
                     if session.inList {
                         Divider()
                         Button("Insert link", systemImage: "link", action: link)
-                        Button("Attach file", systemImage: "paperclip", action: attach)
+                        Menu("Attach", systemImage: "paperclip") { attachmentOptions }
                     }
                 } label: { icon("textformat", "Format") }
                 Menu {
-                    ForEach(MarkdownBlockCommand.all) { command in
+                    ForEach(MarkdownBlockCommand.all.filter { $0.id != "image" }) { command in
                         Button(command.title, systemImage: command.symbol) { block(command) }
                     }
                 } label: { icon("list.bullet", "Lists and blocks") }
@@ -131,7 +148,7 @@ struct NoteTools: View {
                     Button { session.indent(out: false) } label: { icon("increase.indent", "Indent") }
                 } else {
                     Button(action: link) { icon("link", "Insert link") }
-                    Button(action: attach) { icon("paperclip", "Attach file") }
+                    Menu { attachmentOptions } label: { icon("paperclip", "Attach file") }
                 }
             }
             Button(action: session.finish) { icon("checkmark", "Finish editing notes").frame(maxWidth: session.coding ? 48 : nil) }
