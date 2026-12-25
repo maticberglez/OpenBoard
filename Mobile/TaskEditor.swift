@@ -3,6 +3,7 @@ import SwiftUI
 struct TaskEditor: View {
     @EnvironmentObject var board: MobileBoard
     let original: TaskItem?
+    @ViewState private var reading: Bool
     @ViewState private var expected: TaskItem?
     @ViewState private var title = ""
     @ViewState private var images: [PendingTaskImage] = []
@@ -23,6 +24,7 @@ struct TaskEditor: View {
 
     init(original: TaskItem?, lane: String, defaults: BoardOptions = BoardOptions()) {
         self.original = original
+        _reading = ViewState(initialValue: original != nil)
         _expected = ViewState(initialValue: original)
         _destination = ViewState(initialValue: lane)
         _title = ViewState(initialValue: original?.title ?? "")
@@ -37,7 +39,7 @@ struct TaskEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Tool("Cancel", "xmark") { board.panel = nil }
+                Tool(reading ? "Close" : "Cancel", "xmark") { board.panel = nil }
                 Spacer(minLength: 0)
                 if let item = expected {
                     Tool(showingHistory ? "Details" : "History", showingHistory ? "doc.text" : "clock.arrow.circlepath") {
@@ -46,14 +48,25 @@ struct TaskEditor: View {
                         }
                         showingHistory.toggle()
                     }
-                    Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
-                    Tool("Archive", "archivebox") {
-                        if board.change({ _ = try $0.archiveTask(id: item.id) }) { board.panel = nil }
+                    if !reading {
+                        Tool("Pin", board.pins.contains { $0.itemId == item.id } ? "pin.fill" : "pin") { board.togglePin(item) }
+                        Tool("Archive", "archivebox") {
+                            if board.change({ _ = try $0.archiveTask(id: item.id) }) { board.panel = nil }
+                        }
                     }
                 }
-                Button(action: save) { Text(expected == nil ? "Create task" : "Save").actionPill() }
-                    .foregroundStyle(Color.primary)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if reading {
+                    Button {
+                        showingHistory = false
+                        reading = false
+                    } label: {
+                        Label("Edit", systemImage: "pencil").padding(.horizontal, 6).actionPill()
+                    }
+                } else {
+                    Button(action: save) { Text(expected == nil ? "Create task" : "Save").actionPill() }
+                        .foregroundStyle(Color.primary)
+                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }.padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView {
                 fields.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
@@ -103,6 +116,8 @@ struct TaskEditor: View {
                         Text(Date(timeIntervalSince1970: Double(event.at) / 1000).formatted()).font(.caption)
                     }.padding().tile()
                 }
+            } else if reading, let item = original {
+                details(item)
             } else {
                 titleInput
                     .font(.phoneTitle).padding().tile()
@@ -135,6 +150,75 @@ struct TaskEditor: View {
                 }
             }
         }
+    }
+
+    private func details(_ item: TaskItem) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(item.title).font(.phoneTitle).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if board.pins.contains(where: { $0.itemId == item.id }) {
+                    Image(systemName: "pin.fill").foregroundStyle(.secondary).padding(.top, 5)
+                        .accessibilityLabel("Pinned")
+                }
+            }
+            if !item.notes.isEmpty {
+                TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
+                          session: session, readOnly: true)
+            } else {
+                Text("No notes").foregroundStyle(.secondary)
+            }
+            VStack(spacing: 0) {
+                detailRow("Status") {
+                    StatusIcon(status: item.status)
+                    Text(board.lanes.first { $0.id == item.laneId }?.name ?? item.status.title)
+                }
+                Divider()
+                detailRow("Priority") {
+                    PriorityIcon(priority: item.priority)
+                    Text(item.priority.title)
+                }
+                Divider()
+                detailRow("Type") {
+                    if let type = board.types.first(where: { $0.kind == item.kind }) {
+                        KindIcon(style: type.style, size: 24)
+                        Text(type.name)
+                    } else { Text("Task") }
+                }
+                Divider()
+                detailRow("Module") {
+                    Text(board.modules.first { $0.id == item.moduleId }?.name ?? "No module")
+                }
+                Divider()
+                detailRow("Due date") {
+                    Text(Day.date(from: item.dueDate)?.formatted(date: .abbreviated, time: .omitted) ?? "No date")
+                }
+            }.padding(.horizontal, 14).tile()
+            if !item.labelIds.isEmpty {
+                Text("Labels").font(.phoneBody.bold())
+                FlowLayout(spacing: 8) {
+                    ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                timestamp("Created", item.createdAt)
+                if let updated = history.first?.at, updated > item.createdAt + 1000 { timestamp("Updated", updated) }
+                if let completed = item.completedAt { timestamp("Completed", completed) }
+            }.font(.subheadline).foregroundStyle(.secondary)
+        }.onAppear { history = board.read { try $0.taskHistory(taskId: item.id) } ?? [] }
+    }
+
+    private func detailRow<Value: View>(_ name: String, @ViewBuilder value: () -> Value) -> some View {
+        HStack(spacing: 8) {
+            Text(name).foregroundStyle(.secondary).layoutPriority(1)
+            Spacer(minLength: 4)
+            value()
+        }.multilineTextAlignment(.trailing).padding(.vertical, 6).frame(minHeight: 46)
+    }
+
+    private func timestamp(_ label: String, _ milliseconds: Int64) -> some View {
+        let date = Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+        return Text("\(label) \(date.formatted(date: .abbreviated, time: .shortened))")
     }
 
     private var properties: some View {

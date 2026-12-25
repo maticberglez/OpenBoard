@@ -368,8 +368,12 @@ struct PanelView: View {
     private var spaceForm: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
-                TextField("Project name", text: $input).textFieldStyle(.plain).padding().tile()
-                Button(action: saveSpace) { Text("Save").actionPill() }
+                TextField("Space name", text: $input, prompt: Text("Space name").foregroundStyle(.secondary))
+                    .textFieldStyle(.plain).font(.phoneBody).padding(.horizontal, 14)
+                    .frame(minHeight: 44).tile()
+                Button(action: saveSpace) {
+                    Text("Save").padding(.horizontal, 9).actionPill()
+                }
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             colors.onChange(of: color) { _, _ in
@@ -599,7 +603,7 @@ private struct TaskSearch: View {
                     Button { searching = false } label: {
                         Image(systemName: "keyboard.chevron.compact.down")
                             .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.accessibilityLabel("Hide keyboard")
+                    }.offset(y: -8).padding(.trailing, 6).accessibilityLabel("Hide keyboard")
                 }
             }
         }

@@ -11,6 +11,7 @@ struct TaskNotes: View {
     @Binding var pending: [PendingTaskImage]
     let taskID: String?
     @ObservedObject var session: NoteSession
+    var readOnly = false
     @ViewState private var linking = false
     @ViewState private var url = "https://"
     #if os(iOS)
@@ -24,15 +25,15 @@ struct TaskNotes: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Notes").font(.phoneBody.bold())
             #if os(macOS)
-            if session.focused { tools }
+            if !readOnly && session.focused { tools }
             #endif
             ZStack(alignment: .topLeading) {
                 #if os(macOS)
-                NoteEditor(session: session, text: $notes)
+                NoteEditor(session: session, text: $notes, readOnly: readOnly)
                 #else
-                NoteEditor(session: session, text: $notes, tools: tools)
+                NoteEditor(session: session, text: $notes, tools: tools, readOnly: readOnly)
                 #endif
-                if notes.isEmpty && !session.focused {
+                if !readOnly && notes.isEmpty && !session.focused {
                     Button { session.focus() } label: {
                         Text("Add notes…").foregroundStyle(.secondary).padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -40,7 +41,7 @@ struct TaskNotes: View {
                     }
                 }
             }.frame(maxWidth: .infinity).frame(height: session.focused ? 208 : 164).tile()
-            if session.focused, let query = session.slash {
+            if !readOnly && session.focused, let query = session.slash {
                 ScrollView(.horizontal) {
                     HStack {
                         ForEach(MarkdownBlockCommand.matching(query).filter { $0.id != "image" }) { command in

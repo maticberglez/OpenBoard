@@ -393,7 +393,7 @@ final class NoteSession: NSObject, ObservableObject {
 
     @discardableResult
     func check(at index: Int) -> Bool {
-        guard let storage, index >= 0, index < storage.length,
+        guard view?.isEditable == true, let storage, index >= 0, index < storage.length,
               storage.attribute(.attachment, at: index, effectiveRange: nil) != nil,
               let source = storage.attribute(RichNote.source, at: index, effectiveRange: nil) as? String else { return false }
         guard source.contains("[ ]") || source.lowercased().contains("[x]") else { return false }
@@ -439,7 +439,7 @@ private final class MacNotes: NSTextView {
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
-        (delegate as? NoteSession)?.focused = true
+        if isEditable { (delegate as? NoteSession)?.focused = true }
         return true
     }
 
@@ -450,12 +450,12 @@ private final class MacNotes: NSTextView {
     }
 
     override func insertTab(_ sender: Any?) {
-        if let session = delegate as? NoteSession, session.inList { session.indent(out: false) }
+        if isEditable, let session = delegate as? NoteSession, session.inList { session.indent(out: false) }
         else { super.insertTab(sender) }
     }
 
     override func insertBacktab(_ sender: Any?) {
-        if let session = delegate as? NoteSession, session.inList { session.indent(out: true) }
+        if isEditable, let session = delegate as? NoteSession, session.inList { session.indent(out: true) }
         else { super.insertBacktab(sender) }
     }
 
@@ -473,12 +473,14 @@ private final class MacNotes: NSTextView {
 struct NoteEditor: NSViewRepresentable {
     let session: NoteSession
     @Binding var text: String
+    let readOnly: Bool
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         let view = MacNotes(frame: NSRect(x: 0, y: 0, width: 280, height: 130))
+        view.isEditable = !readOnly
         view.isRichText = true
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
@@ -552,7 +554,7 @@ extension NoteSession: UITextViewDelegate, UIGestureRecognizerDelegate {
         if let nearest, check(at: nearest.index) { return }
         if let range = view.characterRange(at: point), view.firstRect(for: range).insetBy(dx: -4, dy: -5).contains(point),
            activate(at: view.offset(from: view.beginningOfDocument, to: range.start)) { return }
-        if !view.isFirstResponder {
+        if view.isEditable && !view.isFirstResponder {
             focus()
             if let position = view.closestPosition(to: point) { view.selectedTextRange = view.textRange(from: position, to: position) }
         }
@@ -566,7 +568,7 @@ private final class PhoneNotes: UITextView {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        guard (delegate as? NoteSession)?.inList == true else { return super.keyCommands }
+        guard isEditable, (delegate as? NoteSession)?.inList == true else { return super.keyCommands }
         return [UIKeyModifierFlags(), .shift].map { flags in
             let key = UIKeyCommand(input: "\t", modifierFlags: flags, action: #selector(changeIndent(_:)))
             key.wantsPriorityOverSystemBehavior = true
@@ -583,11 +585,13 @@ struct NoteEditor: UIViewRepresentable {
     let session: NoteSession
     @Binding var text: String
     let tools: NoteTools
+    let readOnly: Bool
 
     func makeCoordinator() -> UIHostingController<NoteTools> { UIHostingController(rootView: tools) }
 
     func makeUIView(context: Context) -> UITextView {
         let view = PhoneNotes()
+        view.isEditable = !readOnly
         view.backgroundColor = .clear
         view.tintColor = .label
         view.linkTextAttributes = [.foregroundColor: UIColor.label, .underlineStyle: 1]
@@ -601,6 +605,8 @@ struct NoteEditor: UIViewRepresentable {
         tap.delegate = session
         tap.cancelsTouchesInView = false
         view.addGestureRecognizer(tap)
+        session.view = view
+        guard !readOnly else { return view }
         for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
             let swipe = UISwipeGestureRecognizer(target: session, action: #selector(NoteSession.swipeList(_:)))
             swipe.direction = direction
@@ -611,7 +617,6 @@ struct NoteEditor: UIViewRepresentable {
         accessory.frame.size.height = 62
         accessory.autoresizingMask = .flexibleWidth
         view.inputAccessoryView = accessory
-        session.view = view
         return view
     }
 

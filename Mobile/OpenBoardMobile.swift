@@ -44,6 +44,7 @@ struct Phone: View {
             VStack(spacing: 0) {
                 Header()
                 Lanes().id(board.project?.id)
+                    .padding(.bottom, 10)
                     .animation(.smooth, value: board.options.list)
                     .animation(Board.motion, value: board.pins.map(\.id))
             }
@@ -363,7 +364,17 @@ struct Lanes: View {
     }
 
     private var archive: some View {
-        Button("Archived tasks (\(board.archived.count))") { board.panel = .archive }.padding()
+        Button { board.panel = .archive } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "archivebox")
+                Text("Archived tasks").font(.phoneBody.weight(.medium))
+                Spacer(minLength: 4)
+                Text(board.archived.count, format: .number).monospacedDigit()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.secondary).padding(.horizontal, 12).frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }.padding(.vertical, 4)
     }
 
     private func heading(_ lane: Lane) -> some View {

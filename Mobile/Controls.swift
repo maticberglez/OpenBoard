@@ -120,16 +120,16 @@ struct LabelPill: View {
             Circle()
                 .fill(active ? color : .clear)
                 .overlay(Circle().strokeBorder(active ? color : Color.secondary, lineWidth: 1.4))
-                .frame(width: editing ? 12 : 8, height: editing ? 12 : 8)
+                .frame(width: editing ? 14 : 8, height: editing ? 14 : 8)
                 .accessibilityHidden(true)
             Text(label.name).lineLimit(1).frame(maxWidth: editing ? 208 : 174, alignment: .leading)
         }
-        .font(.system(size: editing ? 15 : 14, weight: .medium))
-        .padding(.horizontal, 9).frame(minHeight: 30)
+        .font(.system(size: editing ? 17 : 14, weight: .medium))
+        .padding(.horizontal, editing ? 12 : 9).frame(minHeight: editing ? 38 : 30)
         .background(active ? color.opacity(0.19) : Color.primary.opacity(0.045), in: Capsule())
         .overlay(Capsule().strokeBorder(active ? color.opacity(0.55) : Color.primary.opacity(0.16)))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
-        .frame(minWidth: 44, minHeight: editing ? 44 : 30).contentShape(Rectangle())
+        .frame(minWidth: 44, minHeight: editing ? 48 : 30).contentShape(Rectangle())
     }
 }
 

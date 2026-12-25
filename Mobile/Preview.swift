@@ -17,11 +17,27 @@ func snapshot(_ board: MobileBoard) {
                 let path = "/tmp/mobile-\(prefix)\(mode)-\(dark ? "dark" : "light").png"
                 try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
             }
+            @MainActor func mouse(_ kind: NSEvent.EventType, at point: CGPoint) {
+                // Global coordinates include the window title bar.
+                let location = CGPoint(x: point.x, y: window.frame.height - point.y)
+                let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                NSApp.postEvent(event, atStart: false)
+            }
+            @MainActor func editTask() async {
+                let edit = CGPoint(x: view.bounds.width - 50, y: window.frame.height - window.contentLayoutRect.maxY + 44)
+                mouse(.leftMouseDown, at: edit)
+                mouse(.leftMouseUp, at: edit)
+                try? await Task.sleep(for: .milliseconds(350))
+                if findEditor(view)?.isEditable != true { try? capture("failed-edit") }
+                precondition(findEditor(view)?.isEditable == true, "Edit did not open the editor")
+            }
             // Mount the board after the preview window has its final size.
             board.tab = .spaces
             try? await Task.sleep(for: .milliseconds(350))
             let initialSpace = board.project!
-            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "blocks", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "archive", "general", "move"] {
+            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "blocks", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "space-settings", "new-space", "archive", "general", "move"] {
                 if mode == "alternate" { board.select(board.projects[1]) }
                 if mode == "task" { board.select(initialSpace) }
                 board.options.list = mode == "list"
@@ -30,6 +46,10 @@ func snapshot(_ board: MobileBoard) {
                           let document = scroll.documentView else { preconditionFailure("Missing task scroll view") }
                     document.scrollToVisible(CGRect(x: 0, y: document.bounds.maxY - 1, width: 1, height: 1))
                 } else if mode == "editing" {
+                    guard let reader = findEditor(view), !reader.isEditable else { preconditionFailure("Expected read-only notes") }
+                    let check = (reader.string as NSString).range(of: "\u{FFFC}").location
+                    precondition(check != NSNotFound && !(reader.delegate as! NoteSession).check(at: check))
+                    await editTask()
                     guard let editor = findEditor(view) else { preconditionFailure("Missing live note editor") }
                     precondition(editor.string.contains("Launch with confidence"))
                     precondition(!editor.string.contains("<"))
@@ -49,6 +69,8 @@ func snapshot(_ board: MobileBoard) {
                 if mode == "modules" { board.panel = .modules }
                 if mode == "manage-labels" { board.panel = .labels }
                 if mode == "types" { board.panel = .types }
+                if mode == "space-settings" { board.panel = .settings }
+                if mode == "new-space" { board.panel = .newProject }
                 if mode == "lanes" { board.panel = .lanes }
                 if mode == "archive" {
                     let pinned = Set(board.pins.map(\.itemId))
@@ -80,6 +102,8 @@ func snapshot(_ board: MobileBoard) {
                 }
                 if mode == "move" { board.choosingLane = true; board.moving = board.tasks.first }
                 try? await Task.sleep(for: .milliseconds(650))
+                if mode == "code" || mode == "blocks" { await editTask() }
+                if mode == "create" { precondition(findEditor(view)?.isEditable == true) }
                 if mode == "code" {
                     guard let editor = findEditor(view) else { preconditionFailure("Missing code editor") }
                     precondition(editor.string.contains("print(name)"))
@@ -135,14 +159,6 @@ func snapshot(_ board: MobileBoard) {
                         precondition(board.drop == nil)
                         board.cancelMove()
                     }
-                    @MainActor func mouse(_ kind: NSEvent.EventType, at point: CGPoint) {
-                        // Global coordinates include the window title bar.
-                        let location = CGPoint(x: point.x, y: window.frame.height - point.y)
-                        let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
-                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                        NSApp.postEvent(event, atStart: false)
-                    }
                     mouse(.leftMouseDown, at: start)
                     mouse(.leftMouseDragged, at: CGPoint(x: start.x, y: start.y + 12))
                     mouse(.leftMouseDragged, at: end)
@@ -180,7 +196,7 @@ func snapshot(_ board: MobileBoard) {
                     mouse(.leftMouseUp, at: start)
                     try? await Task.sleep(for: .milliseconds(350))
                     guard case .task(let opened) = board.panel else { preconditionFailure("Tap failed to open details") }
-                    precondition(opened == rows[0] && findEditor(view) != nil)
+                    precondition(opened == rows[0] && findEditor(view)?.isEditable != true)
                     try capture(mode + "-details")
                     board.panel = nil
                     try? await Task.sleep(for: .milliseconds(350))
