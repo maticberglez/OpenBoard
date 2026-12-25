@@ -204,6 +204,29 @@ struct Header: View {
     }
 }
 
+// Keep transient layout changes local when List replaces the horizontal scroll view.
+private struct KanbanPosition: ViewModifier {
+    @EnvironmentObject var board: MobileBoard
+    @ViewState private var position = ScrollPosition(idType: String.self)
+
+    func body(content: Content) -> some View {
+        let lanes = board.visibleLanes
+        let selected = lanes.first { $0.id == board.options.lane }?.id ?? lanes.first?.id
+        content
+            .scrollPosition($position, anchor: .leading)
+            .onChange(of: selected, initial: true) { _, lane in
+                guard let lane, position.viewID(type: String.self) != lane else { return }
+                position.scrollTo(id: lane, anchor: .leading)
+            }
+            .onChange(of: position.viewID(type: String.self)) { _, lane in
+                guard position.isPositionedByUser, !board.options.list,
+                      let lane, lane != board.options.lane,
+                      board.visibleLanes.contains(where: { $0.id == lane }) else { return }
+                board.options.lane = lane
+            }
+    }
+}
+
 struct Lanes: View {
     @EnvironmentObject var board: MobileBoard
     var body: some View {
@@ -249,7 +272,7 @@ struct Lanes: View {
                 }
                 .contentMargins(.all, 12, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $board.options.lane, anchor: .leading)
+                .modifier(KanbanPosition())
                 .scrollIndicators(.hidden)
             }
         }
