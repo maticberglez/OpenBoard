@@ -717,12 +717,12 @@ struct SyncSettings: View {
             if let usage = status.usage {
                 let fraction = Double(usage.bytes) / Double(BoardSync.Usage.capacity)
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Label("Cloud storage", systemImage: "externaldrive.icloud")
-                        Spacer()
+                    HStack(spacing: 8) {
+                        Text("Cloud storage").foregroundStyle(.primary)
                         Text(fraction, format: .percent.precision(.fractionLength(1))).monospacedDigit()
                     }.font(.subheadline.weight(.medium))
                     ProgressView(value: min(1, fraction))
+                        .progressViewStyle(.linear)
                         .tint(fraction >= 0.8 ? Color.orange : Color.accentColor)
                         .accessibilityLabel("Cloud storage used")
                     Text("\(ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .decimal)) of 1 GB · Free plan")
@@ -733,7 +733,11 @@ struct SyncSettings: View {
                     } else {
                         Text("Older sync changes are combined automatically. Task history is kept.")
                     }
-                }.font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .font(.caption).foregroundStyle(.secondary)
             }
             #if !MOBILE
             if !SyncProfile.dedicated, let profile = SyncProfile.preview {
