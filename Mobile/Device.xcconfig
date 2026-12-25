@@ -1,0 +1,3 @@
+// Choose a team in Xcode, or define DEVELOPMENT_TEAM in LocalTeam.xcconfig.
+#include? "LocalTeam.xcconfig"
+ALWAYS_SEARCH_USER_PATHS = NO

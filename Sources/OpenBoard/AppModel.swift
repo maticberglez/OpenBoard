@@ -97,12 +97,11 @@ final class AppModel {
             archiveRequest = nil
             clearTaskSelection()
             addingTaskInLaneID = nil
-            clearFilters()
             if case .project(let id) = destination {
                 defaults.set(id, forKey: SettingKey.lastProjectID)
                 lastSpaceID = id
             }
-            reloadTasks()
+            reloadTasks(restoringBoardPreferences: true)
         }
     }
     var projectTab: ProjectTab = .workItems {
@@ -137,12 +136,41 @@ final class AppModel {
     /// The project the sidebar showed last, kept while Home is open.
     private var lastSpaceID: String?
 
-    var priorityFilter: Set<Priority> = []
-    var labelFilter: Set<String> = []
-    var kindFilter: Set<TaskKind> = []
-    var moduleFilter: String?
-    var dueFilter: DueFilter = .any
-    var taskSort: TaskSort = .manual
+    @ObservationIgnored private var isRestoringBoardPreferences = false
+    var priorityFilter: Set<Priority> = [] {
+        didSet { if priorityFilter != oldValue { saveBoardFilters() } }
+    }
+    var labelFilter: Set<String> = [] {
+        didSet { if labelFilter != oldValue { saveBoardFilters() } }
+    }
+    var kindFilter: Set<TaskKind> = [] {
+        didSet { if kindFilter != oldValue { saveBoardFilters() } }
+    }
+    var moduleFilter: String? {
+        get { moduleFilters.sorted().first }
+        set { moduleFilters = newValue.map { [$0] } ?? [] }
+    }
+    var moduleFilters: Set<String> = [] {
+        didSet { if moduleFilters != oldValue { saveBoardFilters() } }
+    }
+    var hideCompleted = false {
+        didSet { if hideCompleted != oldValue { saveBoardFilters() } }
+    }
+    var spaceLayout: WorkLayout? {
+        didSet {
+            guard !isRestoringBoardPreferences, case .project(let id) = destination else { return }
+            defaults.set(spaceLayout?.rawValue, forKey: "boardLayout." + id)
+        }
+    }
+    var dueFilter: DueFilter = .any {
+        didSet { if dueFilter != oldValue { saveBoardFilters() } }
+    }
+    var taskSort: TaskSort = .manual {
+        didSet {
+            guard taskSort != oldValue, !isRestoringBoardPreferences, case .project(let id) = destination else { return }
+            defaults.set(taskSort.rawValue, forKey: SettingKey.boardSort(forProject: id))
+        }
+    }
 
     var isSidebarVisible = true
 
@@ -243,6 +271,7 @@ final class AppModel {
         dueReminders = DueReminders(store: store, defaults: defaults)
         projects = attempt { try store.projects(includeArchived: false) } ?? []
         lastSpaceID = defaults.string(forKey: SettingKey.lastProjectID)
+        migrateLegacySort()
         if defaults.choice(SettingKey.launchPage, default: LaunchPage.lastProject) == .lastProject,
            let lastProject = defaults.string(forKey: SettingKey.lastProjectID),
            projects.contains(where: { $0.id == lastProject }) {
@@ -250,12 +279,14 @@ final class AppModel {
         }
         purgeExpiredTrash()
         reload()
+        restoreBoardPreferences()
         watchOutsideChanges()
         watchTrashExpiration()
         archiveCompletedTasksIfDue()
         watchCompletedTasks()
     }
 
+    @ObservationIgnored var refreshTasksAfterDismissal = false
     @ObservationIgnored private var seenDataVersion: Int64 = 0
 
     /// The `openboard` command and agents write to the same store. Once a second, if another connection
@@ -267,13 +298,19 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self else { return }
-                guard let version = try? self.store.dataVersion(), version != self.seenDataVersion else { continue }
-                guard self.dragging == nil, self.renamingTaskID == nil, self.projectDraft == nil else { continue }
-                self.seenDataVersion = version
-                self.reload()
-                if self.showsTrash { self.trashRevision += 1 }
+                self.reloadOutsideChanges()
             }
         }
+    }
+
+    // The sync callback and the database watcher can observe the same commit.
+    // Whichever reaches it first owns the single refresh.
+    func reloadOutsideChanges() {
+        guard let version = try? store.dataVersion(), version != seenDataVersion else { return }
+        guard dragging == nil, renamingTaskID == nil, projectDraft == nil else { return }
+        seenDataVersion = version
+        withTransaction(\.animateTaskChanges, SyncProfile.dedicated || storePath == SyncProfile.liveStore.path) { reload() }
+        if showsTrash { trashRevision += 1 }
     }
 
     private func watchTrashExpiration() {
@@ -492,7 +529,7 @@ final class AppModel {
         reloadTasks()
     }
 
-    func reloadTasks() {
+    func reloadTasks(restoringBoardPreferences: Bool = false) {
         switch destination {
         case .project(let id):
             lanes = attempt { try store.lanes(projectId: id) } ?? []
@@ -505,8 +542,12 @@ final class AppModel {
             modules = []
             tasks = projects.flatMap { project in attempt { try store.tasks(projectId: project.id) } ?? [] }
         }
-        labelFilter = labelFilter.filter { id in labels.contains { $0.id == id } }
-        if let moduleFilter, !modules.contains(where: { $0.id == moduleFilter }) { self.moduleFilter = nil }
+        if restoringBoardPreferences {
+            restoreBoardPreferences()
+        } else {
+            labelFilter = labelFilter.filter { id in labels.contains { $0.id == id } }
+            moduleFilters.formIntersection(modules.map(\.id))
+        }
         tasksByLane = Dictionary(grouping: tasks, by: \.laneId)
         if let archivedTaskPreview {
             self.archivedTaskPreview = archivedTasks(forProject: archivedTaskPreview.projectId)
@@ -528,11 +569,60 @@ final class AppModel {
 
     // MARK: Filters
 
+    private func migrateLegacySort() {
+        guard let sort = defaults.string(forKey: SettingKey.legacyTaskSort) else { return }
+        if let lastSpaceID, projects.contains(where: { $0.id == lastSpaceID }), TaskSort(rawValue: sort) != nil {
+            let key = SettingKey.boardSort(forProject: lastSpaceID)
+            if defaults.object(forKey: key) == nil { defaults.set(sort, forKey: key) }
+        }
+        defaults.removeObject(forKey: SettingKey.legacyTaskSort)
+    }
+
+    private func saveBoardFilters() {
+        guard !isRestoringBoardPreferences, case .project(let id) = destination else { return }
+        let key = SettingKey.boardFilters(forProject: id)
+        guard hasActiveFilters else { defaults.removeObject(forKey: key); return }
+        var saved: [String: Any] = [
+            "priorities": Priority.all.filter { priorityFilter.contains($0) }.map(String.init(describing:)),
+            "labels": labelFilter.sorted(),
+            "types": taskTypes.filter { kindFilter.contains($0.kind) }.map(\.id),
+            "due": dueFilter.rawValue,
+        ]
+        saved["modules"] = moduleFilters.sorted()
+        saved["hideDone"] = String(hideCompleted)
+        defaults.set(saved, forKey: key)
+    }
+
+    func restoreBoardPreferences() {
+        isRestoringBoardPreferences = true
+        defer { isRestoringBoardPreferences = false }
+        guard case .project(let id) = destination else {
+            spaceLayout = nil
+            taskSort = .manual
+            clearFilters()
+            return
+        }
+
+        spaceLayout = defaults.string(forKey: "boardLayout." + id).flatMap(WorkLayout.init(rawValue:))
+        taskSort = defaults.choice(SettingKey.boardSort(forProject: id), default: .manual)
+        let saved = defaults.dictionary(forKey: SettingKey.boardFilters(forProject: id)) ?? [:]
+        let priorities = Set(saved["priorities"] as? [String] ?? [])
+        let types = Set(saved["types"] as? [String] ?? [])
+        priorityFilter = Set(Priority.all.filter { priorities.contains(String(describing: $0)) })
+        labelFilter = Set(saved["labels"] as? [String] ?? []).intersection(labels.map(\.id))
+        kindFilter = Set(taskTypes.filter { types.contains($0.id) }.map(\.kind))
+        let selected = saved["modules"] as? [String] ?? (saved["module"] as? String).map { [$0] } ?? []
+        moduleFilters = Set(selected).intersection(modules.map(\.id))
+        hideCompleted = saved["hideDone"] as? String == "true"
+        dueFilter = (saved["due"] as? String).flatMap(DueFilter.init(rawValue:)) ?? .any
+    }
+
     var hasActiveFilters: Bool {
-        !priorityFilter.isEmpty || !labelFilter.isEmpty || !kindFilter.isEmpty || moduleFilter != nil || dueFilter != .any
+        !priorityFilter.isEmpty || !labelFilter.isEmpty || !kindFilter.isEmpty || !moduleFilters.isEmpty || hideCompleted || dueFilter != .any
     }
 
     func clearFilters() {
+        hideCompleted = false
         priorityFilter = []
         labelFilter = []
         kindFilter = []
@@ -544,7 +634,8 @@ final class AppModel {
         if !priorityFilter.isEmpty, !priorityFilter.contains(task.priority) { return false }
         if !labelFilter.isEmpty, labelFilter.isDisjoint(with: task.labelIds) { return false }
         if !kindFilter.isEmpty, !kindFilter.contains(task.kind) { return false }
-        if let moduleFilter, task.moduleId != moduleFilter { return false }
+        if hideCompleted && task.status == .done { return false }
+        if !moduleFilters.isEmpty, task.moduleId.map(moduleFilters.contains) != true { return false }
         return dueFilter.matches(task)
     }
 

@@ -7,7 +7,7 @@ window.FACTS = {
   version: "0.1.0",
   macos: "macOS 15 or later",
   // The installed release, including the agent command.
-  appSize: "4.8 MB",
+  appSize: "5.1 MB",
   // Measured on a MacBook Air (M1, 16 GB), a minute after launch with sample data.
   idleCpu: "0.03%",
   idleRam: "45 MB",

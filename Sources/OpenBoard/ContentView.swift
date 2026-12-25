@@ -102,7 +102,7 @@ struct ContentView: View {
             set: { shown in
                 if !shown { model.taskDraft = nil; model.selectedTaskID = nil }
             }
-        )) {
+        ), onDismiss: model.taskSheetDismissed) {
             let showsTask = model.taskSheetID != nil
             let projectID = model.taskDraft?.projectID ?? model.previewedTask?.projectId
             TaskSheetContent(model: model, draft: model.taskDraft, task: model.previewedTask,

@@ -16,3 +16,30 @@
 /.claude/
 /site/clips/
 /tools/rename.sh
+
+# Local Xcode workspace state
+xcuserdata/
+*.xcuserstate
+/Mobile/LocalTeam.xcconfig
+
+# Private local board stores, sync state, exports and development credentials
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.db-*
+*.checkpoint
+*.revision
+*.sealed
+*.backups/
+*.ipa
+*.mobileprovision
+*.p12
+*.p8
+.env
+.env.*
+Sync/**/pair
+Sync/**/profile
+Sync/**/secrets.json
+Sync/**/private/
+Sync/**/exports/

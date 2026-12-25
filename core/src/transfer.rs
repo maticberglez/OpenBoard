@@ -1,3 +1,4 @@
+mod delta;
 use std::collections::HashSet;
 
 use rusqlite::Connection;
@@ -73,8 +74,15 @@ pub(crate) fn export_project(connection: &Connection, project_id: &str) -> Resul
 }
 
 fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String, CoreError> {
-    let snapshot = connection.unchecked_transaction()?;
-    let connection = &snapshot;
+    encode(&*connection.unchecked_transaction()?, only, db::now_millis())
+}
+
+/// Stable across reads so a peer can distinguish actual edits from the export time.
+pub(crate) fn sync_snapshot(connection: &Connection) -> Result<String, CoreError> {
+    encode(&*connection.unchecked_transaction()?, None, 0)
+}
+
+fn encode(connection: &Connection, only: Option<&str>, exported_at: i64) -> Result<String, CoreError> {
     let keep = |id: &str| only.is_none_or(|only| only == id);
     let tasks: Vec<TaskItem> = db::all_tasks(connection)?.into_iter().filter(|task| keep(&task.project_id)).collect();
     let task_ids: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
@@ -96,7 +104,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
-        exported_at: db::now_millis(),
+        exported_at,
         projects: db::read_projects(connection, true, true)?.into_iter().filter(|p| keep(&p.id)).collect(),
         lanes: db::all_lanes(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         labels: db::all_labels(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
@@ -118,6 +126,31 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     validate(&file)?;
 
     let transaction = connection.transaction()?;
+    let summary = apply(&transaction, file, mode)?;
+    transaction.commit()?;
+    Ok(summary)
+}
+
+/// Compare and apply under one writer lock, including edits from other store connections.
+pub(crate) fn sync_apply(connection: &mut Connection, expected: &str, incoming: &str) -> Result<bool, CoreError> {
+    let file: ExportFile = serde_json::from_str(incoming).map_err(|error| CoreError::import(error.to_string()))?;
+    if file.version != VERSION {
+        return Err(CoreError::import("Update both apps before syncing."));
+    }
+    validate(&file)?;
+    let transaction = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if encode(&transaction, None, 0)? != expected {
+        return Ok(false);
+    }
+    apply(&transaction, file, ImportMode::Replace)?;
+    if encode(&transaction, None, 0)? != incoming {
+        return Err(CoreError::import("Sync would change the incoming data. Kept the original board."));
+    }
+    transaction.commit()?;
+    Ok(true)
+}
+
+fn apply(transaction: &Connection, file: ExportFile, mode: ImportMode) -> Result<ImportSummary, CoreError> {
     if mode == ImportMode::Replace {
         transaction.execute_batch(
             "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
@@ -127,7 +160,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     for (index, project) in file.projects.iter().enumerate() {
         let wanted = normalized_key(&project.key).unwrap_or_else(|_| suggested_key(&project.name));
         let placed = Project {
-            key: db::unique_key(&transaction, &wanted, &project.id)?,
+            key: db::unique_key(transaction, &wanted, &project.id)?,
             // Version 8 files can mean no icon by an empty one; older ones never left it empty on purpose.
             icon: if file.version >= 8 {
                 project.icon.trim().to_string()
@@ -141,76 +174,76 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             theme_grain: project.theme_grain.clamp(0, 100),
             ..project.clone()
         };
-        db::upsert_project(&transaction, &placed)?;
+        db::upsert_project(transaction, &placed)?;
     }
     if file.version < 11 {
         // Older files had implicit built-in types. On a merge, only restore ones the file uses.
-        task_type::seed_built_ins(&transaction, |id| {
+        task_type::seed_built_ins(transaction, |id| {
             mode == ImportMode::Replace || file.tasks.iter().any(|task| task.kind.as_str() == id)
         })?;
     }
     for kind in &file.task_types {
-        task_type::save(&transaction, kind.clone()).map_err(as_import_error)?;
+        task_type::save(transaction, kind.clone()).map_err(as_import_error)?;
     }
     for lane in &file.lanes {
-        if !db::project_exists(&transaction, &lane.project_id)? {
+        if !db::project_exists(transaction, &lane.project_id)? {
             return Err(CoreError::import(format!(
                 "Lane '{}' belongs to a project that is not in the file.",
                 lane.name
             )));
         }
-        db::upsert_lane(&transaction, lane)?;
+        db::upsert_lane(transaction, lane)?;
     }
     for label in &file.labels {
-        if !db::project_exists(&transaction, &label.project_id)? {
+        if !db::project_exists(transaction, &label.project_id)? {
             return Err(CoreError::import(format!(
                 "Label '{}' belongs to a project that is not in the file.",
                 label.name
             )));
         }
-        db::upsert_label(&transaction, label)?;
+        db::upsert_label(transaction, label)?;
     }
     for cycle in &file.cycles {
-        if !db::project_exists(&transaction, &cycle.project_id)? {
+        if !db::project_exists(transaction, &cycle.project_id)? {
             return Err(CoreError::import(format!(
                 "Cycle '{}' belongs to a project that is not in the file.",
                 cycle.name
             )));
         }
-        db::upsert_cycle(&transaction, cycle)?;
+        db::upsert_cycle(transaction, cycle)?;
     }
     for module in &file.modules {
-        if !db::project_exists(&transaction, &module.project_id)? {
+        if !db::project_exists(transaction, &module.project_id)? {
             return Err(CoreError::import(format!(
                 "Module '{}' belongs to a project that is not in the file.",
                 module.name
             )));
         }
-        db::upsert_module(&transaction, module)?;
+        db::upsert_module(transaction, module)?;
     }
     for project in &file.projects {
-        if db::lanes(&transaction, &project.id)?.is_empty() {
-            db::insert_default_lanes(&transaction, &project.id)?;
+        if db::lanes(transaction, &project.id)?.is_empty() {
+            db::insert_default_lanes(transaction, &project.id)?;
         }
     }
 
     // Numbered tasks first, so tasks from older files get numbers above every number already in use.
     let (numbered, unnumbered): (Vec<&TaskItem>, Vec<&TaskItem>) = file.tasks.iter().partition(|t| t.number > 0);
     for task in &numbered {
-        place_task(&transaction, task, task.number)?;
+        place_task(transaction, task, task.number)?;
     }
     let project_ids: HashSet<&str> = file.tasks.iter().map(|task| task.project_id.as_str()).collect();
     for project_id in &project_ids {
-        db::sync_next_number(&transaction, project_id)?;
+        db::sync_next_number(transaction, project_id)?;
     }
     for task in &unnumbered {
-        let number = db::take_task_number(&transaction, &task.project_id)?;
-        place_task(&transaction, task, number)?;
+        let number = db::take_task_number(transaction, &task.project_id)?;
+        place_task(transaction, task, number)?;
     }
     // Version 9 snapshots replace attachments for their tasks. Older exports leave them intact on merge.
     if file.version >= 9 {
         for embedded in &file.attachments {
-            if let Ok(existing) = attachment::get(&transaction, &embedded.metadata.id)
+            if let Ok(existing) = attachment::get(transaction, &embedded.metadata.id)
                 && existing.task_id != embedded.metadata.task_id
             {
                 return Err(CoreError::import("An attachment id already belongs to a different task."));
@@ -222,38 +255,38 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     }
     for embedded in &file.attachments {
         let bytes = embedded.decode().map_err(as_import_error)?;
-        attachment::insert(&transaction, &embedded.metadata, &bytes)?;
+        attachment::insert(transaction, &embedded.metadata, &bytes)?;
     }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
-        if db::task(&transaction, task_id).is_ok() {
+        if db::task(transaction, task_id).is_ok() {
             transaction.execute("DELETE FROM task_change WHERE task_id = ?1", [task_id])?;
         }
     }
     for change in &file.history {
-        if with_history.contains(change.task_id.as_str()) && db::task(&transaction, &change.task_id).is_ok() {
-            db::record_change(&transaction, change)?;
+        if with_history.contains(change.task_id.as_str()) && db::task(transaction, &change.task_id).is_ok() {
+            db::record_change(transaction, change)?;
         }
     }
     // A pin whose item is missing or in another project is dropped, not an error. A pin for an item
     // that already has one replaces it.
     for pin in &file.pins {
-        if db::project_of_item(&transaction, pin.kind, &pin.item_id).is_ok_and(|project| project == pin.project_id) {
-            if let Some(existing) = db::pin_for_item(&transaction, pin.kind, &pin.item_id)?
+        if db::project_of_item(transaction, pin.kind, &pin.item_id).is_ok_and(|project| project == pin.project_id) {
+            if let Some(existing) = db::pin_for_item(transaction, pin.kind, &pin.item_id)?
                 && existing.id != pin.id
             {
-                db::delete_pin_for_item(&transaction, pin.kind, &pin.item_id)?;
+                db::delete_pin_for_item(transaction, pin.kind, &pin.item_id)?;
             }
-            db::upsert_pin(&transaction, pin)?;
+            db::upsert_pin(transaction, pin)?;
         }
     }
     if file.version >= 12 {
         for project in &file.projects {
-            trash::set_timestamp(&transaction, TrashKind::Project, &project.id, None)?;
+            trash::set_timestamp(transaction, TrashKind::Project, &project.id, None)?;
         }
         for task in &file.tasks {
-            trash::set_timestamp(&transaction, TrashKind::Task, &task.id, None)?;
+            trash::set_timestamp(transaction, TrashKind::Task, &task.id, None)?;
         }
         let mut seen = HashSet::new();
         let projects: HashSet<_> = file.projects.iter().map(|project| project.id.as_str()).collect();
@@ -266,10 +299,9 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             if stamp.at <= 0 || !ids.contains(stamp.id.as_str()) || !seen.insert((stamp.kind, &stamp.id)) {
                 return Err(CoreError::import("Invalid Trash entry."));
             }
-            trash::set_timestamp(&transaction, stamp.kind, &stamp.id, Some(stamp.at))?;
+            trash::set_timestamp(transaction, stamp.kind, &stamp.id, Some(stamp.at))?;
         }
     }
-    transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
 }
@@ -454,6 +486,47 @@ mod tests {
         let modules = ids.iter().flat_map(|id| store.modules(id.clone()).unwrap()).collect();
         let tasks = ids.iter().flat_map(|id| store.tasks(id.clone()).unwrap()).collect();
         (projects, lanes, labels, cycles, modules, tasks)
+    }
+
+    #[test]
+    fn delta_roundtrip_and_offline_merge() {
+        use super::delta::*;
+        let a = seeded_store();
+        let b = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let base = a.sync_snapshot().unwrap();
+        b.import_json(base.clone(), ImportMode::Replace).unwrap();
+        let lane = a.lanes(a.projects(false).unwrap()[0].id.clone()).unwrap()[0].id.clone();
+        let first = a.create_task(lane.clone(), "Local".into(), false).unwrap();
+        b.create_task(lane, "Remote".into(), false).unwrap();
+        let local = a.sync_snapshot().unwrap();
+        let remote = b.sync_snapshot().unwrap();
+        let delta = sync_delta(base.clone(), local.clone()).unwrap();
+        assert!(!delta.contains("data_base64"));
+        assert_eq!(sync_patched(base.clone(), delta).unwrap(), local);
+        let both = sync_merged(base, local.clone(), remote, None).unwrap().unwrap();
+        assert!(both.contains("Local") && both.contains("Remote"));
+        let changed = local.replace(&first.title, "Other");
+        let third = local.replace(&first.title, "Third");
+        assert!(sync_merged(local.clone(), changed.clone(), third.clone(), None).unwrap().is_none());
+        assert_eq!(sync_merged(local, changed.clone(), third, Some(true)).unwrap().unwrap(), changed);
+    }
+
+    #[test]
+    fn live_sync_checks_stale_edits_and_rolls_back_invalid_updates() {
+        let a = seeded_store();
+        let b = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let initial = b.sync_snapshot().unwrap();
+        let base = a.sync_snapshot().unwrap();
+        assert!(b.sync_apply(initial, base.clone()).unwrap());
+        assert_eq!(b.sync_snapshot().unwrap(), base);
+        a.create_project("From Mac".into()).unwrap();
+        b.create_project("From phone".into()).unwrap();
+        let local = b.sync_snapshot().unwrap();
+        assert!(!b.sync_apply(base, a.sync_snapshot().unwrap()).unwrap());
+        assert!(b.sync_apply(local.clone(), a.export_json().unwrap()).is_err());
+        assert_eq!(b.sync_snapshot().unwrap(), local);
+        assert!(a.sync_apply(a.sync_snapshot().unwrap(), local.clone()).unwrap());
+        assert_eq!(a.sync_snapshot().unwrap(), local);
     }
 
     #[test]

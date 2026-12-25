@@ -1,55 +1,87 @@
 import SwiftUI
+import QuickLook
 import UniformTypeIdentifiers
 #if os(iOS)
 import PhotosUI
 #endif
 
+private struct NoteExport: FileDocument {
+    static let readableContentTypes: [UTType] = [.pdf, .plainText]
+    let data: Data
+    init(_ data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        self.data = data
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
 struct TaskNotes: View {
+    @Environment(\.colorScheme) private var scheme
+    @ViewState private var export: PendingTaskImage?
+    @ViewState private var exporting = false
     @EnvironmentObject var board: MobileBoard
     @Binding var notes: String
     @Binding var pending: [PendingTaskImage]
     let taskID: String?
-    @StateObject private var session = NoteSession()
+    @ObservedObject var session: NoteSession
+    var readOnly = false
     @ViewState private var linking = false
     @ViewState private var url = "https://"
     #if os(iOS)
-    @ViewState private var sourcePicker = false
     @ViewState private var photos = false
     @ViewState private var photo: PhotosPickerItem?
     #endif
     @ViewState private var importing = false
-    @ViewState private var attachments: [TaskAttachment] = []
+    @ViewState private var previewURL: URL?
 
     var body: some View {
-        VStack(alignment: .leading) {
-            Text("Notes").font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Notes").font(.phoneBody.bold())
             #if os(macOS)
-            if session.focused { tools }
-            NoteEditor(session: session, text: $notes)
-                .frame(height: session.focused ? 195 : 135).tile()
-            #else
-            NoteEditor(session: session, text: $notes, tools: tools)
-                .frame(height: session.focused ? 195 : 135).tile()
+            if !readOnly && session.focused { tools }
             #endif
-            if session.focused, let query = session.slash {
+            ZStack(alignment: .topLeading) {
+                #if os(macOS)
+                NoteEditor(session: session, text: $notes, readOnly: readOnly)
+                #else
+                NoteEditor(session: session, text: $notes, tools: tools, readOnly: readOnly)
+                #endif
+                if !readOnly && notes.isEmpty && !session.focused {
+                    Button { session.focus() } label: {
+                        Text("Add notes…").foregroundStyle(.secondary).padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .contentShape(Rectangle())
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: readOnly ? .infinity : nil, alignment: .topLeading)
+            .frame(height: readOnly ? nil : (session.focused ? 208 : 164))
+            .tile()
+            if !readOnly && session.focused, let query = session.slash {
                 ScrollView(.horizontal) {
                     HStack {
-                        ForEach(MarkdownBlockCommand.matching(query)) { command in
-                            Button { block(command) } label: {
+                        ForEach(MarkdownBlockCommand.matching(query).filter { $0.id != "image" }) { command in
+                            Button { session.block(command) } label: {
                                 Label(command.title, systemImage: command.symbol).actionPill()
                             }
                         }
                     }
                 }
             }
-            ForEach(attachments, id: \.id) { attachment in
-                DisclosureGroup(attachment.name) {
-                    StoredImage(id: attachment.id)
-                }
-            }
-            ForEach(pending, id: \.id) { image in
-                if notes.contains("openboard-attachment://" + image.id) { thumbnail(image.data) }
-            }
+        }
+        .onChange(of: scheme, initial: true) { _, value in
+            session.setAppearance(tint: SpaceTheme.accent(of: board.project), scheme: value)
+        }
+        .fileExporter(isPresented: $exporting, document: export.map { NoteExport($0.data) },
+                      contentType: export?.mimeType == "application/pdf" ? .pdf : .plainText,
+                      defaultFilename: export?.name) { result in
+            export = nil
+            if case .failure(let error) = result { board.error = error.userMessage }
+        }
+        .quickLookPreview($previewURL)
+        .onChange(of: previewURL) { old, new in
+            if let old, new == nil { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
         }
         .alert("Insert link", isPresented: $linking) {
             TextField("URL", text: $url)
@@ -57,13 +89,33 @@ struct TaskNotes: View {
             Button("Cancel", role: .cancel) {}
         }
         .onAppear {
-            if let taskID { attachments = board.read { try $0.taskAttachments(taskId: taskID) } ?? [] }
+            session.saveFile = { [file = $export, showing = $exporting] value in
+                file.wrappedValue = value
+                showing.wrappedValue = true
+            }
+            session.openFile = { [preview = $previewURL, weak board = board] file in
+                do {
+                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let name = (file.name as NSString).lastPathComponent
+                    var url = directory.appendingPathComponent(["", "/", ".", ".."].contains(name) ? "Attachment" : name)
+                    if url.pathExtension.isEmpty, let ext = UTType(mimeType: file.mimeType)?.preferredFilenameExtension {
+                        url.appendPathExtension(ext)
+                    }
+                    try file.data.write(to: url, options: .atomic)
+                    preview.wrappedValue = url
+                } catch { board?.error = error.userMessage }
+            }
+            if let taskID {
+                for file in board.read({ try $0.taskAttachments(taskId: taskID) }) ?? [] where notes.contains(file.id) {
+                    if session.files[file.id] == nil, let data = board.read({ try $0.attachmentData(id: file.id) }) {
+                        session.files[file.id] = PendingTaskImage(id: file.id, name: file.name, mimeType: file.mimeType, data: data)
+                    }
+                }
+                session.refreshFiles()
+            }
         }
         #if os(iOS)
-        .confirmationDialog("Attach image", isPresented: $sourcePicker) {
-            Button("Photo Library") { photos = true }
-            Button("Choose File") { importing = true }
-        }
         .photosPicker(isPresented: $photos, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
@@ -78,14 +130,14 @@ struct TaskNotes: View {
             }
         }
         #endif
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png, .gif]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png, .gif, .heic, .webP, .tiff, .pdf, .plainText]) { result in
             do {
                 let url = try result.get()
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let info = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-                guard let mime = info.contentType?.preferredMIMEType, (info.fileSize ?? 0) <= 10 * 1024 * 1024 else {
-                    board.error = "Choose a PNG, JPEG or GIF up to 10 MB."
+                guard let type = info.contentType, let mime = type.conforms(to: .plainText) ? "text/plain" : type.preferredMIMEType, (info.fileSize ?? 0) <= 10 * 1024 * 1024 else {
+                    board.error = "Choose an image, PDF or text file up to 10 MB."
                     return
                 }
                 try attach(Data(contentsOf: url), name: url.lastPathComponent, mime: mime)
@@ -93,50 +145,25 @@ struct TaskNotes: View {
         }
     }
     private func attach(_ data: Data, name: String, mime: String) {
-        guard data.count <= 10 * 1024 * 1024 else { board.error = "Choose an image up to 10 MB."; return }
+        guard data.count <= 10 * 1024 * 1024 else { board.error = "Choose a file up to 10 MB."; return }
         let id = UUID().uuidString.lowercased()
-        pending.append(PendingTaskImage(id: id, name: name, mimeType: mime, data: data))
-        session.insert("\n![Image](openboard-attachment://\(id))\n")
-    }
-
-    private func chooseImage() {
-        #if os(iOS)
-        sourcePicker = true
-        #else
-        importing = true
-        #endif
-    }
-
-    private func block(_ command: MarkdownBlockCommand) {
-        if command.id == "image" { chooseImage() }
-        else { session.block(command) }
+        let file = PendingTaskImage(id: id, name: name, mimeType: mime, data: data)
+        pending.append(file)
+        session.attach(file)
     }
 
     private var tools: NoteTools {
-        NoteTools(toggle: session.toggle, block: block, link: {
+        NoteTools(session: session, block: session.block, link: {
             url = "https://"
             linking = true
-        }, attach: chooseImage, done: session.finish)
+        }, attach: {
+            session.rememberInsertion()
+            importing = true
+        }, photo: {
+            #if os(iOS)
+            session.rememberInsertion()
+            photos = true
+            #endif
+        })
     }
-
-}
-
-private struct StoredImage: View {
-    @EnvironmentObject var board: MobileBoard
-    let id: String
-    @ViewState private var data: Data?
-    var body: some View {
-        Group {
-            if let data { thumbnail(data) }
-            else { ProgressView() }
-        }.task { data = board.read { try $0.attachmentData(id: id) } }
-    }
-}
-
-@ViewBuilder private func thumbnail(_ data: Data) -> some View {
-    #if os(macOS)
-    if let image = NSImage(data: data) { Image(nsImage: image).resizable().scaledToFit() }
-    #else
-    if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit() }
-    #endif
 }

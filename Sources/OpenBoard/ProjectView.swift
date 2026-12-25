@@ -65,7 +65,9 @@ private struct TabActions: View {
                 .glassButton()
         case .workItems:
             HStack(spacing: 10) {
-                BoardChoiceMenu(title: layout.title, symbol: layout.symbol, selection: $layout,
+                let current = model.spaceLayout ?? layout
+                BoardChoiceMenu(title: current.title, symbol: current.symbol,
+                                selection: Binding(get: { current }, set: { model.spaceLayout = $0 }),
                                 options: WorkLayout.allCases.map { ($0, $0.title, $0.symbol) })
                 .help("Layout")
                 SortMenu(model: model)
@@ -90,7 +92,7 @@ struct WorkItemsView: View {
     @AppStorage(SettingKey.workLayout) private var layout: WorkLayout = .kanban
 
     var body: some View {
-        switch layout {
+        switch model.spaceLayout ?? layout {
         case .kanban: BoardView(model: model)
         case .list: ListLayoutView(model: model)
         }
@@ -117,8 +119,11 @@ private struct ActiveScopeChips: View {
                 ForEach(model.labels.filter { model.labelFilter.contains($0.id) }, id: \.id) { label in
                     scope("tag", label.name) { model.labelFilter.remove(label.id) }
                 }
-                if let id = model.moduleFilter, let module = model.modules.first(where: { $0.id == id }) {
-                    scope("shippingbox", module.name) { model.moduleFilter = nil }
+                ForEach(model.modules.filter { model.moduleFilters.contains($0.id) }, id: \.id) { module in
+                    scope("shippingbox", module.name) { model.moduleFilters.remove(module.id) }
+                }
+                if model.hideCompleted {
+                    scope("eye.slash", "Hide completed") { model.hideCompleted = false }
                 }
                 Button("Clear all") { model.clearFilters() }
                     .glassButton()
@@ -188,6 +193,7 @@ private struct FilterMenuContent: View {
                         }
                     }
                 }
+                Toggle("Hide completed", isOn: $model.hideCompleted)
                 FilterSection(title: "Priority", symbol: "cellularbars") {
                     ForEach(Priority.all, id: \.self) { priority in
                         Toggle(isOn: membership(\.priorityFilter, priority)) {
@@ -217,7 +223,7 @@ private struct FilterMenuContent: View {
                             Label("Any", systemImage: "line.3.horizontal.decrease")
                         }
                         ForEach(model.modules, id: \.id) { module in
-                            Toggle(isOn: choice($model.moduleFilter, Optional(module.id))) {
+                            Toggle(isOn: membership(\.moduleFilters, module.id)) {
                                 Label(module.name, systemImage: "shippingbox")
                             }
                         }
@@ -487,7 +493,7 @@ struct WorkItemRow: View {
                 .foregroundStyle(.secondary)
             }
             if let module = model.module(of: task) {
-                Chip {
+                Chip(style: .capsule) {
                     Image(systemName: "shippingbox")
                     Text(module.name).lineLimit(1)
                 }
@@ -498,7 +504,7 @@ struct WorkItemRow: View {
                 DueChip(dueDate: dueDate, isDone: task.status == .done)
             }
             if task.priority != .noPriority {
-                Chip { PriorityIcon(priority: task.priority) }
+                Chip(style: .priority) { PriorityIcon(priority: task.priority) }
             }
         }
         .padding(.vertical, 3)

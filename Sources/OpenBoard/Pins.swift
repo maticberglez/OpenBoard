@@ -122,7 +122,7 @@ private struct PinnedRow: View {
             SidebarRow(
                 title: module.name,
                 symbol: "shippingbox",
-                isSelected: isOpen && model.projectTab == .workItems && model.moduleFilter == module.id
+                isSelected: isOpen && model.projectTab == .workItems && model.moduleFilters.contains(module.id)
             ) {
                 model.destination = .project(project.id)
                 model.showWorkItems(module: module)

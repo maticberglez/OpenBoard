@@ -15,12 +15,12 @@ A small, native project manager for one person, on your Mac, with room for your 
 
 <p align="center"><img src="site/shared/shots/readme-board.webp" alt="OpenBoard: a project's board in Kanban, with its modules and labels in the sidebar on a lavender theme." width="900"></p>
 
-No accounts, no cloud, no seats. Your data stays in one file on your Mac, and you can export it as
-JSON whenever you like.
+OpenBoard stores your boards locally by default. You can export them as JSON or use
+[encrypted sync](Sync/README.md) with a paired iPhone.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
-| 4.8 MB | 0.03% | 45 MB | 0 |
+| 5.1 MB | 0.03% | 45 MB | 0 |
 
 The installed release includes the agent command. Idle CPU and memory were measured on a MacBook Air
 (M1, 16 GB) with sample data a minute after launch with the window open.
@@ -51,6 +51,9 @@ The installed release includes the agent command. Idle CPU and memory were measu
   merged or replacing (⇧⌘I), and a daily JSON backup.
 - **Markdown editor**: live formatting, slash commands for headings, lists, checklists, quotes,
   code, dividers, links, and remote image previews. New task titles take focus immediately.
+- **Attachments.** Click Attach file (⇧⌘A), drag from Finder, or paste an image, PDF or UTF-8
+  text file into a note. Each file can be up to 10 MiB. Click a document to preview it in
+  Quick Look or use its download button to save a copy. Double-click an image to zoom.
 - **Settings**: a category sidebar for general preferences, appearance, sidebar, cards, layout,
   data, and app icons.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list,
@@ -106,7 +109,8 @@ SwiftUI app (Sources/OpenBoard)
 Rust core (core/): models, rules, SQLite, export and import, the agent command
 ```
 
-Data lives in `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. The website is in
+Local data lives in `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. A promoted
+workspace uses `Live/OpenBoard.sqlite` in the same folder and retains the original as a fallback. The website is in
 [site/](site/README.md). The second half of [AGENTS.md](AGENTS.md) is the map of the code and its
 rules, for people and agents changing it.
 

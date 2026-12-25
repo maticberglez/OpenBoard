@@ -82,7 +82,12 @@ fn take_store_option(args: &mut Vec<String>) -> Option<String> {
 
 fn default_store() -> String {
     let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-    let path = home.join("Library/Application Support/OpenBoard/OpenBoard.sqlite");
+    let folder = home.join("Library/Application Support/OpenBoard");
+    let live = folder.join("Live/OpenBoard.sqlite");
+    if live.is_file() {
+        return live.to_string_lossy().into_owned();
+    }
+    let path = folder.join("OpenBoard.sqlite");
     // Data kept under the app's previous name comes along the first time.
     let _ = crate::previous::adopt_data(&path);
     path.to_string_lossy().into_owned()

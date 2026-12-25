@@ -130,7 +130,8 @@ enum Launch {
     }
 
     private static func defaultStorePath() -> String {
-        URL.applicationSupportDirectory
+        if SyncProfile.live { return SyncProfile.liveStore.path }
+        return URL.applicationSupportDirectory
             .appending(path: "OpenBoard", directoryHint: .isDirectory)
             .appending(path: "OpenBoard.sqlite")
             .path(percentEncoded: false)

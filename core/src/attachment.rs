@@ -87,7 +87,7 @@ pub(crate) fn add_with_id(
     db::task(connection, task_id)?;
     let name = normalized_name(name)?;
     let mime_type = mime_type.trim().to_ascii_lowercase();
-    validate_image(&mime_type, bytes)?;
+    validate_attachment(&mime_type, bytes)?;
     let attachment = TaskAttachment {
         id,
         task_id: task_id.into(),
@@ -133,11 +133,11 @@ impl EmbeddedAttachment {
     pub(crate) fn decode(&self) -> Result<Vec<u8>, CoreError> {
         // Check the encoded bound before allocating the decoded buffer.
         if self.data_base64.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
-            return Err(CoreError::invalid("Images must be 10 MiB or smaller."));
+            return Err(CoreError::invalid("Attachments must be 10 MiB or smaller."));
         }
         let bytes = STANDARD.decode(&self.data_base64).map_err(|_| CoreError::invalid("Invalid attachment base64."))?;
         if bytes.len() as u64 != self.metadata.byte_count {
-            return Err(CoreError::invalid("The attachment size does not match its image bytes."));
+            return Err(CoreError::invalid("The attachment size does not match its bytes."));
         }
         if normalized_name(&self.metadata.name)? != self.metadata.name {
             return Err(CoreError::invalid("Attachment names cannot start or end with whitespace."));
@@ -145,7 +145,7 @@ impl EmbeddedAttachment {
         if uuid::Uuid::parse_str(&self.metadata.id).is_err() {
             return Err(CoreError::invalid("An attachment id must be a UUID."));
         }
-        validate_image(&self.metadata.mime_type, &bytes)?;
+        validate_attachment(&self.metadata.mime_type, &bytes)?;
         Ok(bytes)
     }
 }
@@ -158,17 +158,15 @@ fn normalized_name(name: &str) -> Result<String, CoreError> {
         || name.chars().count() > 180
         || name.chars().any(|character| character.is_control() || matches!(character, '/' | '\\' | ':'))
     {
-        return Err(CoreError::invalid(
-            "Use an image filename of up to 180 characters without paths or control characters.",
-        ));
+        return Err(CoreError::invalid("Use a filename of up to 180 characters without paths or control characters."));
     }
     Ok(name.into())
 }
 
 /// Signature checks reject mislabeled files; the platform image decoder still validates the full image.
-fn validate_image(mime_type: &str, bytes: &[u8]) -> Result<(), CoreError> {
+fn validate_attachment(mime_type: &str, bytes: &[u8]) -> Result<(), CoreError> {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-        return Err(CoreError::invalid("Images must contain data and be 10 MiB or smaller."));
+        return Err(CoreError::invalid("Attachments must contain data and be 10 MiB or smaller."));
     }
     let matches = match mime_type {
         "image/png" => {
@@ -206,10 +204,12 @@ fn validate_image(mime_type: &str, bytes: &[u8]) -> Result<(), CoreError> {
                 )
         }
         "image/tiff" => bytes.len() >= 10 && (bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")),
-        _ => return Err(CoreError::invalid("Choose a PNG, JPEG, GIF, WebP, HEIC, or TIFF image.")),
+        "application/pdf" => bytes.starts_with(b"%PDF-") && bytes.windows(5).any(|s| s == b"%%EOF"),
+        "text/plain" => !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok(),
+        _ => return Err(CoreError::invalid("Choose a supported image, PDF or plain text file.")),
     };
     if !matches {
-        return Err(CoreError::invalid("The image bytes do not match the declared image type."));
+        return Err(CoreError::invalid("The file does not match the declared attachment type."));
     }
     Ok(())
 }
@@ -294,6 +294,14 @@ mod tests {
     }
 
     #[test]
+    fn document_types_are_checked_before_storage() {
+        assert!(validate_attachment("application/pdf", b"%PDF-1.7\n%%EOF").is_ok());
+        assert!(validate_attachment("application/pdf", b"not a pdf").is_err());
+        assert!(validate_attachment("text/plain", b"Notes").is_ok());
+        assert!(validate_attachment("text/plain", &png()).is_err());
+    }
+
+    #[test]
     fn invalid_attachment_input_leaves_the_task_unchanged() {
         let store = ProjectStore::open(":memory:".into()).unwrap();
         let task = task(&store);
@@ -322,23 +330,23 @@ mod tests {
 
     #[test]
     fn image_signatures_match_the_mime_and_dimensions_are_bounded() {
-        assert!(validate_image("image/png", &png()).is_ok());
+        assert!(validate_attachment("image/png", &png()).is_ok());
         let mut huge = png();
         huge[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
-        assert!(validate_image("image/png", &huge).is_err());
+        assert!(validate_attachment("image/png", &huge).is_err());
         for mime in ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/tiff"] {
-            assert!(validate_image(mime, b"not an image").is_err());
+            assert!(validate_attachment(mime, b"not an image").is_err());
         }
         let gif = STANDARD.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7").unwrap();
-        assert!(validate_image("image/gif", &gif).is_ok());
+        assert!(validate_attachment("image/gif", &gif).is_ok());
         // Signature validation is deliberately distinct from the platform's full image decoder.
-        assert!(validate_image("image/jpeg", b"\xff\xd8\xff\xe0\xff\xd9").is_ok());
+        assert!(validate_attachment("image/jpeg", b"\xff\xd8\xff\xe0\xff\xd9").is_ok());
         let mut webp = b"RIFF\x0c\0\0\0WEBPVP8L\0\0\0\0".to_vec();
-        assert!(validate_image("image/webp", &webp).is_ok());
+        assert!(validate_attachment("image/webp", &webp).is_ok());
         webp[4] = 100;
-        assert!(validate_image("image/webp", &webp).is_err());
-        assert!(validate_image("image/heic", b"\0\0\0\x18ftypheic\0\0\0\0heicmif1").is_ok());
-        assert!(validate_image("image/tiff", b"II*\0\x08\0\0\0\0\0").is_ok());
+        assert!(validate_attachment("image/webp", &webp).is_err());
+        assert!(validate_attachment("image/heic", b"\0\0\0\x18ftypheic\0\0\0\0heicmif1").is_ok());
+        assert!(validate_attachment("image/tiff", b"II*\0\x08\0\0\0\0\0").is_ok());
     }
 
     #[test]

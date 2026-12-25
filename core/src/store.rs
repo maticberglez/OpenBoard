@@ -773,6 +773,14 @@ impl ProjectStore {
         Ok(self.connection().query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 
+    pub fn sync_snapshot(&self) -> Result<String, CoreError> {
+        transfer::sync_snapshot(&self.connection())
+    }
+
+    pub fn sync_apply(&self, expected: String, incoming: String) -> Result<bool, CoreError> {
+        transfer::sync_apply(&mut self.connection(), &expected, &incoming)
+    }
+
     pub fn export_json(&self) -> Result<String, CoreError> {
         transfer::export(&self.connection())
     }

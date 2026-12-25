@@ -36,9 +36,25 @@ extension AppModel {
         boardSelectionAnchor = nil
     }
 
+    // The store commits immediately. Let a covering sheet finish dismissing
+    // before inserting or removing the card, so the transition stays visible.
+    private func refreshCards(afterDismissal: Bool = false) {
+        if afterDismissal {
+            refreshTasksAfterDismissal = true
+        } else {
+            withTransaction(\.animateTaskChanges, true) { reloadTasks() }
+        }
+    }
+
+    func taskSheetDismissed() {
+        guard refreshTasksAfterDismissal else { return }
+        refreshTasksAfterDismissal = false
+        refreshCards()
+    }
+
     /// Creates the task described by `draft`. Returns `false` and shows the error when the store refuses.
     @discardableResult
-    func create(_ draft: TaskDraft) -> Bool {
+    func create(_ draft: TaskDraft, dismissing: Bool = false) -> Bool {
         guard var task = attempt({ try store.createTask(laneId: draft.laneID, title: draft.title, atTop: newTasksGoOnTop) })
         else { return false }
         var notes = draft.notes
@@ -60,8 +76,14 @@ extension AppModel {
         if !draft.labelIDs.isEmpty {
             attempt { try store.setTaskLabels(taskId: task.id, labelIds: Array(draft.labelIDs)) }
         }
-        reloadTasks()
+        refreshCards(afterDismissal: dismissing)
         return true
+    }
+
+    func noteAttachment(id: String, taskID: String) -> PendingTaskAttachment? {
+        guard let files = attempt({ try store.taskAttachments(taskId: taskID) }),
+              let file = files.first(where: { $0.id == id }), let data = attachmentData(id: id) else { return nil }
+        return PendingTaskAttachment(id: id, name: file.name, mimeType: file.mimeType, data: data)
     }
 
     func attachmentData(id: String) -> Data? {
@@ -115,7 +137,7 @@ extension AppModel {
             task.moduleId = moduleFilter
             attempt { try store.updateTask(task: task) }
         }
-        reloadTasks()
+        refreshCards()
         return true
     }
 
@@ -223,26 +245,29 @@ extension AppModel {
     }
 
     func deleteTasks(_ items: [TaskItem]) {
+        let closing = showsInspector && items.contains { $0.id == selectedTaskID }
         for task in items {
             attempt { try store.moveToTrash(kind: .task, id: task.id) }
             boardSelection.remove(task.id)
         }
-        reloadTasks()
+        if closing { selectedTaskID = nil }
+        refreshCards(afterDismissal: closing)
         reloadPins()
         trashRevision += 1
     }
 
     /// Hides the task from the board; it waits in the project's archive until restored.
     func archiveTask(_ task: TaskItem) {
+        let closing = showsInspector && selectedTaskID == task.id
         if selectedTaskID == task.id { selectedTaskID = nil }
         attempt { try store.archiveTask(id: task.id) }
-        reloadTasks()
+        refreshCards(afterDismissal: closing)
         reloadPins()
     }
 
     func restoreTask(_ task: TaskItem) {
         attempt { try store.restoreTask(id: task.id) }
-        reloadTasks()
+        refreshCards()
     }
 
     func showArchive(in project: Project) {

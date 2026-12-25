@@ -34,7 +34,7 @@ extension AppModel {
 
     func restoreTrashItem(_ item: TrashItem) {
         attempt { try store.restoreFromTrash(kind: item.kind, id: item.id) }
-        reload()
+        withTransaction(\.animateTaskChanges, item.kind == .task) { reload() }
         trashRevision += 1
     }
 

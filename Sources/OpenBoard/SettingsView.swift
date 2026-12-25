@@ -94,6 +94,9 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
+            if SyncProfile.preview != nil {
+                Section("Sync") { SyncSettings() }
+            }
             Picker("Open at launch", selection: $launchPage) {
                 ForEach(LaunchPage.allCases) { Text($0.title).tag($0) }
             }
@@ -308,7 +311,7 @@ private struct LayoutSettings: View {
     var body: some View {
         Form {
             Section("Work items") {
-                Picker("View", selection: $layout) {
+                Picker("View", selection: Binding(get: { model?.spaceLayout ?? layout }, set: { layout = $0; model?.spaceLayout = $0 })) {
                     ForEach(WorkLayout.allCases) { Text($0.title).tag($0) }
                 }
                 Picker("Add new tasks to", selection: $newTaskPosition) {

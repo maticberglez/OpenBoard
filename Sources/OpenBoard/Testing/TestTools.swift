@@ -23,6 +23,23 @@ enum TestTools {
 extension View {
     /// Starts the snapshot or stress runner when a test run asks for one.
     func runsTestTools(_ model: AppModel) -> some View {
+        runChecks(model)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if SyncProfile.dedicated || SyncProfile.live {
+                    if let profile = SyncProfile.preview {
+                        SyncBadge(profile: profile, path: model.storePath, publisher: SyncProfile.dedicated,
+                                  defaults: model.defaults, spaces: { model.projects.map(\.id) },
+                                  ready: { model.dragging == nil && model.taskDraft == nil &&
+                                           model.renamingTaskID == nil && model.projectDraft == nil },
+                                  received: { model.reloadOutsideChanges(); model.restoreBoardPreferences() })
+                    } else {
+                        Text("Sync paused. Reopen OpenBoard and allow Keychain access.").font(.caption)
+                    }
+                }
+            }
+    }
+
+    private func runChecks(_ model: AppModel) -> some View {
         #if TEST_TOOLS
         task { await SnapshotRunner.runIfRequested(model: model) }
             .task { await StressRunner.runIfRequested(model: model) }

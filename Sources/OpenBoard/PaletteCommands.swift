@@ -71,7 +71,7 @@ struct PaletteCommand: Identifiable {
             for layout in WorkLayout.allCases {
                 commands.append(PaletteCommand(id: "layout-\(layout)", title: "Show Work Items as \(layout.title)",
                                                symbol: layout.symbol, keywords: "board view layout") { model in
-                    model.defaults.set(layout.rawValue, forKey: SettingKey.workLayout)
+                    model.spaceLayout = layout
                     model.destination = .project(project.id)
                     model.projectTab = .workItems
                 })
