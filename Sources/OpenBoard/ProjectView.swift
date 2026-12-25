@@ -487,7 +487,7 @@ struct WorkItemRow: View {
                 .foregroundStyle(.secondary)
             }
             if let module = model.module(of: task) {
-                Chip {
+                Chip(capsule: true) {
                     Image(systemName: "shippingbox")
                     Text(module.name).lineLimit(1)
                 }

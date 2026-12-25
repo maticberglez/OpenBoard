@@ -104,9 +104,10 @@ struct TaskCard: View {
                     }
                     if showsLabels {
                         if labels.count > 2 {
-                            Chip {
-                                Circle().fill(Palette.color(labels[0].color)).frame(width: 7, height: 7)
-                                Text("\(labels.count) labels").foregroundStyle(.secondary)
+                            let color = Palette.color(labels[0].color)
+                            Chip(capsule: true, tint: color) {
+                                Circle().fill(color).frame(width: 7, height: 7)
+                                Text("\(labels.count) labels")
                             }
                             .help(labels.map(\.name).joined(separator: ", "))
                         } else {
@@ -114,7 +115,7 @@ struct TaskCard: View {
                         }
                     }
                     if showsModule, let module {
-                        Chip {
+                        Chip(capsule: true) {
                             Image(systemName: "shippingbox").foregroundStyle(.secondary)
                             Text(module.name).lineLimit(1).foregroundStyle(.secondary)
                         }

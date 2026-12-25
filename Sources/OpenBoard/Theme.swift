@@ -165,15 +165,24 @@ struct PriorityIcon: View {
 
 /// A small bordered pill, the building block of card properties.
 struct Chip<Content: View>: View {
+    var capsule = false
+    var tint: Color?
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 4) { content }
             .font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, 6)
+            .padding(.horizontal, capsule ? 8 : 6)
             .frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.background.opacity(0.6)))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.separator))
+            .background {
+                if capsule {
+                    Capsule().fill(tint?.opacity(0.19) ?? .clear)
+                        .overlay(Capsule().strokeBorder(tint?.opacity(0.55) ?? Color.primary.opacity(0.16)))
+                } else {
+                    let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    shape.fill(.background.opacity(0.6)).overlay(shape.strokeBorder(.separator))
+                }
+            }
     }
 }
 
@@ -181,13 +190,10 @@ struct LabelChip: View {
     let label: TaskLabel
 
     var body: some View {
-        Chip {
-            Circle()
-                .fill(Palette.color(label.color))
-                .frame(width: 7, height: 7)
-            Text(label.name)
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
+        let color = Palette.color(label.color)
+        Chip(capsule: true, tint: color) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(label.name).lineLimit(1)
         }
     }
 }
