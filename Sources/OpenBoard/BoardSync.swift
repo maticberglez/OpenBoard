@@ -136,3 +136,57 @@ actor BoardSync {
         return .sent
     }
 }
+
+#if !SYNC_TEST
+import SwiftUI
+
+extension SyncProfile {
+    static let preview: SyncProfile? = {
+        guard let encoded = ProcessInfo.processInfo.environment["OPENBOARD_PREVIEW"] else { return nil }
+        return try? decode(encoded)
+    }()
+}
+
+struct SyncBadge: View {
+    let profile: SyncProfile
+    let path: String
+    let publisher: Bool
+    var active = true
+    var ready: () -> Bool = { true }
+    var received: () -> Void = {}
+    @ViewState private var status = "Connecting"
+
+    var body: some View {
+        Text("Preview copy · " + status)
+            .font(.caption.weight(.medium))
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+            .task(id: active) {
+                guard active else { return }
+                guard let sync = try? BoardSync(profile: profile, path: path, publisher: publisher) else {
+                    status = "Cannot open preview"
+                    return
+                }
+                while !Task.isCancelled {
+                    var delay = 3
+                    if ready() {
+                        do {
+                            let outcome = try await sync.step()
+                            if outcome == .received { received() }
+                            if outcome == .conflict {
+                                status = "Conflict · sync paused"
+                                return
+                            }
+                            status = "Synced"
+                        } catch {
+                            status = "Offline · retrying"
+                            delay = 15
+                        }
+                    } else { status = "Waiting for edit" }
+                    try? await Task.sleep(for: .seconds(delay))
+                }
+            }
+    }
+}
+#endif

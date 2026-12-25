@@ -25,6 +25,11 @@ extension View {
     func runsTestTools(_ model: AppModel) -> some View {
         #if TEST_TOOLS
         task { await SnapshotRunner.runIfRequested(model: model) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if Launch.isTest, let profile = SyncProfile.preview {
+                    SyncBadge(profile: profile, path: model.storePath, publisher: true)
+                }
+            }
             .task { await StressRunner.runIfRequested(model: model) }
         #else
         task {

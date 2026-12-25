@@ -23,7 +23,15 @@ struct Phone: View {
 
     var body: some View {
         surface
+            .defaultAppStorage(board.defaults)
             .environmentObject(board)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let path = board.previewPath, let profile = SyncProfile.preview {
+                    SyncBadge(profile: profile, path: path, publisher: false,
+                              active: phase == .active, ready: { board.panel == nil && board.moving == nil },
+                              received: board.reloadPreview)
+                }
+            }
             .tint(.primary)
             .environment(\.colorScheme, board.previewScheme ?? (appearance == "System" ? system : appearance == "Dark" ? .dark : .light))
             .onChange(of: phase) { _, value in

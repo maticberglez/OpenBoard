@@ -367,8 +367,9 @@ final class MobileBoard: ObservableObject {
                             lane: lanes.first { $0.id == values["lane"] }?.id,
                             hideDone: values["hideDone"] == "true")
     }
-    private let defaults = ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1"
-        ? UserDefaults(suiteName: "OpenBoardMobileSnapshot-\(UUID().uuidString)")! : UserDefaults.standard
+    @Published private(set) var previewPath: String?
+    let defaults = SyncProfile.preview.map { UserDefaults(suiteName: "Preview-" + $0.workspace.uuidString)! } ?? ( ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1"
+        ? UserDefaults(suiteName: "OpenBoardMobileSnapshot-\(UUID().uuidString)")! : UserDefaults.standard)
     private var database: ProjectStore?
 
     var visibleLanes: [Lane] { lanes.filter { !options.hideDone || $0.status != .done } }
@@ -387,18 +388,22 @@ final class MobileBoard: ObservableObject {
         }
         do {
             #if os(macOS)
-            let directory = ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1"
+            var directory = ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1"
                 ? URL(fileURLWithPath: "/tmp/OpenBoard-mobile-check-\(UUID().uuidString)")
                 : URL(fileURLWithPath: "/tmp/OpenBoard-mobile-preview-\(NSUserName())")
             #else
-            let directory = URL.applicationSupportDirectory
+            var directory = URL.applicationSupportDirectory
             #endif
+            if let profile = SyncProfile.preview {
+                directory.appendPathComponent("Preview-" + profile.workspace.uuidString)
+            }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let store = try ProjectStore.open(path: directory.appendingPathComponent("mobile.sqlite").path)
             database = store
+            if SyncProfile.preview != nil { previewPath = directory.appendingPathComponent("mobile.sqlite").path }
             #if os(macOS)
             let marker = directory.appendingPathComponent("sample-v1")
-            if !FileManager.default.fileExists(atPath: marker.path),
+            if SyncProfile.preview == nil, !FileManager.default.fileExists(atPath: marker.path),
                let sample = Bundle.main.url(forResource: "sample-data", withExtension: "json") {
                 let json = try String(contentsOf: sample, encoding: .utf8)
                 _ = try store.importJson(json: json, mode: .merge)
@@ -409,7 +414,7 @@ final class MobileBoard: ObservableObject {
             let last = defaults.string(forKey: "mobileSpace")
             if let space = spaces.first(where: { $0.id == last }) ?? spaces.first(where: { $0.name == "OpenBoard App" }) ?? spaces.first {
                 select(space)
-            } else {
+            } else if SyncProfile.preview == nil {
                 select(try store.createProject(name: "Inbox"))
             }
         } catch { self.error = error.userMessage }
@@ -419,6 +424,23 @@ final class MobileBoard: ObservableObject {
         guard let database else { return nil }
         do { return try action(database) }
         catch { self.error = error.userMessage; return nil }
+    }
+
+    func reloadPreview() {
+        guard let spaces = read({ try $0.projects(includeArchived: false) }) else { return }
+        if let next = spaces.first(where: { $0.id == project?.id }) ?? spaces.first {
+            select(next)
+        } else {
+            projects = []
+            project = nil
+            tasks = []
+            lanes = []
+            archived = []
+            labels = []
+            modules = []
+            pins = []
+        }
+        if tab == .search { refreshSearch() }
     }
 
     func select(_ next: Project) {
@@ -450,6 +472,7 @@ final class MobileBoard: ObservableObject {
 
     func refreshReminders(request: Bool = false) {
         #if os(iOS)
+        guard SyncProfile.preview == nil else { return }
         reminderUpdate?.cancel()
         let offsets = Set(["firstDueReminder", "secondDueReminder"].compactMap {
             DueReminderTiming(rawValue: defaults.string(forKey: $0) ?? "")?.daysBefore

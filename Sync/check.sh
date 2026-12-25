@@ -6,7 +6,7 @@ out=.build/sync
 mkdir -p "$out"
 cp Sources/OpenBoardCoreFFI/include/OpenBoardCoreFFI.h "$out"/
 echo 'module OpenBoardCoreFFI { header "OpenBoardCoreFFI.h" export * }' > "$out/module.modulemap"
-xcrun swiftc -D SYNC_TEST -I "$out" Sources/OpenBoardCore/OpenBoardCore.swift Sync/BoardSync.swift Sync/Check.swift core/target/release/libopenboard_core.a -liconv -lsqlite3 -o "$out/check"
+xcrun swiftc -D SYNC_TEST -I "$out" Sources/OpenBoardCore/OpenBoardCore.swift Sources/OpenBoard/BoardSync.swift Sync/Check.swift core/target/release/libopenboard_core.a -liconv -lsqlite3 -o "$out/check"
 python3 -B - "${1:-}" <<'PY'
 import os, sqlite3, base64, json, secrets, subprocess, sys, tempfile, threading, uuid
 from pathlib import Path

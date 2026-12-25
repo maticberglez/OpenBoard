@@ -27,6 +27,7 @@
 		0000000000000000000000D8 /* ../Sources/OpenBoard/TaskParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000074 /* ../Sources/OpenBoard/TaskParts.swift */; };
 		0000000000000000000000D9 /* ../Sources/OpenBoard/TaskTypeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* ../Sources/OpenBoard/TaskTypeSettings.swift */; };
 		0000000000000000000000DA /* ../Sources/OpenBoard/TaskSorting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000076 /* ../Sources/OpenBoard/TaskSorting.swift */; };
+		000000000000000000000301 /* ../Sources/OpenBoard/BoardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000311 /* ../Sources/OpenBoard/BoardSync.swift */; };
 		0000000000000000000000DB /* ../.build/mobile/device-core/OpenBoardCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* ../.build/mobile/device-core/OpenBoardCore.swift */; };
 /* End PBXBuildFile section */
 
@@ -53,6 +54,7 @@
 		000000000000000000000074 /* ../Sources/OpenBoard/TaskParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/TaskParts.swift; sourceTree = "<group>"; };
 		000000000000000000000075 /* ../Sources/OpenBoard/TaskTypeSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/TaskTypeSettings.swift; sourceTree = "<group>"; };
 		000000000000000000000076 /* ../Sources/OpenBoard/TaskSorting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/TaskSorting.swift; sourceTree = "<group>"; };
+		000000000000000000000311 /* ../Sources/OpenBoard/BoardSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/OpenBoard/BoardSync.swift; sourceTree = "<group>"; };
 		000000000000000000000077 /* ../.build/mobile/device-core/OpenBoardCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../.build/mobile/device-core/OpenBoardCore.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -89,6 +91,7 @@
 				000000000000000000000074 /* ../Sources/OpenBoard/TaskParts.swift */,
 				000000000000000000000075 /* ../Sources/OpenBoard/TaskTypeSettings.swift */,
 				000000000000000000000076 /* ../Sources/OpenBoard/TaskSorting.swift */,
+				000000000000000000000311 /* ../Sources/OpenBoard/BoardSync.swift */,
 				000000000000000000000077 /* ../.build/mobile/device-core/OpenBoardCore.swift */,
 				000000000000000000000002 /* Products */,
 			);
@@ -213,6 +216,7 @@
 				0000000000000000000000D8 /* ../Sources/OpenBoard/TaskParts.swift in Sources */,
 				0000000000000000000000D9 /* ../Sources/OpenBoard/TaskTypeSettings.swift in Sources */,
 				0000000000000000000000DA /* ../Sources/OpenBoard/TaskSorting.swift in Sources */,
+				000000000000000000000301 /* ../Sources/OpenBoard/BoardSync.swift in Sources */,
 				0000000000000000000000DB /* ../.build/mobile/device-core/OpenBoardCore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
