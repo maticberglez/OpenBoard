@@ -166,14 +166,20 @@ private struct BoardSurface: ViewModifier {
 
 struct SpaceBackdrop: View {
     let theme: SpaceTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         // Keep the Mac sidebar texture, using only the primary hue around the lanes.
         let single = SpaceTheme(colors: [theme.stops[0]], mode: .auto,
                                 intensity: theme.intensity, grain: theme.grain)
-        ThemeBackground(theme: single, progress: 0)
-            .opacity(min(theme.intensity * 1.2, scheme == .dark ? 0.9 : 0.74))
+        ZStack {
+            ThemeBackground(theme: single, progress: 0)
+                .id(single.stops.first)
+                .transition(.opacity)
+        }
+        .opacity(min(theme.intensity * 1.2, scheme == .dark ? 0.9 : 0.74))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.42), value: single)
     }
 }
 
@@ -317,16 +323,14 @@ private struct CardFrames: PreferenceKey {
 
 struct Lanes: View {
     @EnvironmentObject var board: MobileBoard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         GeometryReader { geo in
             if board.options.list {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         ForEach(board.visibleLanes, id: \.id) { lane in
-                            VStack(spacing: 0) {
-                                heading(lane)
-                                cards(lane)
-                            }.laneSurface()
+                            listLane(lane)
                         }
                         archive
                     }.padding(.horizontal, 6).padding(.bottom, 8)
@@ -361,6 +365,26 @@ struct Lanes: View {
             }
         }
         .onPreferenceChange(CardFrames.self) { board.cardFrames = $0 }
+    }
+
+    private func listLane(_ lane: Lane) -> some View {
+        let adjustment = board.listAdjustment(lane)
+        let active = board.drop?.listLane == lane.id && board.moving?.laneId != lane.id
+        let motion = reduceMotion || board.moving == nil ? nil : Board.motion
+        return VStack(spacing: 0) {
+            heading(lane).offset(y: adjustment.offset)
+                .animation(motion, value: adjustment.offset)
+            cards(lane)
+        }
+        .background {
+            Color.clear.laneSurface()
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(active ? 0.32 : 0), lineWidth: 2))
+                .padding(.bottom, -adjustment.growth)
+                .offset(y: adjustment.offset)
+                .animation(motion, value: board.drop)
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { board.listFrames[lane.id] = $0 }
+        .onDisappear { board.listFrames[lane.id] = nil }
     }
 
     private var archive: some View {
@@ -409,6 +433,7 @@ struct TaskFace: View {
     @Environment(\.colorScheme) var scheme
     @AppStorage("showCardDetails") private var showDetails = true
     let item: TaskItem
+    var lifted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -439,7 +464,7 @@ struct TaskFace: View {
             }
         }.padding(14).padding(.trailing, 38).contentShape(Rectangle())
         .background {
-            if board.options.list { Divider().frame(maxHeight: .infinity, alignment: .top) }
+            if board.options.list && !lifted { Divider().frame(maxHeight: .infinity, alignment: .top) }
             else {
                 let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                 shape.fill(Color(white: scheme == .dark ? 0.215 : 1))

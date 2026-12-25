@@ -72,7 +72,7 @@ struct TaskEditor: View {
             }.padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView {
                 fields.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
-            }.id(showingHistory).scrollDismissesKeyboard(.interactively)
+            }.id(showingHistory).id(reading).scrollDismissesKeyboard(.interactively)
         }
         #if os(iOS)
         .toolbar {
@@ -111,7 +111,7 @@ struct TaskEditor: View {
         VStack(alignment: .leading, spacing: 18) {
             if showingHistory {
                 TaskHistory(changes: history)
-            } else if reading, let item = original {
+            } else if reading, let item = expected {
                 details(item)
             } else {
                 titleInput
@@ -159,27 +159,27 @@ struct TaskEditor: View {
             }
             FlowLayout(spacing: 8) {
                 if let lane = board.lanes.first(where: { $0.id == item.laneId }) {
-                    PhoneChip { StatusIcon(status: lane.status); Text(lane.name) }
+                    PhoneChip(detail: true) { StatusIcon(status: lane.status); Text(lane.name) }
                         .accessibilityHint("Status")
                 }
                 if let type = board.types.first(where: { $0.kind == item.kind }) {
-                    PhoneChip { KindIcon(style: type.style, size: 18); Text(type.name) }
+                    PhoneChip(detail: true) { KindIcon(style: type.style, size: 22); Text(type.name) }
                         .accessibilityHint("Type")
                 }
                 if item.priority != .noPriority {
-                    PhoneChip { PriorityIcon(priority: item.priority); Text(item.priority.title) }
+                    PhoneChip(detail: true) { PriorityIcon(priority: item.priority); Text(item.priority.title) }
                         .accessibilityHint("Priority")
                 }
                 if let due = item.dueDate {
-                    PhoneChip { Image(systemName: "calendar"); Text(Day.label(for: due)) }
+                    PhoneChip(detail: true) { Image(systemName: "calendar"); Text(Day.label(for: due)) }
                         .foregroundStyle(item.status != .done && Day.isOverdue(due) ? Color.red : Color.primary)
                         .accessibilityHint("Due date")
                 }
                 if let module = board.modules.first(where: { $0.id == item.moduleId }) {
-                    PhoneChip { Image(systemName: "shippingbox"); Text(module.name) }
+                    PhoneChip(detail: true) { Image(systemName: "shippingbox"); Text(module.name) }
                         .accessibilityHint("Module")
                 }
-                ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
+                ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0, detail: true) }
             }
             if !item.notes.isEmpty {
                 TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
@@ -326,7 +326,17 @@ struct TaskEditor: View {
         task.dueDate = due
         if board.change({ _ = try $0.saveTaskEdit(task: task, expected: expected, pendingImages: images, pruneAttachments: false) }) {
             board.options.lane = destination
-            board.panel = nil
+            guard original != nil, let saved = board.tasks.first(where: { $0.id == task.id }) else {
+                board.panel = nil
+                return
+            }
+            session.finish()
+            titleFocused = false
+            self.expected = saved
+            images.removeAll()
+            expanded = nil
+            showingHistory = false
+            reading = true
         } else if let space = board.project { board.select(space) }
     }
 }

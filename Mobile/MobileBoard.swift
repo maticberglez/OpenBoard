@@ -92,11 +92,14 @@ final class MobileBoard: ObservableObject {
     struct Drop: Equatable {
         let id: String
         let after: Bool
+        var listLane: String? = nil
     }
     @Published var drop: Drop?
 
     private(set) var landing = false
     private var reorderIDs = Set<String>()
+    var listFrames: [String: CGRect] = [:]
+    private var listSlots: [String: [Drop]] = [:]
 
     func track(_ item: TaskItem, from start: CGPoint, to point: CGPoint) {
         guard !landing else { return }
@@ -104,7 +107,9 @@ final class MobileBoard: ObservableObject {
         drag.point = point
         if moving == nil {
             moving = item
-            if !options.list, let lane = lanes.first(where: { $0.id == item.laneId }) {
+            if options.list {
+                prepareListSlots(for: item)
+            } else if let lane = lanes.first(where: { $0.id == item.laneId }) {
                 let pinned = Set(pins.map(\.itemId))
                 reorderIDs = Set(cards(lane).filter {
                     $0.id != item.id && pinned.contains($0.id) == pinned.contains(item.id)
@@ -122,19 +127,72 @@ final class MobileBoard: ObservableObject {
         if near != nearLanes { nearLanes = near }
         let lane = target(at: point)?.id
         if lane != targetLane { targetLane = lane }
-        let next = cardTarget(at: point)
+        let next = lane.flatMap { $0 == moving?.laneId ? nil : listSlots[$0]?.last } ?? cardTarget(at: point)
         if next != drop { drop = next }
+    }
+
+    // Cache legal insertion points once. Pinned tasks stay above unpinned tasks,
+    // and only equal sort keys can swap their manual order.
+    private func prepareListSlots(for moving: TaskItem) {
+        let pinned = Set(pins.map(\.itemId))
+        func canPrecede(_ left: TaskItem, _ right: TaskItem) -> Bool {
+            if pinned.contains(left.id) != pinned.contains(right.id) { return pinned.contains(left.id) }
+            return options.sort.sorted([left, right]).first == left
+        }
+        for lane in visibleLanes {
+            let rows = cards(lane).filter { $0.id != moving.id }
+            let first = rows.prefix { !canPrecede(moving, $0) }.count
+            let last = first + rows.dropFirst(first).prefix { canPrecede($0, moving) }.count
+            listSlots[lane.id] = (first...last).map { index in
+                if index > first {
+                    return Drop(id: rows[index - 1].id, after: true, listLane: lane.id)
+                }
+                if index < rows.count {
+                    return Drop(id: rows[index].id, after: false, listLane: lane.id)
+                }
+                return Drop(id: rows.last?.id ?? lane.id, after: true, listLane: lane.id)
+            }
+        }
+    }
+
+    private func listTarget(at center: CGPoint, moving: TaskItem) -> Drop? {
+        guard let lane = listFrames.first(where: { $0.value.insetBy(dx: 0, dy: -5).contains(center) })?.key,
+              let slots = listSlots[lane], var choice = slots.first else { return nil }
+        for slot in slots.dropFirst() {
+            guard let frame = cardFrames[slot.id], center.y >= frame.midY else { break }
+            choice = slot
+        }
+        if lane == moving.laneId, let source = cardFrames[moving.id],
+           let edge = boundary(choice), edge == source.minY || edge == source.maxY { return nil }
+        return choice
+    }
+
+    private func boundary(_ drop: Drop) -> CGFloat? {
+        if let frame = cardFrames[drop.id] { return drop.after ? frame.maxY : frame.minY }
+        // In an empty lane the only visible element is its header.
+        return listFrames[drop.id]?.maxY
+    }
+
+    // Move the background and header independently of the measured list frames.
+    func listAdjustment(_ lane: Lane) -> (offset: CGFloat, growth: CGFloat) {
+        guard let moving, let source = cardFrames[moving.id], let target = drop?.listLane,
+              target != moving.laneId, let row = listFrames[lane.id],
+              let origin = listFrames[moving.laneId], let destination = listFrames[target] else { return (0, 0) }
+        let offset = (row.minY > destination.minY ? source.height : 0) - (row.minY > origin.minY ? source.height : 0)
+        let growth: CGFloat = lane.id == target ? source.height : lane.id == moving.laneId ? -source.height : 0
+        return (offset, growth)
     }
 
     // Shift the intervening cards by exactly the space the lifted card occupied.
     // The geometry outside each offset stays fixed until the store commits on release.
     func shift(for item: TaskItem) -> CGFloat {
-        guard let moving, let drop, item.id != moving.id, item.laneId == moving.laneId,
+        guard let moving, let drop, item.id != moving.id,
               let source = cardFrames[moving.id], let row = cardFrames[item.id],
-              let target = cardFrames[drop.id],
-              tasks.first(where: { $0.id == drop.id })?.laneId == moving.laneId else { return 0 }
+              let boundary = boundary(drop) else { return 0 }
+        if options.list {
+            guard drop.listLane != nil else { return 0 }
+        } else if item.laneId != moving.laneId { return 0 }
         let span = source.height + (options.list ? 0 : Self.cardGap)
-        let boundary = drop.after ? target.maxY : target.minY
         if row.midY > source.midY && row.midY < boundary { return -span }
         if row.midY < source.midY && row.midY > boundary { return span }
         return 0
@@ -162,6 +220,7 @@ final class MobileBoard: ObservableObject {
                 return crossed.map { Drop(id: $0, after: down) }
             }
             center = CGPoint(x: source.midX, y: source.midY + dy)
+            if !listFrames.isEmpty { return listTarget(at: center, moving: moving) }
         }
         let margin = options.list ? 0 : Self.cardGap / 2
         guard let pair = cardFrames.first(where: { $0.key != moving.id && $0.value.insetBy(dx: 0, dy: -margin).contains(center) }),
@@ -179,14 +238,10 @@ final class MobileBoard: ObservableObject {
         }
         let destination = cardTarget(at: point)
         let finalY: CGFloat
-        if let destination, let frame = cardFrames[destination.id],
-           tasks.first(where: { $0.id == destination.id })?.laneId == moving.laneId {
+        if let destination, let edge = boundary(destination) {
             let gap = options.list ? 0 : Self.cardGap
-            let boundary = destination.after ? frame.maxY + gap : frame.minY
+            let boundary = edge + (destination.after ? gap : 0)
             finalY = boundary > source.minY ? boundary - source.height - gap : boundary
-        } else if options.list {
-            finishDrag(at: point)
-            return
         } else {
             finalY = source.minY
         }
@@ -207,10 +262,10 @@ final class MobileBoard: ObservableObject {
 
     private func commitDrop(_ drop: Drop?) {
         defer { cancelMove() }
-        guard let moving, let drop,
-              let other = tasks.first(where: { $0.id == drop.id }),
-              let lane = lanes.first(where: { $0.id == other.laneId }) else { return }
-        _ = move(moving.id, to: lane, before: drop.id, after: drop.after)
+        guard let moving, let drop else { return }
+        let destination = drop.listLane ?? tasks.first(where: { $0.id == drop.id })?.laneId
+        guard let lane = lanes.first(where: { $0.id == destination }) else { return }
+        _ = move(moving.id, to: lane, before: drop.id == lane.id ? nil : drop.id, after: drop.after)
     }
 
     var targets: [String: CGRect] = [:]
@@ -225,6 +280,7 @@ final class MobileBoard: ObservableObject {
         landing = false
         nearLanes = false
         reorderIDs.removeAll()
+        listSlots.removeAll()
         drag.point = nil
         drop = nil
         moving = nil
@@ -493,6 +549,16 @@ final class MobileBoard: ObservableObject {
                 _ = try store.pinItem(kind: .task, itemId: item.id)
             }
         }
+    }
+
+    func filter<Value>(by key: WritableKeyPath<BoardOptions, Value?>, value: Value) {
+        var filtered = BoardOptions(list: options.list, sort: options.sort)
+        filtered[keyPath: key] = value
+        filtered.lane = lanes.first { lane in
+            tasks.contains { $0.laneId == lane.id && filtered.matches($0) }
+        }?.id
+        options = filtered
+        showBoard()
     }
 
     func resetFilters() {

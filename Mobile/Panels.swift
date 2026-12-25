@@ -3,6 +3,11 @@ import SwiftUI
 struct PanelView: View {
     @EnvironmentObject var board: MobileBoard
     let panel: Panel
+    var back: (() -> Void)? = nil
+    @ViewState private var management: Panel?
+    @ViewState private var editingID: String?
+    @ViewState private var moduleNotes = ""
+    @ViewState private var sections: Set<String> = []
     @ViewState private var input = ""
     @ViewState private var color = "indigo"
     @ViewState private var icon = "folder.fill"
@@ -20,7 +25,11 @@ struct PanelView: View {
         case .sidebar, .overview, .search:
             page
         default:
-            sheet
+            if let management {
+                PanelView(panel: management, back: { self.management = nil }).id(management.id)
+            } else {
+                sheet
+            }
         }
     }
 
@@ -62,9 +71,12 @@ struct PanelView: View {
             case .create(let lane): TaskEditor(original: nil, lane: lane.id, defaults: board.options)
             default:
                 HStack {
+                    if let back, editingID == nil { Tool("Back", "chevron.left", action: back) }
                     Text(title).font(.phoneTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Tool("Close", "xmark") { board.panel = nil }
+                    Tool(editingID == nil ? "Close" : "Cancel", "xmark") {
+                        if editingID != nil { resetEditor() } else { board.panel = nil }
+                    }
                 }.padding(.horizontal, 16)
                 scrollingContent
             }
@@ -72,7 +84,7 @@ struct PanelView: View {
         .boardSurface()
         .font(.phoneBody)
         .onAppear {
-            if case .settings = panel, let space = board.project {
+            if case .settings = panel, input.isEmpty, let space = board.project {
                 input = space.name
                 icon = space.icon
                 color = space.color
@@ -94,9 +106,9 @@ struct PanelView: View {
         case .newProject: "New space"
         case .task: "Task"
         case .create: "New task"
-        case .types: "Task types"
-        case .labels: "Labels"
-        case .modules: "Modules"
+        case .types: editingID == nil ? "Task types" : "Edit task type"
+        case .labels: editingID == nil ? "Labels" : "Edit label"
+        case .modules: editingID == nil ? "Modules" : "Edit module"
         case .lanes: "Manage lanes"
         }
     }
@@ -152,36 +164,66 @@ struct PanelView: View {
                 }
             }
         case .types:
-            managedRows(board.types, id: \.id) { type in
-                managedRow(type.style, navigates: false)
+            if editingID == nil {
+                managedRows(board.types, id: \.id) { type in
+                    Button {
+                        input = type.name
+                        symbol = type.symbol
+                        color = type.color
+                        editingID = type.id
+                    } label: { managedRow(type.style) }
+                }
+                Text("Add task type").font(.phoneBody.bold()).padding(.top, 10)
             }
-            Text("Add task type").font(.phoneBody.bold()).padding(.top, 10)
-            addField("New type") { store, _ in
-                _ = try store.saveTaskType(item: TaskType(id: "", name: input, symbol: symbol, color: color))
+            addField(editingID == nil ? "New type" : "Type name") { store, _ in
+                _ = try store.saveTaskType(item: TaskType(id: editingID ?? "", name: input, symbol: symbol, color: color))
             }
+            Text("Task types are shared across all spaces.").font(.subheadline).foregroundStyle(.secondary)
             colors
             iconPicker
         case .labels:
-            managedRows(board.labels, id: \.id) { label in
-                Button {
-                    board.resetFilters()
-                    board.options.label = label.id
-                    board.showBoard()
-                } label: {
-                    managedRow(TaskKindStyle(title: label.name, symbol: "tag.fill", color: Palette.color(label.color)))
+            if editingID == nil {
+                managedRows(board.labels, id: \.id) { label in
+                    Button {
+                        input = label.name
+                        color = label.color
+                        editingID = label.id
+                    } label: { managedRow(labelStyle(label)) }
                 }
+                Text("Add label").font(.phoneBody.bold()).padding(.top, 10)
             }
-            Text("Add label").font(.phoneBody.bold()).padding(.top, 10)
-            addField("New label") { store, space in
-                _ = try store.createLabel(projectId: space.id, name: input, color: color)
+            addField(editingID == nil ? "New label" : "Label name") { store, space in
+                if var label = board.labels.first(where: { $0.id == editingID }) {
+                    label.name = input
+                    label.color = color
+                    _ = try store.updateLabel(label: label)
+                } else if editingID == nil {
+                    _ = try store.createLabel(projectId: space.id, name: input, color: color)
+                }
             }
             colors
         case .modules:
-            managedRows(board.modules, id: \.id) { module in moduleRow(module) }
-            Text("Add module").font(.phoneBody.bold()).padding(.top, 10)
-            addField("New module") { store, space in
-                _ = try store.createModule(projectId: space.id, name: input, description: "")
+            if editingID == nil {
+                managedRows(board.modules, id: \.id) { module in
+                    Button {
+                        input = module.name
+                        moduleNotes = module.description
+                        editingID = module.id
+                    } label: { managedRow(moduleStyle(module)) }
+                }
+                Text("Add module").font(.phoneBody.bold()).padding(.top, 10)
             }
+            addField(editingID == nil ? "New module" : "Module name") { store, space in
+                if var module = board.modules.first(where: { $0.id == editingID }) {
+                    module.name = input
+                    module.description = moduleNotes
+                    _ = try store.updateModule(module: module)
+                } else if editingID == nil {
+                    _ = try store.createModule(projectId: space.id, name: input, description: moduleNotes)
+                }
+            }
+            TextField("Description", text: $moduleNotes, axis: .vertical)
+                .textFieldStyle(.plain).lineLimit(2...6).padding(14).tile()
         case .lanes:
             managedRows(board.lanes, id: \.id, inset: 14) { lane in
                 HStack {
@@ -208,6 +250,22 @@ struct PanelView: View {
         }
     }
 
+    private func resetEditor() {
+        editingID = nil
+        input = ""
+        color = "indigo"
+        symbol = "checkmark.square"
+        moduleNotes = ""
+    }
+
+    private func labelStyle(_ label: TaskLabel) -> TaskKindStyle {
+        TaskKindStyle(title: label.name, symbol: "tag.fill", color: Palette.color(label.color))
+    }
+
+    private func moduleStyle(_ module: Module) -> TaskKindStyle {
+        TaskKindStyle(title: module.name, symbol: "shippingbox", color: .primary)
+    }
+
     private func managedRows<Item, Row: View>(_ items: [Item], id: KeyPath<Item, String>, inset: CGFloat = 52,
                                               @ViewBuilder row: @escaping (Item) -> Row) -> some View {
         VStack(spacing: 0) {
@@ -218,12 +276,12 @@ struct PanelView: View {
         }.tile()
     }
 
-    private func managedRow(_ style: TaskKindStyle, navigates: Bool = true) -> some View {
+    private func managedRow(_ style: TaskKindStyle, selected: Bool = false) -> some View {
         HStack(spacing: 12) {
             KindIcon(style: style, size: 26).accessibilityHidden(true)
             Text(style.title).font(.phoneBody.weight(.medium)).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
-            if navigates { Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary) }
+            Image(systemName: selected ? "checkmark" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
         }.padding(.horizontal, 14).frame(minHeight: 48).contentShape(Rectangle())
     }
 
@@ -259,9 +317,23 @@ struct PanelView: View {
             Divider()
             caption(board.project?.name ?? "Space")
             link("Space settings", "slider.horizontal.3", .settings)
-            link("Modules", "shippingbox", .modules)
-            link("Labels", "tag", .labels)
-            link("Task types", "checkmark.square", .types)
+            filters("Modules", "shippingbox", count: board.modules.count) {
+                ForEach(board.modules, id: \.id) { moduleRow($0) }
+            }
+            filters("Labels", "tag", count: board.labels.count) {
+                ForEach(board.labels, id: \.id) { label in
+                    Button { board.filter(by: \.label, value: label.id) } label: {
+                        managedRow(labelStyle(label), selected: board.options.label == label.id)
+                    }
+                }
+            }
+            filters("Task types", "checkmark.square", count: board.types.count) {
+                ForEach(board.types, id: \.id) { type in
+                    Button { board.filter(by: \.kind, value: type.kind) } label: {
+                        managedRow(type.style, selected: board.options.kind == type.kind)
+                    }
+                }
+            }
             if !board.pins.isEmpty {
                 caption("Pinned")
                 ForEach(board.pins, id: \.id) { pin in
@@ -275,13 +347,35 @@ struct PanelView: View {
         }
     }
 
+    @ViewBuilder private func filters<Rows: View>(_ name: String, _ symbol: String, count: Int,
+                                                 @ViewBuilder rows: () -> Rows) -> some View {
+        if count > 0 {
+            let open = sections.contains(name)
+            Button {
+                withAnimation(.snappy(duration: 0.22)) {
+                    if open { sections.remove(name) } else { sections.insert(name) }
+                }
+            } label: {
+                HStack {
+                    Image(systemName: symbol).frame(width: 28)
+                    Text(name)
+                    Spacer()
+                    Text(count, format: .number).font(.subheadline).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }.frame(minHeight: 46).contentShape(Rectangle())
+            }
+            if open { VStack(spacing: 0) { rows() }.tile() }
+        }
+    }
+
     private func caption(_ name: String) -> some View {
         Text(name).font(.phoneBody.bold()).foregroundStyle(.secondary).padding(.top, 14)
     }
 
     private var projectList: some View {
         ForEach(board.projects, id: \.id) { space in
-            Button { board.select(space) } label: {
+            Button { withAnimation(.smooth(duration: 0.32)) { board.select(space) } } label: {
                 HStack {
                     ProjectTile(icon: space.icon, size: 30)
                     Text(space.name)
@@ -301,11 +395,9 @@ struct PanelView: View {
 
     private func moduleRow(_ module: Module) -> some View {
         Button {
-            board.resetFilters()
-            board.options.module = module.id
-            board.showBoard()
+            board.filter(by: \.module, value: module.id)
         } label: {
-            managedRow(TaskKindStyle(title: module.name, symbol: "shippingbox", color: .primary))
+            managedRow(moduleStyle(module), selected: board.options.module == module.id)
         }.contextMenu {
             if board.pins.contains(where: { $0.itemId == module.id }) {
                 Button("Unpin") { board.change { try $0.unpinItem(kind: .module, itemId: module.id) } }
@@ -319,7 +411,9 @@ struct PanelView: View {
         let empty = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         func submit() {
             guard !empty, let project = board.project else { return }
-            if board.change({ try action($0, project) }) { input = "" }
+            if board.change({ try action($0, project) }) {
+                if editingID != nil { resetEditor() } else { input = ""; moduleNotes = "" }
+            }
         }
         return HStack(spacing: 10) {
             if case .types = panel {
@@ -331,10 +425,10 @@ struct PanelView: View {
             }
             TextField(name, text: $input).textFieldStyle(.plain).submitLabel(.done).onSubmit(submit)
             Button(action: submit) {
-                Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                Image(systemName: editingID == nil ? "plus" : "checkmark").font(.system(size: 17, weight: .semibold))
                     .frame(width: 34, height: 34).phoneGlass(Circle())
                     .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.disabled(empty).accessibilityLabel(name)
+            }.disabled(empty).accessibilityLabel(editingID == nil ? name : "Save")
         }.padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6).tile()
     }
 
@@ -365,6 +459,17 @@ struct PanelView: View {
         }
     }
 
+    private func manage(_ name: String, _ icon: String, _ panel: Panel) -> some View {
+        Button { management = panel } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 26)
+                Text(name)
+                Spacer()
+                Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+            }.frame(minHeight: 48).contentShape(Rectangle())
+        }
+    }
+
     private var spaceForm: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
@@ -375,6 +480,15 @@ struct PanelView: View {
                     Text("Save").padding(.horizontal, 9).actionPill()
                 }
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if case .settings = panel {
+                VStack(spacing: 0) {
+                    manage("Modules", "shippingbox", .modules)
+                    Divider().padding(.leading, 38)
+                    manage("Labels", "tag", .labels)
+                    Divider().padding(.leading, 38)
+                    manage("Task types", "checkmark.square", .types)
+                }.padding(.horizontal, 14).tile()
             }
             colors.onChange(of: color) { _, _ in
                 if color != board.project?.color { gradient = [] }
@@ -598,8 +712,11 @@ private struct TaskSearch: View {
         #if os(iOS)
         .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
             if searching {
-                Tool("Hide keyboard", "keyboard.chevron.compact.down") { searching = false }
-                    .padding(.bottom, 10)
+                Button { searching = false } label: {
+                    Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 19, weight: .medium))
+                        .frame(width: 50, height: 50).phoneGlass(Circle()).contentShape(Circle())
+                }.accessibilityLabel("Hide keyboard")
+                    .padding(.trailing, 16).padding(.bottom, 12)
             }
         }
         #endif

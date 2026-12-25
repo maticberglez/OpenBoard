@@ -33,6 +33,12 @@ func snapshot(_ board: MobileBoard) {
                 if findEditor(view)?.isEditable != true { try? capture("failed-edit") }
                 precondition(findEditor(view)?.isEditable == true, "Edit did not open the editor")
             }
+            @MainActor func tap(_ x: CGFloat, _ y: CGFloat) async {
+                let point = CGPoint(x: x, y: window.frame.height - window.contentLayoutRect.maxY + y)
+                mouse(.leftMouseDown, at: point)
+                mouse(.leftMouseUp, at: point)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
             // Mount the board after the preview window has its final size.
             board.tab = .spaces
             try? await Task.sleep(for: .milliseconds(350))
@@ -110,6 +116,18 @@ func snapshot(_ board: MobileBoard) {
                     precondition(editor.string.contains("print(name)"))
                 }
                 try capture(mode)
+                if ["modules", "manage-labels", "types"].contains(mode) {
+                    let before = board.options
+                    await tap(90, 110)
+                    try capture(mode + "-edit")
+                    precondition(board.panel != nil && board.options == before)
+                    await tap(view.bounds.width - 44, 110)
+                    precondition(board.panel != nil && board.options == before && board.error == nil)
+                }
+                if mode == "space-settings" {
+                    await tap(90, 200)
+                    try capture("space-management")
+                }
                 if mode == "task", case .task(let item) = board.panel,
                    let saved = board.tasks.first(where: { $0.id == item.id }) {
                     // Exercise the real history records in the disposable preview store.
@@ -224,12 +242,37 @@ func snapshot(_ board: MobileBoard) {
                         minimal.dueDate = nil
                         minimal.labelIds = []
                         minimal.notes = ""
+                        board.panel = nil
+                        try? await Task.sleep(for: .milliseconds(350))
                         board.panel = .task(minimal)
-                        try? await Task.sleep(for: .milliseconds(200))
+                        try? await Task.sleep(for: .milliseconds(450))
                         try capture("minimal")
                     }
                     board.panel = nil
                     try? await Task.sleep(for: .milliseconds(350))
+                }
+                if mode == "list" {
+                    // Show two neighboring lanes together even in the short preview.
+                    let all = board.tasks
+                    let visible = board.visibleLanes
+                    let sample = visible.prefix(2).compactMap { lane in
+                        board.cards(lane).first { row in !board.pins.contains { $0.itemId == row.id } }
+                    }
+                    precondition(sample.count == 2)
+                    board.tasks = sample
+                    try? await Task.sleep(for: .milliseconds(500))
+                    let source = board.cardFrames[sample[1].id]!
+                    let destination = board.cardFrames[sample[0].id]!
+                    let start = CGPoint(x: source.midX, y: source.midY)
+                    let end = CGPoint(x: destination.midX, y: destination.midY - 12)
+                    board.track(sample[1], from: start, to: end)
+                    try? await Task.sleep(for: .milliseconds(400))
+                    precondition(board.drop?.listLane == visible[0].id)
+                    precondition(board.shift(for: sample[0]) == source.height)
+                    try capture("cross-lane")
+                    board.cancelMove()
+                    board.tasks = all
+                    try? await Task.sleep(for: .milliseconds(250))
                 }
                 if mode == "move" {
                     let lane = board.lanes.first { $0.status == .done }!
@@ -246,6 +289,14 @@ func snapshot(_ board: MobileBoard) {
                     precondition(board.cards(lane).contains { $0.id == item.id })
                     precondition(board.move(item.id, to: origin))
                     board.options.lane = origin.id
+                    let saved = board.tasks.first { $0.id == item.id }!
+                    board.panel = .task(saved)
+                    try? await Task.sleep(for: .milliseconds(450))
+                    await editTask()
+                    await tap(view.bounds.width - 40, 44)
+                    precondition(board.panel != nil && findEditor(view)?.isEditable != true && board.error == nil)
+                    try capture("after-save")
+                    board.panel = nil
                 }
             }
         }
@@ -333,6 +384,26 @@ func snapshot(_ board: MobileBoard) {
                      && archived.laneId == beforeArchive.laneId && archived.notes == beforeArchive.notes)
         precondition(board.change { _ = try $0.restoreTask(id: edit.id) })
         precondition(board.tasks.contains(beforeArchive))
+        board.filter(by: \.module, value: edit.moduleId!)
+        precondition(board.options.module == edit.moduleId && board.options.priority == nil)
+        board.filter(by: \.kind, value: edit.kind)
+        precondition(board.options.kind == edit.kind && board.options.module == nil)
+        board.filter(by: \.label, value: edit.labelIds[0])
+        precondition(board.options.label == edit.labelIds[0] && board.options.kind == nil)
+        board.options = BoardOptions(list: true)
+        let other = board.cards(lane).first { row in !board.pins.contains { $0.itemId == row.id } }!
+        board.listFrames = [lane.id: CGRect(x: 0, y: 0, width: 300, height: 130),
+                            done.id: CGRect(x: 0, y: 140, width: 300, height: 138)]
+        board.cardFrames = [other.id: CGRect(x: 0, y: 58, width: 300, height: 72),
+                            beforeArchive.id: CGRect(x: 0, y: 198, width: 300, height: 80)]
+        let start = CGPoint(x: 80, y: 238)
+        let slot = CGPoint(x: 80, y: 70)
+        board.track(beforeArchive, from: start, to: slot)
+        precondition(board.drop?.listLane == lane.id && board.shift(for: other) == 80)
+        precondition(board.listAdjustment(lane).growth == 80 && board.listAdjustment(done).growth == -80)
+        board.release(at: slot, reduceMotion: false)
+        try? await Task.sleep(for: .milliseconds(450))
+        precondition(board.cards(lane).contains { $0.id == edit.id })
         print("Mobile board checks passed")
         NSApp.terminate(nil)
     }

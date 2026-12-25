@@ -24,11 +24,12 @@ struct PhonePress: ButtonStyle {
 }
 
 struct PhoneChip<Content: View>: View {
+    var detail = false
     @ViewBuilder let content: () -> Content
     var body: some View {
-        HStack(spacing: 5, content: content).lineLimit(1).frame(maxWidth: 182)
-            .font(.system(size: 14, weight: .medium))
-            .padding(.horizontal, 9).frame(minHeight: 28)
+        HStack(spacing: detail ? 7 : 5, content: content).lineLimit(1).frame(maxWidth: detail ? 238 : 182)
+            .font(.system(size: detail ? 16 : 14, weight: .medium))
+            .padding(.horizontal, detail ? 12 : 9).frame(minHeight: detail ? 36 : 28)
             .overlay(Capsule().strokeBorder(.primary.opacity(0.16)))
     }
 }
@@ -110,6 +111,7 @@ struct LabelPill: View {
     let label: TaskLabel
     // Board labels always show their color. Only the editor offers selection.
     var selected: Bool?
+    var detail = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -120,12 +122,12 @@ struct LabelPill: View {
             Circle()
                 .fill(active ? color : .clear)
                 .overlay(Circle().strokeBorder(active ? color : Color.secondary, lineWidth: 1.4))
-                .frame(width: editing ? 14 : 8, height: editing ? 14 : 8)
+                .frame(width: editing ? 14 : (detail ? 10 : 8), height: editing ? 14 : (detail ? 10 : 8))
                 .accessibilityHidden(true)
             Text(label.name).lineLimit(1).frame(maxWidth: editing ? 208 : 174, alignment: .leading)
         }
-        .font(.system(size: editing ? 17 : 14, weight: .medium))
-        .padding(.horizontal, editing ? 12 : 9).frame(minHeight: editing ? 38 : 30)
+        .font(.system(size: editing ? 17 : (detail ? 16 : 14), weight: .medium))
+        .padding(.horizontal, editing || detail ? 12 : 9).frame(minHeight: editing ? 38 : (detail ? 36 : 30))
         .background(active ? color.opacity(0.19) : Color.primary.opacity(0.045), in: Capsule())
         .overlay(Capsule().strokeBorder(active ? color.opacity(0.55) : Color.primary.opacity(0.16)))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
@@ -304,9 +306,8 @@ struct LiftedTask: View {
                 let origin = geo.frame(in: .global).origin
                 let anchor = UnitPoint(x: (drag.start.x - source.minX) / source.width,
                                        y: (drag.start.y - source.minY) / source.height)
-                TaskFace(item: item)
+                TaskFace(item: item, lifted: true)
                     .frame(width: source.width, height: source.height)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 9))
                     .overlay(alignment: .topTrailing) {
                         Image(systemName: "line.3.horizontal").font(.system(size: 20))
                             .frame(width: 44, height: 48)
