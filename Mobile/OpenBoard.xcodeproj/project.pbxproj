@@ -272,7 +272,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "OpenBoard Dev";
+				INFOPLIST_KEY_CFBundleDisplayName = OpenBoard;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 0.1;
@@ -281,7 +281,7 @@
 					"-liconv",
 					"-lsqlite3",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.maticberglez.openboard.dev;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maticberglez.openboard.mobile;
 				PRODUCT_NAME = OpenBoard;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = iphoneos;
