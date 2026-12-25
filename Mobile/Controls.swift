@@ -58,6 +58,8 @@ extension View {
 
 }
 
+#if os(macOS)
+// The Mac preview has no iPhone tab bar. The device uses a native TabView.
 struct DockBar: View {
     @EnvironmentObject var board: MobileBoard
 
@@ -65,18 +67,20 @@ struct DockBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
-            tab(.spaces, "Spaces", "square.stack.3d.up")
-            tab(.overview, "Overview", "square.grid.2x2")
-            tab(.board, board.options.list ? "List" : "Kanban",
-                board.options.list ? "list.bullet" : "rectangle.split.3x1")
-                .accessibilityHint(board.tab == .board ? (board.options.list ? "Switch to Kanban" : "Switch to List") : "Show board")
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                tab(.spaces, "Spaces", "square.stack.3d.up")
+                tab(.overview, "Overview", "square.grid.2x2")
+                tab(.board, board.options.list ? "List" : "Kanban",
+                    board.options.list ? "list.bullet" : "rectangle.split.3x1")
+                    .accessibilityHint(board.tab == .board ? (board.options.list ? "Switch to Kanban" : "Switch to List") : "Show board")
+            }
+            .padding(6)
+            .phoneGlass(Capsule(), interactive: false)
             tab(.search, "Search", "magnifyingglass")
+                .frame(width: 50).padding(6)
+                .phoneGlass(Circle())
         }
-        .padding(7)
-        .phoneGlass(Capsule(), interactive: false)
-        .background(.background, in: Capsule())
-        .shadow(color: .black.opacity(0.1), radius: 9, y: 4)
         .padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 4)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: board.tab)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: board.options.list)
@@ -99,6 +103,8 @@ struct DockBar: View {
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
+
+#endif
 
 struct LabelPill: View {
     let label: TaskLabel

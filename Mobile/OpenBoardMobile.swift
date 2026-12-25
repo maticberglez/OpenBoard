@@ -38,8 +38,8 @@ struct Phone: View {
             }
     }
 
-    @ViewBuilder private var page: some View {
-        switch board.tab {
+    @ViewBuilder private func page(_ tab: MainTab) -> some View {
+        switch tab {
         case .board:
             VStack(spacing: 0) {
                 Header()
@@ -53,10 +53,36 @@ struct Phone: View {
         }
     }
 
+    #if os(iOS)
+    private func spacePage(_ tab: MainTab) -> some View {
+        page(tab)
+            .background { SpaceBackdrop(theme: SpaceTheme(board.project)).ignoresSafeArea() }
+            .boardSurface()
+    }
+    #endif
+
     private var surface: some View {
         ZStack {
+            #if os(iOS)
+            TabView(selection: Binding(get: { board.tab }, set: board.activate)) {
+                Tab("Spaces", systemImage: "square.stack.3d.up", value: MainTab.spaces) {
+                    page(.spaces).boardSurface()
+                }
+                Tab("Overview", systemImage: "square.grid.2x2", value: MainTab.overview) {
+                    spacePage(.overview)
+                }
+                Tab(board.options.list ? "List" : "Kanban",
+                    systemImage: board.options.list ? "list.bullet" : "rectangle.split.3x1", value: MainTab.board) {
+                    spacePage(.board)
+                }
+                Tab("Search", systemImage: "magnifyingglass", value: MainTab.search, role: .search) {
+                    page(.search).boardSurface()
+                }
+            }
+            .tabViewStyle(.tabBarOnly)
+            #else
             VStack(spacing: 0) {
-                page
+                page(board.tab)
                 DockBar()
             }
             .background {
@@ -65,7 +91,6 @@ struct Phone: View {
                 }
             }
             .boardSurface()
-            #if os(macOS)
             .disabled(board.panel != nil)
             #endif
             if let moving = board.moving, board.presentingTargets {
