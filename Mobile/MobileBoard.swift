@@ -90,6 +90,7 @@ final class MobileBoard: ObservableObject {
     var presentingTargets: Bool { moving != nil && !landing }
     let drag = DragLocation()
     var cardFrames: [String: CGRect] = [:]
+    private(set) var liftFrame: CGRect?
     struct Drop: Equatable {
         let id: String
         let after: Bool
@@ -107,6 +108,7 @@ final class MobileBoard: ObservableObject {
         drag.start = start
         drag.point = point
         if moving == nil {
+            liftFrame = cardFrames[item.id]
             moving = item
             if options.list {
                 prepareListSlots(for: item)
@@ -124,7 +126,7 @@ final class MobileBoard: ObservableObject {
 
     func updateHover() {
         guard presentingTargets, let point = drag.point else { return }
-        let near = !dropBounds.isEmpty && point.y >= dropBounds.minY - 38
+        let near = !dropBounds.isEmpty && point.y >= dropBounds.minY - 10
         if near != nearLanes { nearLanes = near }
         let lane = target(at: point)?.id
         if lane != targetLane { targetLane = lane }
@@ -203,7 +205,7 @@ final class MobileBoard: ObservableObject {
         guard let moving, !dropBounds.contains(point) else { return nil }
         var center = point
         if let source = cardFrames[moving.id], drag.point != nil && !choosingLane {
-            let dy = point.y - drag.start.y
+            let dy = point.y - drag.start.y + (liftFrame?.minY ?? source.minY) - source.minY
             if !options.list {
                 // Use the leading edge against stationary midpoints. Keep the last crossed
                 // slot through gaps and past the ends, including when reversing direction.
@@ -249,7 +251,7 @@ final class MobileBoard: ObservableObject {
         landing = true
         drop = destination
         withAnimation(.easeOut(duration: options.list ? 0.16 : 0.22)) {
-            drag.point = CGPoint(x: drag.start.x, y: drag.start.y + finalY - source.minY)
+            drag.point = CGPoint(x: drag.start.x, y: drag.start.y + finalY - (liftFrame?.minY ?? source.minY))
         } completion: {
             guard self.landing, self.moving?.id == moving.id else { return }
             self.commitDrop(destination)
@@ -283,6 +285,7 @@ final class MobileBoard: ObservableObject {
         reorderIDs.removeAll()
         listSlots.removeAll()
         drag.point = nil
+        liftFrame = nil
         drop = nil
         moving = nil
         targetLane = nil

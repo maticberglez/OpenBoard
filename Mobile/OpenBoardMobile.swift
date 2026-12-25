@@ -103,7 +103,7 @@ struct Phone: View {
             .disabled(board.panel != nil)
             #endif
             if let moving = board.moving, !board.choosingLane, !board.nearLanes,
-               let source = board.cardFrames[moving.id], !source.isEmpty {
+               let source = board.liftFrame, !source.isEmpty {
                 LiftedTask(item: moving, drag: board.drag, source: source)
                     .transition(.identity)
                     .allowsHitTesting(false)
@@ -431,6 +431,63 @@ private struct KanbanPosition: ViewModifier {
     }
 }
 
+// Keep the recognizer mounted as its card scrolls offscreen. The lifted
+// overlay stays in window coordinates while the insertion slots move below it.
+private struct DragScroll: ViewModifier {
+    @EnvironmentObject private var board: MobileBoard
+    let lane: String?
+    @ViewState private var position = ScrollPosition(edge: .top)
+    @ViewState private var bounds = CGRect.zero
+    @ViewState private var metrics = Metrics()
+
+    private final class Metrics {
+        var offset: CGFloat = 0
+        var limit: CGFloat = 0
+    }
+
+    func body(content: Content) -> some View {
+        let moving = board.moving
+        let active = moving != nil && !board.choosingLane && (lane == nil || moving?.laneId == lane)
+        content
+            .scrollPosition($position)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bounds = $0 }
+            .onScrollGeometryChange(for: CGPoint.self) { geometry in
+                CGPoint(x: geometry.contentOffset.y + geometry.contentInsets.top,
+                        y: geometry.contentSize.height + geometry.contentInsets.top
+                           + geometry.contentInsets.bottom - geometry.containerSize.height)
+            } action: { _, value in
+                metrics.offset = value.x
+                metrics.limit = max(0, value.y)
+            }
+            .task(id: active ? moving?.id : nil) {
+                guard active else { return }
+                var last = ProcessInfo.processInfo.systemUptime
+                var offset = metrics.offset
+                var hasMoved = false
+                while !Task.isCancelled, board.presentingTargets, let point = board.drag.point {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let seconds = min(0.05, now - last)
+                    last = now
+                    hasMoved = hasMoved || abs(point.y - board.drag.start.y) > 5
+                    if hasMoved, !board.nearLanes, point.x >= bounds.minX, point.x <= bounds.maxX {
+                        let bottom = board.dropBounds.isEmpty ? bounds.maxY : min(bounds.maxY, board.dropBounds.minY - 10)
+                        let top = bounds.minY
+                        let band = max(1, min(68, (bottom - top) / 3))
+                        let down = max(0, 1 - (bottom - point.y) / band)
+                        let up = max(0, 1 - (point.y - top) / band)
+                        let speed = max(-1, min(1, down - up)) * 580
+                        let next = min(metrics.limit, max(0, offset + speed * seconds))
+                        if next != offset {
+                            offset = next
+                            position.scrollTo(y: next)
+                        }
+                    }
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+    }
+}
+
 struct Lanes: View {
     @EnvironmentObject var board: MobileBoard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -438,13 +495,13 @@ struct Lanes: View {
         GeometryReader { geo in
             if board.options.list {
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    VStack(spacing: 10) {
                         ForEach(board.visibleLanes, id: \.id) { lane in
                             listLane(lane)
                         }
                         archive
                     }.padding(.horizontal, 6).padding(.bottom, 8)
-                }
+                }.modifier(DragScroll(lane: nil))
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -452,11 +509,11 @@ struct Lanes: View {
                             VStack(spacing: 0) {
                                 heading(lane)
                                 ScrollView {
-                                    LazyVStack(spacing: MobileBoard.cardGap) {
+                                    VStack(spacing: MobileBoard.cardGap) {
                                         cards(lane)
                                         if lane.status == .done { archive }
                                     }.padding(.horizontal, 8).padding(.bottom, 12)
-                                }
+                                }.modifier(DragScroll(lane: lane.id))
                             }
                             .frame(width: min(460, geo.size.width * 0.91), height: geo.size.height)
                             .laneSurface()
@@ -474,7 +531,10 @@ struct Lanes: View {
                 .scrollIndicators(.hidden, axes: .horizontal)
             }
         }
-        .onPreferenceChange(CardFrames.self) { board.cardFrames = $0 }
+        .onPreferenceChange(CardFrames.self) {
+            board.cardFrames = $0
+            board.updateHover()
+        }
     }
 
     private func listLane(_ lane: Lane) -> some View {

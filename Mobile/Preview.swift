@@ -203,8 +203,9 @@ func snapshot(_ board: MobileBoard) {
                     guard let source = board.cardFrames[rows[0].id], let target = board.cardFrames[rows[1].id] else {
                         preconditionFailure("Missing visible frames: \(board.cardFrames.count) recorded, \(dark)")
                     }
-                    let start = CGPoint(x: source.midX, y: source.midY)
-                    // Cross the next row without entering the lane picker on short screens.
+                    // Grab near the top so this fixed-slot test stays out of the
+                    // auto-scroll band on short screens, even with a pinned first row.
+                    let start = CGPoint(x: source.midX, y: source.minY + 12)
                     let end = CGPoint(x: start.x, y: start.y + target.midY - source.midY + 5
                                       - (mode == "kanban" ? source.height * 0.25 : 0))
                     if mode == "kanban" {
@@ -228,7 +229,8 @@ func snapshot(_ board: MobileBoard) {
                     try? await Task.sleep(for: .milliseconds(450))
                     precondition(board.shift(for: rows[1]) == -(source.height + (board.options.list ? 0 : MobileBoard.cardGap)),
                                  "Unexpected gap: moving \(board.moving?.title ?? "none") \(String(describing: board.drop)) source \(source) target \(target) frames \(board.cardFrames.count)")
-                    precondition(board.cardFrames[rows[1].id] == target)
+                    precondition(board.cardFrames[rows[1].id] == target,
+                                 "Unexpected scroll at \(end), picker \(board.dropBounds), target \(target) -> \(String(describing: board.cardFrames[rows[1].id]))")
                     precondition(board.presentingTargets && !board.targets.isEmpty)
                     try capture(mode == "kanban" ? "reorder" : "list-reorder")
                     if mode == "kanban", let todo = board.lanes.first(where: { $0.status == .todo }),
@@ -522,6 +524,26 @@ private func checkLaneReturn(_ board: MobileBoard, in view: NSView) async {
     guard let scroll = longLane(view), let document = scroll.documentView else {
         preconditionFailure("Long lane did not create a vertical scroll range")
     }
+    let item = board.cards(lane).first { $0.id.hasPrefix("scroll-test-") }!
+    let source = board.cardFrames[item.id]!
+    let start = CGPoint(x: source.midX, y: source.midY)
+    board.track(item, from: start, to: start)
+    try? await Task.sleep(for: .milliseconds(350))
+    let edge = CGPoint(x: start.x, y: board.dropBounds.minY - 15)
+    board.track(item, from: start, to: edge)
+    try? await Task.sleep(for: .milliseconds(850))
+    let down = scroll.contentView.bounds.minY
+    print("Stationary drag scrolled", down, "points")
+    precondition(down > 110 && board.liftFrame == source && board.drop != nil,
+                 "Holding near the bottom must scroll under the lifted card")
+    board.track(item, from: start, to: CGPoint(x: start.x, y: board.dropBounds.midY))
+    try? await Task.sleep(for: .milliseconds(250))
+    precondition(abs(scroll.contentView.bounds.minY - down) < 20, "Lane picker must stop scrolling")
+    board.track(item, from: start, to: CGPoint(x: start.x, y: 80))
+    try? await Task.sleep(for: .milliseconds(650))
+    precondition(scroll.contentView.bounds.minY < down - 60, "Top edge failed to scroll back")
+    board.cancelMove()
+    try? await Task.sleep(for: .milliseconds(300))
     document.scrollToVisible(CGRect(x: 0, y: document.bounds.maxY - 1, width: 1, height: 1))
     try? await Task.sleep(for: .milliseconds(500))
     precondition(scroll.contentView.bounds.minY > scroll.bounds.height && board.options.lane == lane.id,
