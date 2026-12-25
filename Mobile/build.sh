@@ -54,6 +54,9 @@ if [[ $mode == preview ]]; then
   open -n "$out/OpenBoard Preview.app"
 else
   cp Mobile/Info.plist "$app/"
+  xcrun actool Mobile/Assets.xcassets --compile "$app" --platform iphoneos --target-device iphone \
+    --minimum-deployment-target 18.0 --app-icon AppIcon --output-partial-info-plist "$out/icons.plist"
+  /usr/libexec/PlistBuddy -c "Merge '$out/icons.plist'" "$app/Info.plist"
   codesign --force --sign - "$app"
   mkdir -p dist
   ditto -c -k --keepParent "$out/Payload" "$out/OpenBoard.ipa"

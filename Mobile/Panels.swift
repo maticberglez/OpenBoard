@@ -551,14 +551,6 @@ private struct TaskSearch: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44)
                     }.accessibilityLabel("Clear search")
                 }
-                #if os(iOS)
-                if searching {
-                    Button { searching = false } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.accessibilityLabel("Hide keyboard")
-                }
-                #endif
             }.padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 50).phoneGlass(Capsule(), interactive: false)
             ScrollView {
                 if items.isEmpty {
@@ -599,6 +591,19 @@ private struct TaskSearch: View {
                 }
             }.scrollDismissesKeyboard(.interactively).id(query)
         }.padding(.horizontal, 16).padding(.top, 16)
+        #if os(iOS)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if searching {
+                    Spacer()
+                    Button { searching = false } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Hide keyboard")
+                }
+            }
+        }
+        #endif
     }
 }
 
@@ -609,30 +614,54 @@ private struct NotificationSettings: View {
     @AppStorage("dailyOverdueReminders") private var daily = false
     @AppStorage("overdueBadge") private var badge = false
 
-    private func timing(_ title: String, _ selection: Binding<DueReminderTiming>) -> some View {
-        Picker(title, selection: selection) {
-            ForEach(DueReminderTiming.allCases, id: \.self) { Text($0.title).tag($0) }
-        }.pickerStyle(.menu).frame(minHeight: 52)
+    private func timing(_ title: String, symbol: String, _ selection: Binding<DueReminderTiming>) -> some View {
+        Menu {
+            Picker(title, selection: selection) {
+                ForEach(DueReminderTiming.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).frame(width: 24)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(title).fixedSize()
+                        Spacer(minLength: 8)
+                        Text(selection.wrappedValue.title).foregroundStyle(.secondary).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                        Text(selection.wrappedValue.title).font(.subheadline).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.leading).padding(.vertical, 9)
+            .frame(minHeight: 54).contentShape(Rectangle())
+        }.menuIndicator(.hidden).accessibilityLabel(title).accessibilityValue(selection.wrappedValue.title)
     }
 
-    private func reminderSwitch(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
+    private func reminderSwitch(_ title: String, symbol: String, detail: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 24)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
             Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).tint(.green)
-        }.frame(minHeight: 56)
+        }.padding(.vertical, 12)
     }
 
     var body: some View {
         Text("Notifications").font(.phoneBody.bold()).padding(.top, 12)
         VStack(spacing: 0) {
-            timing("First reminder", $first)
-            Divider()
-            timing("Second reminder", $second)
-            Divider()
-            reminderSwitch("Repeat daily for overdue tasks", isOn: $daily)
-            Divider()
-            reminderSwitch("Show overdue task count on app icon", isOn: $badge)
+            timing("First reminder", symbol: "bell", $first)
+            Divider().padding(.leading, 36)
+            timing("Second reminder", symbol: "bell.badge", $second)
+            Divider().padding(.leading, 36)
+            reminderSwitch("Daily reminders", symbol: "repeat", detail: "For overdue tasks, starting the day after the due date.", isOn: $daily)
+            Divider().padding(.leading, 36)
+            reminderSwitch("App icon badge", symbol: "app.badge", detail: "Count overdue tasks across all active spaces.", isOn: $badge)
             #if os(iOS)
             if board.notificationsDenied {
                 Button("Allow notifications in Settings") {
@@ -646,7 +675,7 @@ private struct NotificationSettings: View {
         .onChange(of: second) { board.refreshReminders(request: second != .off) }
         .onChange(of: daily) { board.refreshReminders(request: daily) }
         .onChange(of: badge) { board.refreshReminders(request: badge) }
-        Text("Reminders arrive at 9 AM local time. Daily reminders start the day after the due date. The badge counts overdue tasks across all active spaces.")
+        Text("Reminders arrive at 9 AM local time.")
             .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

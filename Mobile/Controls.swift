@@ -144,13 +144,14 @@ struct LaneChooser: View {
         let rows = (board.lanes.count + columns - 1) / columns
         VStack(spacing: 10) {
             if !dragging {
-                HStack {
-                    Text("Move to").font(.phoneBody.bold())
-                    Spacer()
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title).font(.phoneBody.weight(.semibold))
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                        Text("Move to").font(.subheadline).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                     Tool("Cancel", "xmark") { board.cancelMove() }
-                }
-                Text(item.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(.secondary)
+                }.padding(.leading, 6)
             }
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: columns), spacing: 6) {
@@ -190,15 +191,12 @@ struct LaneChooser: View {
 }
 
 struct MoveGrip: View {
-    @EnvironmentObject var board: MobileBoard
     let item: TaskItem
     var body: some View {
-        Button { board.choosingLane = true; board.moving = item } label: {
-            Image(systemName: "line.3.horizontal").font(.system(size: 20)).foregroundStyle(.secondary)
-                .frame(width: 44, height: 48).contentShape(Rectangle())
-        }
-        .accessibilityLabel("Move \(item.title)").help("Drag or tap to move")
-        .modifier(CardDrag(item: item, handle: true))
+        Image(systemName: "line.3.horizontal").font(.system(size: 20)).foregroundStyle(.secondary)
+            .frame(width: 44, height: 48).contentShape(Rectangle())
+            .modifier(CardDrag(item: item, handle: true))
+            .accessibilityLabel("Move \(item.title)").help("Drag or tap to move")
     }
 }
 
@@ -211,11 +209,12 @@ struct CardDrag: ViewModifier {
 
     func body(content: Content) -> some View {
         let drag = DragGesture(minimumDistance: 4, coordinateSpace: .global)
+        let button = Button(action: open) { content }
         Group {
             #if os(iOS)
             if !handle {
                 // A quick swipe stays with the lane's scroll view.
-                content.highPriorityGesture(
+                button.simultaneousGesture(
                     LongPressGesture(minimumDuration: 0.22, maximumDistance: 9)
                         .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                         .updating($active) { value, state, _ in
@@ -228,14 +227,24 @@ struct CardDrag: ViewModifier {
                             if case .second(true, let movement?) = value { release(movement) }
                         })
             } else {
-                content.highPriorityGesture(immediate(drag))
+                button.highPriorityGesture(immediate(drag))
             }
             #else
-            content.highPriorityGesture(immediate(drag))
+            button.highPriorityGesture(immediate(drag))
             #endif
         }
         .onChange(of: active) { _, dragging in
             if !dragging && !board.landing && board.moving?.id == item.id { board.cancelMove() }
+        }
+    }
+
+    private func open() {
+        guard board.moving == nil else { return }
+        if handle {
+            board.choosingLane = true
+            board.moving = item
+        } else {
+            board.panel = .task(item)
         }
     }
 
@@ -255,17 +264,16 @@ struct CardDrag: ViewModifier {
 
 // Keep the drop targets visible under the finger.
 struct DragPreview: View {
-    let item: TaskItem
     @ObservedObject var drag: DragLocation
     let top: CGFloat
-    let destination: String?
+    let destination: String
 
     var body: some View {
         GeometryReader { geo in
             if let point = drag.point {
                 let width = min(210, geo.size.width * 0.58)
                 let origin = geo.frame(in: .global).origin
-                Text(destination.map { "Move to " + $0 } ?? item.title)
+                Text("Move to " + destination)
                     .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.75)
                     .contentTransition(.opacity)
                     .animation(.easeOut(duration: 0.14), value: destination)
@@ -288,19 +296,28 @@ final class DragLocation: ObservableObject {
 struct LiftedTask: View {
     let item: TaskItem
     @ObservedObject var drag: DragLocation
+    let source: CGRect
+
     var body: some View {
-        if let point = drag.point {
-            TaskFace(item: item)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.background, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(alignment: .topTrailing) {
-                    Image(systemName: "line.3.horizontal").font(.system(size: 20))
-                        .frame(width: 44, height: 48)
-                }
-                .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
-                .scaleEffect(1 - min(0.42, max(0, point.y - drag.start.y) / 650))
-                .offset(y: point.y - drag.start.y)
-                .allowsHitTesting(false)
+        GeometryReader { geo in
+            if let point = drag.point {
+                let origin = geo.frame(in: .global).origin
+                let anchor = UnitPoint(x: (drag.start.x - source.minX) / source.width,
+                                       y: (drag.start.y - source.minY) / source.height)
+                TaskFace(item: item)
+                    .frame(width: source.width, height: source.height)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(alignment: .topTrailing) {
+                        Image(systemName: "line.3.horizontal").font(.system(size: 20))
+                            .frame(width: 44, height: 48)
+                    }
+                    .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
+                    .scaleEffect(1 - min(0.42, max(0, point.y - drag.start.y) / 650), anchor: anchor)
+                    .position(x: source.midX - origin.x + point.x - drag.start.x,
+                              y: source.midY - origin.y + point.y - drag.start.y)
+            }
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

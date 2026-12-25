@@ -158,7 +158,14 @@ func snapshot(_ board: MobileBoard) {
                         try? await Task.sleep(for: .milliseconds(350))
                         precondition(board.targetLane == todo.id && board.nearLanes,
                                      "Expected \(todo.id) at \(frame), got \(String(describing: board.targetLane)) point \(String(describing: board.drag.point)) bounds \(board.dropBounds) targets \(board.targets)")
+                        precondition(board.hoverDestination == todo.name)
                         try capture("hover")
+                        if let current = board.targets[lane.id] {
+                            mouse(.leftMouseDragged, at: CGPoint(x: current.midX, y: current.midY))
+                            try? await Task.sleep(for: .milliseconds(260))
+                            precondition(board.targetLane == lane.id && board.hoverDestination == nil)
+                            try capture("current-lane")
+                        }
                         mouse(.leftMouseDragged, at: end)
                         try? await Task.sleep(for: .milliseconds(350))
                     }
@@ -172,7 +179,9 @@ func snapshot(_ board: MobileBoard) {
                     mouse(.leftMouseDown, at: start)
                     mouse(.leftMouseUp, at: start)
                     try? await Task.sleep(for: .milliseconds(350))
-                    precondition(board.panel?.id == "task-" + rows[0].id)
+                    guard case .task(let opened) = board.panel else { preconditionFailure("Tap failed to open details") }
+                    precondition(opened == rows[0] && findEditor(view) != nil)
+                    try capture(mode + "-details")
                     board.panel = nil
                     try? await Task.sleep(for: .milliseconds(350))
                 }

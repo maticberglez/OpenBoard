@@ -93,15 +93,20 @@ struct Phone: View {
             .boardSurface()
             .disabled(board.panel != nil)
             #endif
+            if let moving = board.moving, !board.choosingLane, !board.nearLanes,
+               let source = board.cardFrames[moving.id], !source.isEmpty {
+                LiftedTask(item: moving, drag: board.drag, source: source)
+                    .transition(.identity)
+                    .allowsHitTesting(false)
+            }
             if let moving = board.moving, board.presentingTargets {
                 if board.choosingLane {
                     Color.black.opacity(0.23).ignoresSafeArea().onTapGesture { board.cancelMove() }
                 }
                 LaneChooser(item: moving).frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                if board.nearLanes {
-                    DragPreview(item: moving, drag: board.drag, top: board.dropBounds.minY,
-                                destination: board.lanes.first { $0.id == board.targetLane && $0.id != moving.laneId }?.name)
+                if board.nearLanes, let destination = board.hoverDestination {
+                    DragPreview(drag: board.drag, top: board.dropBounds.minY, destination: destination)
                         .transition(.scale(scale: 0.7).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
@@ -441,9 +446,8 @@ struct MobileCard: View {
 
     var body: some View {
         let shift = board.shift(for: item)
-        Button { board.panel = .task(item) } label: {
-            TaskFace(item: item)
-        }
+        TaskFace(item: item)
+        .contentShape(Rectangle())
         .modifier(CardDrag(item: item))
         .accessibilityHint("Hold and drag to reorder")
         .overlay(alignment: .topTrailing) {
@@ -453,13 +457,6 @@ struct MobileCard: View {
                 #endif
         }
         .opacity(board.moving?.id == item.id && board.drag.point != nil ? 0.01 : 1)
-        .overlay {
-            if board.moving?.id == item.id && !board.choosingLane && !board.nearLanes {
-                LiftedTask(item: item, drag: board.drag)
-                    .transition(.scale(scale: 0.35).combined(with: .opacity))
-            }
-        }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: board.nearLanes)
         .offset(y: shift)
         .animation(reduceMotion || board.moving == nil ? nil : Board.motion, value: shift)
         .background {

@@ -82,6 +82,10 @@ final class MobileBoard: ObservableObject {
     @Published var choosingLane = false
     @Published var targetLane: String?
     @Published var nearLanes = false
+    var hoverDestination: String? {
+        guard let moving, let targetLane, targetLane != moving.laneId else { return nil }
+        return lanes.first { $0.id == targetLane }?.name
+    }
     var presentingTargets: Bool { moving != nil && !landing }
     let drag = DragLocation()
     var cardFrames: [String: CGRect] = [:]
