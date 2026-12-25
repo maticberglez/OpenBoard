@@ -650,17 +650,19 @@ struct MobileCard: View {
 
     var body: some View {
         let shift = board.shift(for: item)
+        let lifted = board.moving?.id == item.id && board.drag.point != nil
         TaskFace(item: item)
+        .opacity(lifted ? 0 : 1)
         .contentShape(Rectangle())
         .modifier(CardDrag(item: item))
         .accessibilityHint("Hold and drag to reorder")
         .overlay(alignment: .topTrailing) {
             MoveGrip(item: item)
+                .opacity(lifted ? 0.02 : 1)
                 #if os(iOS)
                 .contextMenu { actions }
                 #endif
         }
-        .opacity(board.moving?.id == item.id && board.drag.point != nil ? 0.01 : 1)
         .offset(y: shift)
         .animation(reduceMotion || board.moving == nil ? nil : Board.motion, value: shift)
         .background {

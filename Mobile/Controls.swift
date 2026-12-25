@@ -209,33 +209,55 @@ struct MoveGrip: View {
 }
 
 #if os(iOS)
-// Let the lane pan win when a finger moves before the hold. Once the hold
-// succeeds, the same recognizer tracks the lift through release or cancellation.
-private struct CardHold: UIGestureRecognizerRepresentable {
+// A single touch surface owns both gestures. Moving before the hold gives
+// the enclosing scroll view the pan. A recognized hold rules out a tap.
+private struct CardTouch: UIViewRepresentable {
     let board: MobileBoard
     let item: TaskItem
     let reduceMotion: Bool
 
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let hold = UILongPressGestureRecognizer()
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:)))
         hold.minimumPressDuration = 0.3
         hold.allowableMovement = 8
-        return hold
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap))
+        tap.require(toFail: hold)
+        view.addGestureRecognizer(hold)
+        view.addGestureRecognizer(tap)
+        return view
     }
 
-    func handleUIGestureRecognizerAction(_ hold: UILongPressGestureRecognizer, context: Context) {
-        let point = hold.location(in: nil)
-        switch hold.state {
-        case .began:
-            guard board.moving == nil else { return }
-            board.track(item, from: point, to: point)
-        case .changed where board.moving?.id == item.id:
-            board.track(item, from: board.drag.start, to: point)
-        case .ended where board.moving?.id == item.id:
-            board.release(at: point, reduceMotion: reduceMotion)
-        case .cancelled, .failed:
-            if board.moving?.id == item.id && !board.landing { board.cancelMove() }
-        default: break
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.card = self
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var card: CardTouch
+        init(_ card: CardTouch) { self.card = card }
+
+        @objc func tap() {
+            if card.board.moving == nil { card.board.panel = .task(card.item) }
+        }
+
+        @objc func hold(_ gesture: UILongPressGestureRecognizer) {
+            let board = card.board
+            let item = card.item
+            let point = gesture.location(in: nil)
+            switch gesture.state {
+            case .began:
+                guard board.moving == nil else { return }
+                board.track(item, from: point, to: point)
+            case .changed where board.moving?.id == item.id:
+                board.track(item, from: board.drag.start, to: point)
+            case .ended where board.moving?.id == item.id:
+                board.release(at: point, reduceMotion: card.reduceMotion)
+            case .cancelled, .failed:
+                if board.moving?.id == item.id && !board.landing { board.cancelMove() }
+            default: break
+            }
         }
     }
 }
@@ -254,7 +276,11 @@ struct CardDrag: ViewModifier {
         Group {
             #if os(iOS)
             if !handle {
-                button.gesture(CardHold(board: board, item: item, reduceMotion: reduceMotion))
+                content
+                    .overlay { CardTouch(board: board, item: item, reduceMotion: reduceMotion) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { open() }
             } else {
                 button.highPriorityGesture(immediate(drag))
             }

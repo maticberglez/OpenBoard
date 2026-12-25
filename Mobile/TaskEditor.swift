@@ -185,11 +185,9 @@ struct TaskEditor: View {
                 }
                 ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0, detail: true) }
             }
-            if !item.notes.isEmpty {
+            if !item.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
                           session: session, readOnly: true)
-            } else {
-                Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: 3) {
                 timestamp("Created", item.createdAt)
