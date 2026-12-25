@@ -84,6 +84,7 @@ func snapshot(_ board: MobileBoard) {
                 if mode == "create" { board.newTask() }
                 if mode == "task", var example = board.tasks.first {
                     example.dueDate = Day.today
+                    example.moduleId = board.modules.first?.id
                     example.notes = "<strong>Launch</strong> with <span style=\"color: green\">confidence</span>\n- [ ] Review <em>copy</em>\n    - [x] Check links\n    - [ ] Review images"
                     board.panel = .task(example)
                 }
@@ -109,6 +110,24 @@ func snapshot(_ board: MobileBoard) {
                     precondition(editor.string.contains("print(name)"))
                 }
                 try capture(mode)
+                if mode == "task", case .task(let item) = board.panel,
+                   let saved = board.tasks.first(where: { $0.id == item.id }) {
+                    // Exercise the real history records in the disposable preview store.
+                    var changed = item
+                    changed.priority = .urgent
+                    precondition(board.change { _ = try $0.updateTask(task: changed) })
+                    let history = CGPoint(x: view.bounds.width - 132, y: window.frame.height - window.contentLayoutRect.maxY + 44)
+                    mouse(.leftMouseDown, at: history)
+                    mouse(.leftMouseUp, at: history)
+                    try? await Task.sleep(for: .milliseconds(350))
+                    precondition(findEditor(view) == nil)
+                    try capture("history")
+                    mouse(.leftMouseDown, at: history)
+                    mouse(.leftMouseUp, at: history)
+                    try? await Task.sleep(for: .milliseconds(350))
+                    precondition(findEditor(view)?.isEditable == false)
+                    precondition(board.change { _ = try $0.updateTask(task: saved) })
+                }
                 if mode == "archive" {
                     precondition(!board.archived.isEmpty)
                     board.options.list = true
@@ -198,6 +217,17 @@ func snapshot(_ board: MobileBoard) {
                     guard case .task(let opened) = board.panel else { preconditionFailure("Tap failed to open details") }
                     precondition(opened == rows[0] && findEditor(view)?.isEditable != true)
                     try capture(mode + "-details")
+                    if mode == "kanban" {
+                        var minimal = opened
+                        minimal.priority = .noPriority
+                        minimal.moduleId = nil
+                        minimal.dueDate = nil
+                        minimal.labelIds = []
+                        minimal.notes = ""
+                        board.panel = .task(minimal)
+                        try? await Task.sleep(for: .milliseconds(200))
+                        try capture("minimal")
+                    }
                     board.panel = nil
                     try? await Task.sleep(for: .milliseconds(350))
                 }

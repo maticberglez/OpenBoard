@@ -596,15 +596,10 @@ private struct TaskSearch: View {
             }.scrollDismissesKeyboard(.interactively).id(query)
         }.padding(.horizontal, 16).padding(.top, 16)
         #if os(iOS)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                if searching {
-                    Spacer()
-                    Button { searching = false } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.offset(y: -8).padding(.trailing, 6).accessibilityLabel("Hide keyboard")
-                }
+        .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+            if searching {
+                Tool("Hide keyboard", "keyboard.chevron.compact.down") { searching = false }
+                    .padding(.bottom, 10)
             }
         }
         #endif

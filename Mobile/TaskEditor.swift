@@ -43,6 +43,8 @@ struct TaskEditor: View {
                 Spacer(minLength: 0)
                 if let item = expected {
                     Tool(showingHistory ? "Details" : "History", showingHistory ? "doc.text" : "clock.arrow.circlepath") {
+                        titleFocused = false
+                        session.finish()
                         if !showingHistory {
                             history = board.read { try $0.taskHistory(taskId: item.id) } ?? []
                         }
@@ -70,7 +72,7 @@ struct TaskEditor: View {
             }.padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView {
                 fields.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
-            }.scrollDismissesKeyboard(.interactively)
+            }.id(showingHistory).scrollDismissesKeyboard(.interactively)
         }
         #if os(iOS)
         .toolbar {
@@ -108,14 +110,7 @@ struct TaskEditor: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 18) {
             if showingHistory {
-                ForEach(history.indices, id: \.self) { i in
-                    let event = history[i]
-                    VStack(alignment: .leading) {
-                        Text(event.field.capitalized).bold()
-                        Text("\(event.oldValue) → \(event.newValue)")
-                        Text(Date(timeIntervalSince1970: Double(event.at) / 1000).formatted()).font(.caption)
-                    }.padding().tile()
-                }
+                TaskHistory(changes: history)
             } else if reading, let item = original {
                 details(item)
             } else {
@@ -162,58 +157,41 @@ struct TaskEditor: View {
                         .accessibilityLabel("Pinned")
                 }
             }
+            FlowLayout(spacing: 8) {
+                if let lane = board.lanes.first(where: { $0.id == item.laneId }) {
+                    PhoneChip { StatusIcon(status: lane.status); Text(lane.name) }
+                        .accessibilityHint("Status")
+                }
+                if let type = board.types.first(where: { $0.kind == item.kind }) {
+                    PhoneChip { KindIcon(style: type.style, size: 18); Text(type.name) }
+                        .accessibilityHint("Type")
+                }
+                if item.priority != .noPriority {
+                    PhoneChip { PriorityIcon(priority: item.priority); Text(item.priority.title) }
+                        .accessibilityHint("Priority")
+                }
+                if let due = item.dueDate {
+                    PhoneChip { Image(systemName: "calendar"); Text(Day.label(for: due)) }
+                        .foregroundStyle(item.status != .done && Day.isOverdue(due) ? Color.red : Color.primary)
+                        .accessibilityHint("Due date")
+                }
+                if let module = board.modules.first(where: { $0.id == item.moduleId }) {
+                    PhoneChip { Image(systemName: "shippingbox"); Text(module.name) }
+                        .accessibilityHint("Module")
+                }
+                ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
+            }
             if !item.notes.isEmpty {
                 TaskNotes(notes: .constant(item.notes), pending: .constant([]), taskID: item.id,
                           session: session, readOnly: true)
-            } else {
-                Text("No notes").foregroundStyle(.secondary)
             }
-            VStack(spacing: 0) {
-                detailRow("Status") {
-                    StatusIcon(status: item.status)
-                    Text(board.lanes.first { $0.id == item.laneId }?.name ?? item.status.title)
-                }
-                Divider()
-                detailRow("Priority") {
-                    PriorityIcon(priority: item.priority)
-                    Text(item.priority.title)
-                }
-                Divider()
-                detailRow("Type") {
-                    if let type = board.types.first(where: { $0.kind == item.kind }) {
-                        KindIcon(style: type.style, size: 24)
-                        Text(type.name)
-                    } else { Text("Task") }
-                }
-                Divider()
-                detailRow("Module") {
-                    Text(board.modules.first { $0.id == item.moduleId }?.name ?? "No module")
-                }
-                Divider()
-                detailRow("Due date") {
-                    Text(Day.date(from: item.dueDate)?.formatted(date: .abbreviated, time: .omitted) ?? "No date")
-                }
-            }.padding(.horizontal, 14).tile()
-            if !item.labelIds.isEmpty {
-                Text("Labels").font(.phoneBody.bold())
-                FlowLayout(spacing: 8) {
-                    ForEach(board.labels.filter { item.labelIds.contains($0.id) }, id: \.id) { LabelPill(label: $0) }
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
                 timestamp("Created", item.createdAt)
                 if let updated = history.first?.at, updated > item.createdAt + 1000 { timestamp("Updated", updated) }
                 if let completed = item.completedAt { timestamp("Completed", completed) }
-            }.font(.subheadline).foregroundStyle(.secondary)
-        }.onAppear { history = board.read { try $0.taskHistory(taskId: item.id) } ?? [] }
-    }
-
-    private func detailRow<Value: View>(_ name: String, @ViewBuilder value: () -> Value) -> some View {
-        HStack(spacing: 8) {
-            Text(name).foregroundStyle(.secondary).layoutPriority(1)
-            Spacer(minLength: 4)
-            value()
-        }.multilineTextAlignment(.trailing).padding(.vertical, 6).frame(minHeight: 46)
+            }.font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { history = board.read { try $0.taskHistory(taskId: item.id) } ?? [] }
     }
 
     private func timestamp(_ label: String, _ milliseconds: Int64) -> some View {
@@ -350,5 +328,106 @@ struct TaskEditor: View {
             board.options.lane = destination
             board.panel = nil
         } else if let space = board.project { board.select(space) }
+    }
+}
+
+private struct TaskHistory: View {
+    let changes: [TaskChange]
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            Text("Task history").font(.phoneTitle).accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 8)
+            if changes.isEmpty {
+                ContentUnavailableView("No changes yet", systemImage: "clock.arrow.circlepath")
+            }
+            ForEach(changes.indices, id: \.self) { index in
+                if index > 0 { Divider().padding(.leading, 32) }
+                HistoryEntry(change: changes[index])
+            }
+        }
+    }
+}
+
+private struct HistoryEntry: View {
+    let change: TaskChange
+    @ViewState private var expanded = false
+
+    private var symbol: String {
+        switch change.field {
+        case "created": "plus.circle"
+        case "title": "textformat"
+        case "notes": "text.alignleft"
+        case "status": "circle.dashed"
+        case "type": "square.grid.2x2"
+        case "priority": "cellularbars"
+        case "due date": "calendar"
+        case "module": "shippingbox"
+        case "labels": "tag"
+        case "archived": "archivebox"
+        case "restored": "arrow.uturn.backward"
+        case "attachment": "paperclip"
+        default: "pencil"
+        }
+    }
+
+    var body: some View {
+        let date = Date(timeIntervalSince1970: Double(change.at) / 1000)
+        let old = display(change.oldValue)
+        let new = display(change.newValue)
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol).frame(width: 22, height: 22).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(change.field.capitalized).font(.phoneBody.weight(.semibold)).fixedSize()
+                        Spacer(minLength: 8)
+                        Text(date.formatted(date: .numeric, time: .shortened)).font(.caption)
+                            .foregroundStyle(.secondary).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(change.field.capitalized).font(.phoneBody.weight(.semibold))
+                        Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if change.field == "created" {
+                    if !new.isEmpty { Text("In \(new)").foregroundStyle(.secondary) }
+                } else if !old.isEmpty || !new.isEmpty {
+                    if !old.isEmpty {
+                        Text(old).foregroundStyle(.secondary).strikethrough(change.field != "notes")
+                            .lineLimit(expanded ? nil : 3)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if !old.isEmpty { Image(systemName: "arrow.turn.down.right").font(.caption).foregroundStyle(.secondary) }
+                        Text(new.isEmpty ? "Removed" : new).italic(new.isEmpty).lineLimit(expanded ? nil : 3)
+                    }
+                    if [old, new].contains(where: { $0.count > 70 || $0.contains("\n") }) {
+                        Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
+                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.vertical, 14)
+    }
+
+    private func display(_ value: String) -> String {
+        if change.field == "due date", let date = Day.date(from: value) {
+            return date.formatted(date: .abbreviated, time: .omitted)
+        }
+        guard change.field == "notes", !value.isEmpty else { return value }
+        let note = RichNote.render(value)
+        var text = ""
+        note.enumerateAttribute(RichNote.source, in: NSRange(location: 0, length: note.length)) { source, range, _ in
+            let part = (note.string as NSString).substring(with: range)
+            if let marker = source as? String, part == "\u{FFFC}" {
+                text += marker == "---" ? "—" : marker.contains("[ ]") ? "☐ " : "☑ "
+            } else if let marker = source as? String, marker.hasPrefix("!["), let end = marker.range(of: "](") {
+                text += String(marker[..<end.lowerBound].dropFirst(2))
+            } else {
+                text += part == "•" ? "• " : part
+            }
+        }
+        return text.replacingOccurrences(of: "\u{200B}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
