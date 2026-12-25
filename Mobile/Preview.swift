@@ -391,6 +391,7 @@ func snapshot(_ board: MobileBoard) {
         precondition(board.tab == .search && board.searchQuery == "Check mobile")
         precondition(!board.searchResults.contains { $0.id == original.id })
         board.showBoard()
+        try? await Task.sleep(for: .milliseconds(400))
         board.panel = .task(board.tasks.first { $0.id == edit.id }!)
         try? await Task.sleep(for: .milliseconds(500))
         guard let reader = findEditor(view), let notes = reader.delegate as? NoteSession else {
@@ -400,6 +401,9 @@ func snapshot(_ board: MobileBoard) {
         var openedFile = false
         notes.openFile = { openedFile = $0.name == file.name && $0.data == file.data }
         precondition(notes.activate(at: 0) && openedFile)
+        var exported = false
+        notes.saveFile = { exported = $0.name == file.name && $0.data == file.data }
+        precondition(notes.activate(at: 0, save: true) && exported)
         board.panel = nil
         board.options.priority = .urgent
         board.options.sort = .priority

@@ -37,6 +37,17 @@ final class NoteSession: NSObject, ObservableObject {
     }
 
     var files: [String: PendingTaskImage] = [:]
+    var saveFile: (PendingTaskImage) -> Void = { _ in }
+    private var tint: Color = .gray
+    private var scheme: ColorScheme = .light
+
+    func setAppearance(tint: Color, scheme: ColorScheme) {
+        guard tint != self.tint || scheme != self.scheme else { return }
+        self.tint = tint
+        self.scheme = scheme
+        refreshFiles()
+    }
+
     var openFile: (PendingTaskImage) -> Void = { _ in }
     private var insertion: NSRange?
     private var lineWidth: CGFloat = 240
@@ -66,6 +77,10 @@ final class NoteSession: NSObject, ObservableObject {
         lineWidth = floor(width)
         updating = true
         decorate(storage)
+        #if os(macOS)
+        // Replacing a full-width attachment during layout invalidates its glyphs.
+        if let container = view?.textContainer { view?.layoutManager?.ensureLayout(for: container) }
+        #endif
         updating = false
     }
 
@@ -84,7 +99,7 @@ final class NoteSession: NSObject, ObservableObject {
             } else if let file = file(for: marker) {
                 var info = copy.attributes(at: range.location, effectiveRange: nil)
                 info[.attachment] = nil
-                let preview = RichNote.preview(file, width: lineWidth)
+                let preview = RichNote.preview(file, width: lineWidth, tint: tint, scheme: scheme)
                 info[.attachment] = preview
                 text.replaceCharacters(in: range, with: NSAttributedString(string: "\u{FFFC}", attributes: info))
             }
@@ -375,10 +390,14 @@ final class NoteSession: NSObject, ObservableObject {
         publish()
     }
 
-    func activate(at index: Int) -> Bool {
+    func activate(at index: Int, save: Bool = false) -> Bool {
         guard let storage, index >= 0, index < storage.length else { return false }
         if let marker = storage.attribute(RichNote.source, at: index, effectiveRange: nil) as? String,
-           let file = file(for: marker) { openFile(file); return true }
+           let file = file(for: marker) {
+            if save && !file.mimeType.hasPrefix("image/") { saveFile(file) }
+            else { openFile(file) }
+            return true
+        }
         if let link = storage.attribute(.link, at: index, effectiveRange: nil),
            let url = URL(string: String(describing: link)), ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") {
             #if os(macOS)
@@ -463,8 +482,12 @@ private final class MacNotes: NSTextView {
         let point = convert(event.locationInWindow, from: nil)
         if let manager = layoutManager, let container = textContainer {
             let local = CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-            let index = manager.characterIndex(for: local, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
-            if (delegate as? NoteSession)?.activate(at: index) == true { return }
+            let glyph = manager.glyphIndex(for: local, in: container)
+            if glyph < manager.numberOfGlyphs {
+                let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+                if rect.contains(local), (delegate as? NoteSession)?.activate(at: manager.characterIndexForGlyph(at: glyph),
+                    save: local.x >= rect.maxX - RichNote.saveWidth) == true { return }
+            }
         }
         super.mouseDown(with: event)
     }
@@ -552,12 +575,9 @@ extension NoteSession: UITextViewDelegate, UIGestureRecognizerDelegate {
             let glyph = manager.glyphIndex(for: local, in: view.textContainer)
             if glyph < manager.numberOfGlyphs {
                 let index = manager.characterIndexForGlyph(at: glyph)
-                if let marker = view.textStorage.attribute(RichNote.source, at: index, effectiveRange: nil) as? String,
-                   let file = file(for: marker),
-                   manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: view.textContainer).contains(local) {
-                    openFile(file)
-                    return
-                }
+                let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: view.textContainer)
+                if rect.contains(local), let marker = view.textStorage.attribute(RichNote.source, at: index, effectiveRange: nil) as? String,
+                   marker.hasPrefix("!["), activate(at: index, save: local.x >= rect.maxX - RichNote.saveWidth) { return }
             }
         }
         // Find the closest checkbox even when UIKit maps the tap to adjacent whitespace.

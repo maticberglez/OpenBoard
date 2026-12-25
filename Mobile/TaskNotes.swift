@@ -5,7 +5,21 @@ import UniformTypeIdentifiers
 import PhotosUI
 #endif
 
+private struct NoteExport: FileDocument {
+    static let readableContentTypes: [UTType] = [.pdf, .plainText]
+    let data: Data
+    init(_ data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        self.data = data
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
 struct TaskNotes: View {
+    @Environment(\.colorScheme) private var scheme
+    @ViewState private var export: PendingTaskImage?
+    @ViewState private var exporting = false
     @EnvironmentObject var board: MobileBoard
     @Binding var notes: String
     @Binding var pending: [PendingTaskImage]
@@ -56,6 +70,15 @@ struct TaskNotes: View {
                 }
             }
         }
+        .onChange(of: scheme, initial: true) { _, value in
+            session.setAppearance(tint: SpaceTheme.accent(of: board.project), scheme: value)
+        }
+        .fileExporter(isPresented: $exporting, document: export.map { NoteExport($0.data) },
+                      contentType: export?.mimeType == "application/pdf" ? .pdf : .plainText,
+                      defaultFilename: export?.name) { result in
+            export = nil
+            if case .failure(let error) = result { board.error = error.userMessage }
+        }
         .quickLookPreview($previewURL)
         .onChange(of: previewURL) { old, new in
             if let old, new == nil { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
@@ -66,6 +89,10 @@ struct TaskNotes: View {
             Button("Cancel", role: .cancel) {}
         }
         .onAppear {
+            session.saveFile = { [file = $export, showing = $exporting] value in
+                file.wrappedValue = value
+                showing.wrappedValue = true
+            }
             session.openFile = { [preview = $previewURL, weak board = board] file in
                 do {
                     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

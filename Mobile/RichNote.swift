@@ -139,32 +139,26 @@ enum RichNote {
         return attachment
     }
 
-    static func preview(_ file: PendingTaskImage, width: CGFloat) -> NSTextAttachment {
+    static let saveWidth: CGFloat = 44
+
+    @MainActor
+    static func preview(_ file: PendingTaskImage, width: CGFloat, tint: Color, scheme: ColorScheme) -> NSTextAttachment {
         let attachment = NSTextAttachment()
-        let box = CGSize(width: min(width, 260), height: 40)
-        let isImage = file.mimeType.hasPrefix("image/")
         func fitted(_ size: CGSize) -> CGSize {
             let ratio = min(1, width / max(1, size.width), 150 / max(1, size.height))
             return CGSize(width: size.width * ratio, height: size.height * ratio)
         }
-        let label = "📎 " + file.name
+        let isImage = file.mimeType.hasPrefix("image/")
         #if os(macOS)
-        let image: NSImage
         if isImage, let original = NSImage(data: file.data) {
-            image = NSImage(size: fitted(original.size), flipped: false) { rect in
+            let image = NSImage(size: fitted(original.size), flipped: false) { rect in
                 NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10).addClip()
                 original.draw(in: rect)
                 return true
             }
-        } else {
-            image = NSImage(size: box, flipped: false) { rect in
-                NSColor.systemGray.withAlphaComponent(0.13).setFill()
-                NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-                (label as NSString).draw(in: rect.insetBy(dx: 8, dy: 9), withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.labelColor])
-                return true
-            }
+            attachment.attachmentCell = NSTextAttachmentCell(imageCell: image)
+            return attachment
         }
-        attachment.attachmentCell = NSTextAttachmentCell(imageCell: image)
         #else
         if isImage, let original = UIImage(data: file.data) {
             let size = fitted(original.size)
@@ -173,15 +167,44 @@ enum RichNote {
                 UIBezierPath(roundedRect: rect, cornerRadius: 10).addClip()
                 original.draw(in: rect)
             }
-        } else {
-            attachment.image = UIGraphicsImageRenderer(size: box).image { _ in
-                let rect = CGRect(origin: .zero, size: box)
-                UIColor.systemGray.withAlphaComponent(0.13).setFill()
-                UIBezierPath(roundedRect: rect, cornerRadius: 8).fill()
-                (label as NSString).draw(in: rect.insetBy(dx: 8, dy: 9), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.label])
-            }
+            attachment.bounds = CGRect(origin: .zero, size: size)
+            return attachment
         }
-        attachment.bounds = CGRect(origin: .zero, size: attachment.image?.size ?? box)
+        #endif
+
+        let pdf = file.mimeType == "application/pdf"
+        let size = ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file)
+        let detail = (pdf ? "PDF" : "Plain text") + " · " + size
+        let box = CGSize(width: min(width, 390), height: 64)
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let row = HStack(spacing: 0) {
+            Image(systemName: pdf ? "doc.richtext" : "doc.text")
+                .foregroundStyle(tint)
+                .frame(width: 44)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: file.name).font(.system(size: 15, weight: .semibold)).truncationMode(.middle)
+                Text(verbatim: detail).font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "square.and.arrow.down")
+                .foregroundStyle(.secondary)
+                .frame(width: saveWidth)
+        }
+        .font(.system(size: 18, weight: .medium))
+        .frame(width: box.width, height: box.height - 6)
+        .background(.primary.opacity(scheme == .dark ? 0.08 : 0.035), in: shape)
+        .overlay(shape.strokeBorder(.primary.opacity(0.14), lineWidth: 0.6))
+        .padding(.vertical, 3)
+        .environment(\.colorScheme, scheme)
+        let renderer = ImageRenderer(content: row)
+        renderer.scale = 3
+        #if os(macOS)
+        if let image = renderer.nsImage { attachment.attachmentCell = NSTextAttachmentCell(imageCell: image) }
+        #else
+        attachment.image = renderer.uiImage
+        attachment.bounds = CGRect(origin: .zero, size: box)
+        attachment.accessibilityLabel = file.name + ", " + detail
         #endif
         return attachment
     }
