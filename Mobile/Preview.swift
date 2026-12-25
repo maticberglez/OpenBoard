@@ -7,6 +7,8 @@ func snapshot(_ board: MobileBoard) {
         checkRichEditor()
         let window = NSApp.windows.first { $0.isVisible }!
         let view = window.contentView!
+        await checkLaneReturn(board, in: view)
+        if ProcessInfo.processInfo.environment["MOBILE_LANE_ONLY"] == "1" { NSApp.terminate(nil); return }
         for dark in [false, true] {
             board.previewScheme = dark ? .dark : .light
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -407,6 +409,39 @@ func snapshot(_ board: MobileBoard) {
         print("Mobile board checks passed")
         NSApp.terminate(nil)
     }
+}
+
+// Check the rendered scroll offset as well as saved state. Either can reset independently.
+@MainActor
+private func checkLaneReturn(_ board: MobileBoard, in view: NSView) async {
+    func offset(_ root: NSView) -> CGFloat? {
+        if let scroll = root as? NSScrollView, let document = scroll.documentView,
+           document.bounds.width > scroll.bounds.width * 2 {
+            return scroll.contentView.bounds.minX
+        }
+        for child in root.subviews {
+            if let x = offset(child) { return x }
+        }
+        return nil
+    }
+    var initial = board.options
+    initial.lane = initial.lane ?? board.visibleLanes.first?.id
+    let lane = board.visibleLanes.first { $0.status == .doing }!
+    try? await Task.sleep(for: .milliseconds(350))
+    board.options.lane = lane.id
+    try? await Task.sleep(for: .milliseconds(500))
+    guard let before = offset(view), before > 100 else { preconditionFailure("Could not reach In Progress: \(String(describing: offset(view)))") }
+    board.activate(.board)
+    try? await Task.sleep(for: .milliseconds(500))
+    precondition(board.options.list && board.options.lane == lane.id, "List discarded the selected lane")
+    board.activate(.board)
+    try? await Task.sleep(for: .milliseconds(500))
+    guard let after = offset(view), abs(after - before) < 1, board.options.lane == lane.id else {
+        preconditionFailure("Kanban reset: \(before) -> \(String(describing: offset(view))), saved \(String(describing: board.options.lane))")
+    }
+    print("Kanban → List → Kanban retained \(lane.name) at \(after)")
+    board.options = initial
+    try? await Task.sleep(for: .milliseconds(350))
 }
 
 @MainActor
