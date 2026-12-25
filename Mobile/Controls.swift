@@ -134,6 +134,8 @@ struct LaneChooser: View {
 
     var body: some View {
         let dragging = board.drag.point != nil
+        let columns = dragging ? min(5, max(1, board.lanes.count)) : 2
+        let rows = (board.lanes.count + columns - 1) / columns
         VStack(spacing: 10) {
             if !dragging {
                 HStack {
@@ -145,23 +147,26 @@ struct LaneChooser: View {
                     .foregroundStyle(.secondary)
             }
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: columns), spacing: 6) {
                     ForEach(board.lanes, id: \.id) { lane in
                         let current = lane.id == item.laneId
                         let hovered = board.targetLane == lane.id && !current
                         Button { board.finishMove(to: lane) } label: {
-                            HStack {
+                            let layout = dragging ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
+                            layout {
                                 StatusIcon(status: lane.status)
-                                Text(lane.name).font(.system(size: 16, weight: .medium)).lineLimit(2)
-                                Spacer(minLength: 0)
-                                if current { Image(systemName: "checkmark") }
+                                Text(lane.name).font(.system(size: dragging ? 12 : 16, weight: .medium))
+                                    .lineLimit(2).minimumScaleFactor(0.8)
+                                if !dragging {
+                                    Spacer(minLength: 0)
+                                    if current { Image(systemName: "checkmark") }
+                                }
                             }
-                            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 54)
+                            .padding(.horizontal, dragging ? 2 : 10).frame(maxWidth: .infinity, minHeight: dragging ? 62 : 54)
                             .background(hovered ? Color.primary.opacity(0.25) : .primary.opacity(0.06),
                                         in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(hovered ? Color.primary : .clear, lineWidth: 2))
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hovered ? Color.primary : .clear, lineWidth: 2))
                         }
-                        .scaleEffect(hovered ? 1.035 : 1)
                         .animation(.snappy(duration: 0.2), value: hovered)
                         .disabled(current)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("phone")) } action: {
@@ -170,7 +175,7 @@ struct LaneChooser: View {
                     }
                 }
             }
-            .frame(height: min(300, CGFloat((board.lanes.count + 1) / 2) * 62))
+            .frame(height: min(300, CGFloat(rows) * (dragging ? 68 : 60) - 6))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("phone")) } action: { board.dropBounds = $0 }
         }
         .padding(dragging ? 8 : 16).boardSurface().clipShape(RoundedRectangle(cornerRadius: 24))
@@ -242,6 +247,27 @@ struct CardDrag: ViewModifier {
     }
 }
 
+// Keep the drop targets visible under the finger.
+struct DragPreview: View {
+    let item: TaskItem
+    @ObservedObject var drag: DragLocation
+    let top: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            if let point = drag.point {
+                let width = min(210, geo.size.width * 0.58)
+                Text(item.title).font(.subheadline.bold()).lineLimit(1)
+                    .padding(.horizontal, 12).frame(width: width, height: 40)
+                    .phoneGlass(Capsule(), interactive: false).background(.background, in: Capsule())
+                    .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                    .position(x: min(max(point.x, width / 2 + 8), geo.size.width - width / 2 - 8),
+                              y: min(point.y - 42, top - 40))
+            }
+        }
+    }
+}
+
 // Only the lifted row needs to redraw at finger speed.
 final class DragLocation: ObservableObject {
     var start = CGPoint.zero
@@ -261,6 +287,7 @@ struct LiftedTask: View {
                         .frame(width: 44, height: 48)
                 }
                 .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
+                .scaleEffect(1 - min(0.24, max(0, point.y - drag.start.y) / 850))
                 .offset(y: point.y - drag.start.y)
                 .allowsHitTesting(false)
         }

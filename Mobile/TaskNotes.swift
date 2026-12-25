@@ -1,4 +1,5 @@
 import SwiftUI
+import QuickLook
 import UniformTypeIdentifiers
 #if os(iOS)
 import PhotosUI
@@ -18,7 +19,7 @@ struct TaskNotes: View {
     @ViewState private var photo: PhotosPickerItem?
     #endif
     @ViewState private var importing = false
-    @ViewState private var attachments: [TaskAttachment] = []
+    @ViewState private var previewURL: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -51,14 +52,10 @@ struct TaskNotes: View {
                     }
                 }
             }
-            ForEach(attachments, id: \.id) { attachment in
-                DisclosureGroup(attachment.name) {
-                    StoredImage(id: attachment.id)
-                }
-            }
-            ForEach(pending, id: \.id) { image in
-                if notes.contains("openboard-attachment://" + image.id) { thumbnail(image.data) }
-            }
+        }
+        .quickLookPreview($previewURL)
+        .onChange(of: previewURL) { old, new in
+            if let old, new == nil { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
         }
         .alert("Insert link", isPresented: $linking) {
             TextField("URL", text: $url)
@@ -66,10 +63,26 @@ struct TaskNotes: View {
             Button("Cancel", role: .cancel) {}
         }
         .onAppear {
-            if let taskID { attachments = board.read { try $0.taskAttachments(taskId: taskID) } ?? [] }
+            session.openFile = { [preview = $previewURL, weak board = board] file in
+                do {
+                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let url = directory.appendingPathComponent((file.name as NSString).lastPathComponent)
+                    try file.data.write(to: url, options: .atomic)
+                    preview.wrappedValue = url
+                } catch { board?.error = error.userMessage }
+            }
+            if let taskID {
+                for file in board.read({ try $0.taskAttachments(taskId: taskID) }) ?? [] where notes.contains(file.id) {
+                    if session.files[file.id] == nil, let data = board.read({ try $0.attachmentData(id: file.id) }) {
+                        session.files[file.id] = PendingTaskImage(id: file.id, name: file.name, mimeType: file.mimeType, data: data)
+                    }
+                }
+                session.refreshFiles()
+            }
         }
         #if os(iOS)
-        .confirmationDialog("Attach image", isPresented: $sourcePicker) {
+        .confirmationDialog("Attach file", isPresented: $sourcePicker) {
             Button("Photo Library") { photos = true }
             Button("Choose File") { importing = true }
         }
@@ -87,14 +100,14 @@ struct TaskNotes: View {
             }
         }
         #endif
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png, .gif]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png, .gif, .heic, .webP, .tiff, .pdf, .plainText]) { result in
             do {
                 let url = try result.get()
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let info = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-                guard let mime = info.contentType?.preferredMIMEType, (info.fileSize ?? 0) <= 10 * 1024 * 1024 else {
-                    board.error = "Choose a PNG, JPEG or GIF up to 10 MB."
+                guard let type = info.contentType, let mime = type.conforms(to: .plainText) ? "text/plain" : type.preferredMIMEType, (info.fileSize ?? 0) <= 10 * 1024 * 1024 else {
+                    board.error = "Choose an image, PDF or text file up to 10 MB."
                     return
                 }
                 try attach(Data(contentsOf: url), name: url.lastPathComponent, mime: mime)
@@ -102,13 +115,15 @@ struct TaskNotes: View {
         }
     }
     private func attach(_ data: Data, name: String, mime: String) {
-        guard data.count <= 10 * 1024 * 1024 else { board.error = "Choose an image up to 10 MB."; return }
+        guard data.count <= 10 * 1024 * 1024 else { board.error = "Choose a file up to 10 MB."; return }
         let id = UUID().uuidString.lowercased()
-        pending.append(PendingTaskImage(id: id, name: name, mimeType: mime, data: data))
-        session.insert("\n![Image](openboard-attachment://\(id))\n")
+        let file = PendingTaskImage(id: id, name: name, mimeType: mime, data: data)
+        pending.append(file)
+        session.attach(file)
     }
 
-    private func chooseImage() {
+    private func chooseFile() {
+        session.rememberInsertion()
         #if os(iOS)
         sourcePicker = true
         #else
@@ -117,7 +132,7 @@ struct TaskNotes: View {
     }
 
     private func block(_ command: MarkdownBlockCommand) {
-        if command.id == "image" { chooseImage() }
+        if command.id == "image" { chooseFile() }
         else { session.block(command) }
     }
 
@@ -125,27 +140,7 @@ struct TaskNotes: View {
         NoteTools(session: session, block: block, link: {
             url = "https://"
             linking = true
-        }, attach: chooseImage)
+        }, attach: chooseFile)
     }
 
-}
-
-private struct StoredImage: View {
-    @EnvironmentObject var board: MobileBoard
-    let id: String
-    @ViewState private var data: Data?
-    var body: some View {
-        Group {
-            if let data { thumbnail(data) }
-            else { ProgressView() }
-        }.task { data = board.read { try $0.attachmentData(id: id) } }
-    }
-}
-
-@ViewBuilder private func thumbnail(_ data: Data) -> some View {
-    #if os(macOS)
-    if let image = NSImage(data: data) { Image(nsImage: image).resizable().scaledToFit() }
-    #else
-    if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit() }
-    #endif
 }

@@ -125,8 +125,9 @@ struct PanelView: View {
                 Image(systemName: "rectangle.stack").frame(width: 24)
                 Text("Card details")
                 Spacer()
-                Toggle("Show task details on cards", isOn: $showDetails).labelsHidden().toggleStyle(.switch)
+                Toggle("Show task details on cards", isOn: $showDetails).labelsHidden().toggleStyle(.switch).tint(.green)
             }.padding(.horizontal, 14).frame(minHeight: 56).tile()
+            NotificationSettings()
         case .sidebar: sidebar
         case .newProject, .settings: spaceForm
         case .overview: EmptyView()
@@ -590,5 +591,53 @@ private struct TaskSearch: View {
                 }
             }.scrollDismissesKeyboard(.interactively).id(query)
         }.padding(.horizontal, 16).padding(.top, 16)
+    }
+}
+
+private struct NotificationSettings: View {
+    @EnvironmentObject var board: MobileBoard
+    @AppStorage("dueAlerts") private var enabled = false
+    @AppStorage("dueEarly") private var early = false
+    @AppStorage("dueTime") private var time = 540
+
+    private func reminderSwitch(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).tint(.green)
+        }.frame(minHeight: 56)
+    }
+
+    private var clock: Binding<Date> {
+        Binding(get: {
+            MobileBoard.reminderDate(due: Day.today, minutes: time, early: false) ?? Date()
+        }, set: { date in
+            let calendar = Calendar.current
+            time = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        })
+    }
+
+    var body: some View {
+        Text("Notifications").font(.phoneBody.bold()).padding(.top, 12)
+        VStack(spacing: 0) {
+            reminderSwitch("Due date reminders", isOn: $enabled)
+            if enabled {
+                Divider()
+                reminderSwitch("Remind a day early", isOn: $early)
+                Divider()
+                DatePicker("Time", selection: clock, displayedComponents: .hourAndMinute).frame(minHeight: 54)
+                #if os(iOS)
+                if board.notificationsDenied {
+                    Button("Allow notifications in Settings") {
+                        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+                    }.frame(minHeight: 44)
+                }
+                #endif
+            }
+        }
+        .padding(.horizontal, 14).tile()
+        .onChange(of: enabled) { _, value in board.refreshReminders(request: value) }
+        .onChange(of: early) { board.refreshReminders() }
+        .onChange(of: time) { board.refreshReminders() }
     }
 }

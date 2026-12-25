@@ -21,7 +21,7 @@ func snapshot(_ board: MobileBoard) {
             board.tab = .spaces
             try? await Task.sleep(for: .milliseconds(350))
             let initialSpace = board.project!
-            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "archive", "general", "move"] {
+            for mode in ["kanban", "list", "alternate", "task", "editing", "code", "blocks", "labels", "create", "spaces", "overview", "recent", "search", "modules", "manage-labels", "types", "lanes", "archive", "general", "move"] {
                 if mode == "alternate" { board.select(board.projects[1]) }
                 if mode == "task" { board.select(initialSpace) }
                 board.options.list = mode == "list"
@@ -34,6 +34,10 @@ func snapshot(_ board: MobileBoard) {
                     precondition(editor.string.contains("Launch with confidence"))
                     precondition(!editor.string.contains("<"))
                     window.makeFirstResponder(editor)
+                    let session = editor.delegate as! NoteSession
+                    session.finish()
+                    session.focus()
+                    precondition(editor.window?.firstResponder === editor)
                     editor.scrollToVisible(editor.bounds)
                     editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
                 } else {
@@ -68,6 +72,10 @@ func snapshot(_ board: MobileBoard) {
                 if mode == "code", var example = board.tasks.last {
                     example.labelIds = board.labels.prefix(2).map(\.id)
                     example.notes = "## Example\n```swift\nlet name = \"OpenBoard\"\nprint(name)\n```\n- [ ] Test"
+                    board.panel = .task(example)
+                }
+                if mode == "blocks", var example = board.tasks.first {
+                    example.notes = "> A quotation that wraps across lines\n---\nUse <code>inline code</code> here.\n- [x] Finished"
                     board.panel = .task(example)
                 }
                 if mode == "move" { board.choosingLane = true; board.moving = board.tasks.first }
@@ -139,7 +147,17 @@ func snapshot(_ board: MobileBoard) {
                     precondition(board.shift(for: rows[1]) == -(source.height + (board.options.list ? 0 : MobileBoard.cardGap)),
                                  "Unexpected gap: moving \(board.moving?.title ?? "none") \(String(describing: board.drop)) source \(source) target \(target) frames \(board.cardFrames.count)")
                     precondition(board.cardFrames[rows[1].id] == target)
+                    precondition(board.presentingTargets && !board.targets.isEmpty)
                     try capture(mode == "kanban" ? "reorder" : "list-reorder")
+                    if mode == "kanban", let todo = board.lanes.first(where: { $0.status == .todo }),
+                       let frame = board.targets[todo.id] {
+                        mouse(.leftMouseDragged, at: CGPoint(x: frame.midX, y: frame.midY))
+                        try? await Task.sleep(for: .milliseconds(350))
+                        precondition(board.targetLane == todo.id && board.nearLanes)
+                        try capture("hover")
+                        mouse(.leftMouseDragged, at: end)
+                        try? await Task.sleep(for: .milliseconds(350))
+                    }
                     mouse(.leftMouseUp, at: end)
                     try? await Task.sleep(for: .milliseconds(450))
                     precondition(board.panel == nil && board.moving == nil)
@@ -361,6 +379,37 @@ private func checkRichEditor() {
     editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
     editor.insertText("\n", replacementRange: editor.selectedRange())
     precondition(RichNote.encode(editor.attributedString()) == "    - [x] Child\n    - [ ] ")
+    let strike = NSAttributedString.Key.strikethroughStyle
+    precondition(editor.attributedString().attribute(strike, at: 1, effectiveRange: nil) != nil)
+    session.check(at: 0)
+    precondition(editor.attributedString().attribute(strike, at: 1, effectiveRange: nil) == nil)
+    session.display("1. One\n2. Two\n3. Child\n4. Three")
+    editor.setSelectedRange(NSRange(location: (editor.string as NSString).range(of: "Child").location, length: 0))
+    session.indent(out: false)
+    let nested = RichNote.encode(editor.attributedString())
+    precondition(nested == "1. One\n2. Two\n    1. Child\n3. Three", nested)
+    session.indent(out: true)
+    precondition(RichNote.encode(editor.attributedString()) == "1. One\n2. Two\n3. Child\n4. Three")
+    session.display("> Quoted")
+    editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+    editor.insertText("\n", replacementRange: editor.selectedRange())
+    precondition(RichNote.encode(editor.attributedString()) == "> Quoted\n")
+    session.display("before after")
+    editor.setSelectedRange(NSRange(location: 6, length: 0))
+    session.rememberInsertion()
+    editor.setSelectedRange(NSRange(location: 12, length: 0))
+    let file = PendingTaskImage(id: "123", name: "Notes.txt", mimeType: "text/plain", data: Data("Hi".utf8))
+    session.attach(file)
+    precondition(RichNote.encode(editor.attributedString()) == "before![Notes.txt](openboard-attachment://123) after")
+    precondition(editor.attributedString().attribute(.attachment, at: 6, effectiveRange: nil) != nil)
+    var opened = false
+    session.openFile = { opened = $0.id == file.id }
+    precondition(session.activate(at: 6) && opened)
+    let rule = RichNote.render("---")
+    precondition(rule.length == 1 && rule.attribute(.attachment, at: 0, effectiveRange: nil) != nil)
+    precondition(!RichNote.render("```\nhello\n```").string.contains("❯"))
+    let alert = MobileBoard.reminderDate(due: "2027-01-01", minutes: 540, early: true)!
+    precondition(Day.string(from: alert) == "2026-12-31" && Calendar.current.component(.hour, from: alert) == 9)
     print("Live formatting, native typing, checklist and attachment checks passed")
 }
 #endif

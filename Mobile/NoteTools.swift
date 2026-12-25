@@ -56,7 +56,7 @@ struct NoteEdit {
         let source = text as NSString
         guard range.length == 0, range.location > 0, source.character(at: range.location - 1) == 10 else { return }
         let previous = source.substring(to: range.location - 1).components(separatedBy: "\n").last ?? ""
-        guard let match = previous.range(of: #"^\s*(?:[-*] (?:\[[xX ]\] )?|\d+\. |> )"#, options: .regularExpression) else { return }
+        guard let match = previous.range(of: #"^\s*(?:[-*] (?:\[[xX ]\] )?|\d+\. )"#, options: .regularExpression) else { return }
         var prefix = String(previous[match])
         if prefix == previous {
             range = NSRange(location: range.location - 1 - previous.utf16.count, length: previous.utf16.count + 1)
@@ -68,6 +68,18 @@ struct NoteEdit {
             prefix.replaceSubrange(digits, with: String(number + 1))
         }
         replace(prefix.replacingOccurrences(of: "[x]", with: "[ ]", options: .caseInsensitive))
+    }
+}
+
+private extension NoteTextColor {
+    var swatch: String {
+        switch self {
+        case .red: "🔴"
+        case .orange: "🟠"
+        case .green: "🟢"
+        case .blue: "🔵"
+        case .purple: "🟣"
+        }
     }
 }
 
@@ -95,13 +107,13 @@ struct NoteTools: View {
                     Divider()
                     ForEach(NoteTextColor.allCases, id: \.rawValue) { color in
                         Button { session.toggle(color.openingTag) } label: {
-                            Label(color.title, systemImage: "circle.fill").foregroundStyle(Palette.color(color.rawValue))
+                            Text("\(color.swatch)  \(color.title)")
                         }
                     }
                     if session.inList {
                         Divider()
                         Button("Insert link", systemImage: "link", action: link)
-                        Button("Attach image", systemImage: "paperclip", action: attach)
+                        Button("Attach file", systemImage: "paperclip", action: attach)
                     }
                 } label: { icon("textformat", "Format") }
                 Menu {
@@ -119,7 +131,7 @@ struct NoteTools: View {
                     Button { session.indent(out: false) } label: { icon("increase.indent", "Indent") }
                 } else {
                     Button(action: link) { icon("link", "Insert link") }
-                    Button(action: attach) { icon("paperclip", "Attach image") }
+                    Button(action: attach) { icon("paperclip", "Attach file") }
                 }
             }
             Button(action: session.finish) { icon("checkmark", "Finish editing notes").frame(maxWidth: session.coding ? 48 : nil) }

@@ -19,6 +19,8 @@ enum RichNote {
     static let tags = NSAttributedString.Key("OpenBoard.inline")
     static let source = NSAttributedString.Key("OpenBoard.marker")
     static let listIndent = NSAttributedString.Key("OpenBoard.listIndent")
+    static let checked = NSAttributedString.Key("OpenBoard.checked")
+    static let quote = NSAttributedString.Key("OpenBoard.quote")
     static let heading = NSAttributedString.Key("OpenBoard.heading")
     static let codeBlock = NSAttributedString.Key("OpenBoard.codeBlock")
     #if os(iOS)
@@ -48,9 +50,15 @@ enum RichNote {
         if let inset = attributes[listIndent] as? CGFloat {
             let list = paragraph.mutableCopy() as! NSMutableParagraphStyle
             list.firstLineHeadIndent = inset
-            list.headIndent = inset + 26
+            list.headIndent = inset + fontSize + 12
             list.paragraphSpacing = 7
             result[.paragraphStyle] = list
+        }
+        if attributes[quote] != nil {
+            let quoted = paragraph.mutableCopy() as! NSMutableParagraphStyle
+            quoted.firstLineHeadIndent = 3
+            quoted.headIndent = 20
+            result[.paragraphStyle] = quoted
         }
         if let marker = attributes[source] as? String, marker.hasPrefix("- ") || marker == "* " || marker == "> " {
             result[.kern] = 5
@@ -59,9 +67,9 @@ enum RichNote {
         }
         let formats = attributes[tags] as? [String] ?? []
         let level = attributes[heading] as? Int ?? 0
-        let size = level == 0 ? fontSize : CGFloat(26 - level * 2)
+        let size = fontSize * ([1: 1.8, 2: 1.45, 3: 1.16][level] ?? 1)
         let bold = level > 0 || formats.contains("<strong>")
-        let italic = formats.contains("<em>")
+        let italic = formats.contains("<em>") || attributes[quote] != nil
         let mono = formats.contains("<code>") || attributes[codeBlock] != nil
         let weight: NoteFont.Weight = bold ? .bold : .regular
         var font = mono ? NoteFont.monospacedSystemFont(ofSize: size - 1, weight: weight)
@@ -76,15 +84,20 @@ enum RichNote {
         result[.foregroundColor] = NoteColor.label
         #endif
 
+        if mono { result[.foregroundColor] = NoteColor.systemRed }
         if let color = NoteTextColor.allCases.first(where: { formats.contains($0.openingTag) }) {
             result[.foregroundColor] = NoteColor(Palette.color(color.rawValue))
         }
         result[.underlineStyle] = formats.contains("<u>") ? 1 : nil
-        result[.strikethroughStyle] = formats.contains("<s>") ? 1 : nil
+        result[.strikethroughStyle] = formats.contains("<s>") || (attributes[checked] != nil && attributes[source] == nil) ? 1 : nil
         result[.backgroundColor] = mono ? NoteColor.systemGray.withAlphaComponent(0.13) : nil
         let offset = formats.contains("<sub>") ? -3 : formats.contains("<sup>") ? 5 : 0
         result[.baselineOffset] = offset
         result[.font] = offset == 0 ? font : NoteFont.systemFont(ofSize: 12, weight: weight)
+        if let marker = attributes[source] as? String, marker.hasPrefix("```") {
+            result[.font] = NoteFont.systemFont(ofSize: 1)
+            result[.backgroundColor] = nil
+        }
         return result
     }
 
@@ -116,13 +129,79 @@ enum RichNote {
         #else
         let config = UIImage.SymbolConfiguration(pointSize: size, weight: .regular)
             .applying(UIImage.SymbolConfiguration(paletteColors: checked ? [.white, .systemOrange] : [.secondaryLabel]))
-        attachment.image = UIImage(systemName: symbol, withConfiguration: config)?.withRenderingMode(.alwaysOriginal)
-        attachment.bounds = CGRect(x: 0, y: -4, width: size, height: size)
+        let padded = CGSize(width: size + 8, height: size)
+        attachment.image = UIGraphicsImageRenderer(size: padded).image { _ in
+            UIImage(systemName: symbol, withConfiguration: config)?.withRenderingMode(.alwaysOriginal)
+                .draw(in: CGRect(x: 0, y: 0, width: size, height: size))
+        }
+        attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -4), size: padded)
         #endif
         return attachment
     }
 
-    static func render(_ text: String) -> NSMutableAttributedString {
+    static func preview(_ file: PendingTaskImage, width: CGFloat) -> NSTextAttachment {
+        let attachment = NSTextAttachment()
+        let box = CGSize(width: min(width, 260), height: 40)
+        let isImage = file.mimeType.hasPrefix("image/")
+        func fitted(_ size: CGSize) -> CGSize {
+            let ratio = min(1, width / max(1, size.width), 150 / max(1, size.height))
+            return CGSize(width: size.width * ratio, height: size.height * ratio)
+        }
+        let label = "📎 " + file.name
+        #if os(macOS)
+        let image: NSImage
+        if isImage, let original = NSImage(data: file.data) {
+            original.size = fitted(original.size)
+            image = original
+        } else {
+            image = NSImage(size: box, flipped: false) { rect in
+                NSColor.systemGray.withAlphaComponent(0.13).setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+                (label as NSString).draw(in: rect.insetBy(dx: 8, dy: 9), withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.labelColor])
+                return true
+            }
+        }
+        attachment.attachmentCell = NSTextAttachmentCell(imageCell: image)
+        #else
+        if isImage, let original = UIImage(data: file.data) {
+            let size = fitted(original.size)
+            attachment.image = UIGraphicsImageRenderer(size: size).image { _ in
+                original.draw(in: CGRect(origin: .zero, size: size))
+            }
+        } else {
+            attachment.image = UIGraphicsImageRenderer(size: box).image { _ in
+                let rect = CGRect(origin: .zero, size: box)
+                UIColor.systemGray.withAlphaComponent(0.13).setFill()
+                UIBezierPath(roundedRect: rect, cornerRadius: 8).fill()
+                (label as NSString).draw(in: rect.insetBy(dx: 8, dy: 9), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.label])
+            }
+        }
+        attachment.bounds = CGRect(origin: .zero, size: attachment.image?.size ?? box)
+        #endif
+        return attachment
+    }
+
+    static func rule(width: CGFloat) -> NSTextAttachment {
+        let attachment = NSTextAttachment()
+        let size = CGSize(width: max(1, width), height: 1)
+        #if os(macOS)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.systemGray.withAlphaComponent(0.55).setFill()
+            rect.fill()
+            return true
+        }
+        attachment.attachmentCell = NSTextAttachmentCell(imageCell: image)
+        #else
+        attachment.image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemGray.withAlphaComponent(0.55).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        attachment.bounds = CGRect(origin: CGPoint(x: 0, y: 5), size: size)
+        #endif
+        return attachment
+    }
+
+    static func render(_ text: String, width: CGFloat = 240) -> NSMutableAttributedString {
         let output = NSMutableAttributedString()
         var fenced = false
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
@@ -141,7 +220,7 @@ enum RichNote {
             if line.hasPrefix("```") {
                 fenced.toggle()
                 if fenced { attributes[codeBlock] = true }
-                marker(line, fenced ? "❯" : "\u{200B}")
+                marker(line, "\u{200B}")
                 continue
             }
             if fenced {
@@ -151,24 +230,31 @@ enum RichNote {
             if let prefix = ["### ", "## ", "# "].first(where: line.hasPrefix) {
                 attributes[heading] = prefix.count - 1
                 marker(prefix, "\u{200B}")
-            } else if line == "---" { marker(line, "━━━━━━━━━━━━") }
+            } else if line == "---" {
+                attributes[.attachment] = rule(width: width)
+                marker(line, "\u{FFFC}")
+            }
             else if let list = NoteEdit.listPrefix(line) {
                 let indent = list.prefix { $0 == " " || $0 == "\t" }
                 let token = String(list.dropFirst(indent.count))
                 let columns = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
                 attributes[listIndent] = CGFloat(min(columns, 24)) * 6
                 if token.contains("[") {
+                    if token.lowercased().contains("[x]") { attributes[checked] = true }
                     var info = attributes
                     info[source] = list
                     info[.attachment] = checkbox(token.lowercased().contains("[x]"))
                     info = style(info)
-                    info[.kern] = 7
+                    info[.kern] = nil
                     output.append(NSAttributedString(string: "\u{FFFC}", attributes: info))
                     body.removeFirst(list.count)
                 } else {
                     marker(list, token.first?.isNumber == true ? token : "•")
                 }
-            } else if line.hasPrefix("> ") { marker("> ", "▎") }
+            } else if line.hasPrefix("> ") {
+                attributes[quote] = true
+                marker("> ", "❝")
+            }
             appendInline(body, attributes: attributes, to: output)
         }
         return output

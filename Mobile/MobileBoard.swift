@@ -1,4 +1,16 @@
 import SwiftUI
+#if os(iOS)
+import UserNotifications
+
+private final class ReminderPresentation: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = ReminderPresentation()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
+#endif
 
 struct BoardOptions: Equatable {
     var list = false
@@ -45,6 +57,8 @@ final class MobileBoard: ObservableObject {
     @Published var moving: TaskItem?
     @Published var choosingLane = false
     @Published var targetLane: String?
+    @Published var nearLanes = false
+    var presentingTargets: Bool { moving != nil && !landing }
     let drag = DragLocation()
     var cardFrames: [String: CGRect] = [:]
     struct Drop: Equatable {
@@ -71,8 +85,8 @@ final class MobileBoard: ObservableObject {
                 }.map(\.id))
             }
         }
-        // Vertical movement keeps the lane unobscured. Pull sideways to reveal other lanes.
-        if !choosingLane && abs(point.x - start.x) > 54 { choosingLane = true }
+        let near = !dropBounds.isEmpty && point.y >= dropBounds.minY - 38
+        if near != nearLanes { nearLanes = near }
         let lane = target(at: point)?.id
         if lane != targetLane { targetLane = lane }
         let next = cardTarget(at: point)
@@ -94,7 +108,7 @@ final class MobileBoard: ObservableObject {
     }
 
     func cardTarget(at point: CGPoint) -> Drop? {
-        guard let moving, !choosingLane || !dropBounds.contains(point) else { return nil }
+        guard let moving, !dropBounds.contains(point) else { return nil }
         var center = point
         if let source = cardFrames[moving.id], drag.point != nil && !choosingLane {
             let dy = point.y - drag.start.y
@@ -126,7 +140,7 @@ final class MobileBoard: ObservableObject {
     }
 
     func release(at point: CGPoint, reduceMotion: Bool) {
-        guard !reduceMotion, !choosingLane, let moving, let source = cardFrames[moving.id] else {
+        guard !reduceMotion, !choosingLane, !dropBounds.contains(point), let moving, let source = cardFrames[moving.id] else {
             finishDrag(at: point)
             return
         }
@@ -170,12 +184,13 @@ final class MobileBoard: ObservableObject {
     var dropBounds = CGRect.zero
 
     func target(at point: CGPoint) -> Lane? {
-        guard choosingLane, dropBounds.contains(point) else { return nil }
+        guard presentingTargets, dropBounds.contains(point) else { return nil }
         return lanes.first { targets[$0.id]?.contains(point) == true }
     }
 
     func cancelMove() {
         landing = false
+        nearLanes = false
         reorderIDs.removeAll()
         drag.point = nil
         drop = nil
@@ -324,7 +339,62 @@ final class MobileBoard: ObservableObject {
         guard let project, read(action) != nil else { return false }
         select(project)
         if tab == .search { refreshSearch() }
+        refreshReminders()
         return true
+    }
+
+    #if os(iOS)
+    private var reminderUpdate: Task<Void, Never>?
+    @Published var notificationsDenied = false
+    #endif
+
+    func refreshReminders(request: Bool = false) {
+        #if os(iOS)
+        reminderUpdate?.cancel()
+        let enabled = defaults.bool(forKey: "dueAlerts")
+        reminderUpdate = Task {
+            let center = UNUserNotificationCenter.current()
+            center.delegate = ReminderPresentation.shared
+            do {
+                if enabled && request { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
+                let settings = await center.notificationSettings()
+                guard !Task.isCancelled else { return }
+                notificationsDenied = enabled && settings.authorizationStatus == .denied
+                let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("due.") }
+                guard !Task.isCancelled else { return }
+                center.removePendingNotificationRequests(withIdentifiers: pending)
+                guard enabled, !notificationsDenied, settings.authorizationStatus != .notDetermined, let database else { return }
+                let time = defaults.object(forKey: "dueTime") as? Int ?? 540
+                let early = defaults.bool(forKey: "dueEarly")
+                var alerts: [(Date, UNNotificationRequest)] = []
+                for space in projects {
+                    for item in try database.tasks(projectId: space.id) where item.status != .done {
+                        guard let fire = Self.reminderDate(due: item.dueDate, minutes: time, early: early), fire > Date() else { continue }
+                        let content = UNMutableNotificationContent()
+                        content.title = space.name + (early ? " · Due tomorrow" : " · Due today")
+                        content.body = item.title
+                        content.sound = .default
+                        let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+                        let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+                        alerts.append((fire, UNNotificationRequest(identifier: "due." + item.id, content: content, trigger: trigger)))
+                    }
+                }
+                for (_, alert) in alerts.sorted(by: { $0.0 < $1.0 }).prefix(60) {
+                    try Task.checkCancellation()
+                    try await center.add(alert)
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+        #endif
+    }
+
+    static func reminderDate(due: String?, minutes: Int, early: Bool) -> Date? {
+        let calendar = Calendar.current
+        guard let day = Day.date(from: due),
+              let date = calendar.date(byAdding: .day, value: early ? -1 : 0, to: day) else { return nil }
+        return calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date)
     }
 
     func newTask(_ lane: Lane? = nil) {

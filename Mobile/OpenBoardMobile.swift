@@ -18,6 +18,7 @@ struct OpenBoardMobile: App {
 struct Phone: View {
     @StateObject private var board = MobileBoard()
     @AppStorage("mobileAppearance") private var appearance = "System"
+    @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var system
 
     var body: some View {
@@ -25,8 +26,12 @@ struct Phone: View {
             .environmentObject(board)
             .tint(.primary)
             .environment(\.colorScheme, board.previewScheme ?? (appearance == "System" ? system : appearance == "Dark" ? .dark : .light))
+            .onChange(of: phase) { _, value in
+                if value == .active { board.refreshReminders() }
+            }
             .onAppear {
                 board.load()
+                board.refreshReminders()
                 #if os(macOS)
                 if ProcessInfo.processInfo.environment["MOBILE_CHECK"] == "1" { snapshot(board) }
                 #endif
@@ -63,15 +68,16 @@ struct Phone: View {
             #if os(macOS)
             .disabled(board.panel != nil)
             #endif
-            if let moving = board.moving, board.choosingLane {
-                Color.black.opacity(board.drag.point == nil ? 0.23 : 0.05).ignoresSafeArea().onTapGesture { board.cancelMove() }
+            if let moving = board.moving, board.presentingTargets {
+                if board.choosingLane {
+                    Color.black.opacity(0.23).ignoresSafeArea().onTapGesture { board.cancelMove() }
+                }
                 LaneChooser(item: moving).frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if board.choosingLane, let moving = board.moving, let frame = board.cardFrames[moving.id] {
-                LiftedTask(item: moving, drag: board.drag)
-                    .frame(width: frame.width, height: frame.height)
-                    .position(x: frame.midX, y: frame.midY)
+                if board.nearLanes {
+                    DragPreview(item: moving, drag: board.drag, top: board.dropBounds.minY)
+                        .allowsHitTesting(false)
+                }
             }
             #if os(macOS)
             if let panel = board.panel {
@@ -81,7 +87,12 @@ struct Phone: View {
             #endif
         }
         .coordinateSpace(name: "phone")
-        .animation(.smooth(duration: 0.22), value: board.choosingLane)
+        .animation(.smooth(duration: 0.18), value: board.presentingTargets)
+        #if os(iOS)
+        .sensoryFeedback(.impact(weight: .light), trigger: board.moving?.id)
+        .sensoryFeedback(.selection, trigger: board.targetLane) { _, lane in lane != nil }
+        .sensoryFeedback(.selection, trigger: board.drop) { _, drop in drop != nil }
+        #endif
         #if os(iOS)
         .sheet(item: $board.panel) { panel in
             PanelView(panel: panel)
@@ -109,7 +120,7 @@ extension View {
 
     func tile(_ radius: CGFloat = 12) -> some View {
         background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: radius))
-            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(.primary.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(.primary.opacity(0.05)).allowsHitTesting(false))
     }
 }
 
@@ -416,7 +427,7 @@ struct MobileCard: View {
         }
         .opacity(board.moving?.id == item.id && board.drag.point != nil ? 0.01 : 1)
         .overlay {
-            if board.moving?.id == item.id && !board.choosingLane {
+            if board.moving?.id == item.id && !board.choosingLane && !board.nearLanes {
                 LiftedTask(item: item, drag: board.drag)
             }
         }
