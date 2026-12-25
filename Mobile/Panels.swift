@@ -117,6 +117,10 @@ struct PanelView: View {
         switch panel {
         case .task, .create: EmptyView()
         case .general:
+            if board.previewPath != nil {
+                Text("Sync").font(.phoneBody.bold())
+                SyncSettings().padding(14).tile()
+            }
             Text("Appearance").font(.phoneBody.bold())
             VStack(spacing: 0) {
                 ForEach(["System", "Light", "Dark"], id: \.self) { mode in

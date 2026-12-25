@@ -27,10 +27,11 @@ with tempfile.TemporaryDirectory(dir="/tmp") as work:
     server=ThreadingHTTPServer(("127.0.0.1",0),Relay)
     server.authorization=b"Bearer "+token.encode()
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    profile=dict(endpoint=f"http://127.0.0.1:{server.server_port}/v1/board",token=token,
+    profile=dict(endpoint=f"http://127.0.0.1:{server.server_port}/v2/board",token=token,
                  key=base64.b64encode(secrets.token_bytes(32)).decode(),workspace=str(uuid.uuid4()))
     os.environ["OPENBOARD_PREVIEW"]=base64.b64encode(json.dumps(profile).encode()).decode()
     subprocess.run([exe,work],check=True)
+    print("Revision sizes", [r[0] for r in db.execute("SELECT length(body) FROM versions ORDER BY id")])
     print("Encrypted first version, bytes:",db.execute("SELECT length(body) FROM versions ORDER BY id LIMIT 1").fetchone()[0])
     server.shutdown()
 PY

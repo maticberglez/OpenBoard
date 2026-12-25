@@ -1,26 +1,23 @@
-# OpenBoard sync preview
+# Encrypted preview
 
-The Mac test build and OpenBoard Dev can share a disposable workspace. The ordinary Mac store, ordinary Dev store and separate OpenBoard SideStore release stay independent. A normal app launch uses local data. Preview edits never automatically migrate to the original boards.
+Open **OpenBoard Sync Preview** on macOS and **OpenBoard Dev** on the phone. The original Mac app and the standalone release stay local. Preview data lives in a separate workspace identified by a random UUID. A preview is a copy taken at setup. It does not follow later edits in the original app.
 
-## Local verification
+## Using the preview
 
-Run `./build.sh` then `Sync/check.sh` on Mac. Optionally pass a disposable database copy under /tmp. The check creates two temporary stores and an encrypted relay on a random loopback port. It verifies both transfer directions, unchanged revisions and conflict detection. The relay never receives the decryption key.
+Open General settings → Sync to check the last connection, pause this session, sync now, resolve a conflict or restore a backup. Keep the phone app in the foreground and close any open editors to exchange changes. Automatic checks run about every three seconds while active, with longer retries after errors. Network failures leave edits in SQLite. A pause lasts until resume or restart.
 
-Inside `Sync/openboard-preview`, run `npm ci`, `npm run check`, `npm test -- --run` and `npx cf deploy --dry-run`. Verify the intended account with `npx cf auth whoami`. The Worker needs one secret TOKEN, a random URL-safe 32-byte value, provided through a protected secrets file outside the repository. Never send the AES key to Cloudflare. Each deployment serves one workspace.
+The first upload is a compressed snapshot. Later revisions contain changed rows and positional references to unchanged rows. Edits to a note send that task and its changed history. Attachments are sent only on change. Each device still constructs a local snapshot to calculate the differences. The 24 MiB limit applies to a single encrypted revision. New devices replay the chain from the start. This preview has no server-side compaction or per-device revocation.
 
-## Launching the paired preview
+The client encrypts each revision with AES-GCM, binding it to its workspace and parent. The authenticated Worker stores encrypted revisions and accepts an append only against the current head. Concurrent writers refetch and merge against their last common snapshot. Independent fields merge automatically. If both sides changed a field, select a preferred side for collisions. If the combination would break references or validation, a separate confirmation is required to select an entire version. Both copies are backed up before resolution. Restoring replaces the preview across paired devices after the next sync. Each device keeps up to ten encrypted local recovery copies, independent of the original Mac app's backups. Recovery requires the workspace key.
 
-The launcher reads a private, mode 600 file at ~/Library/Application Support/OpenBoard Preview/profile. It contains base64-encoded SyncProfile JSON with the HTTPS endpoint ending in /v1/board, token, random base64 AES-256 key and workspace UUID. Keep it private. Base64 provides no security. This temporary pairing uses launch environment variables. Quit and launch normally to leave preview mode.
+## Verification and pairing
 
-Use a mode 700 directory named /tmp/OpenBoard-Live-XXXXXXXX with a consistent disposable SQLite backup called mac.sqlite. Reuse that directory for the session. Never use the original database or a symlink. After running the local check, on an empty deployment run:
+Run `./build.sh` then `Sync/check.sh` on Mac. Optionally supply a disposable SQLite copy in /tmp. The check creates isolated stores and a loopback service. It exercises incremental changes, offline edits, conflict resolution, restart, backup restoration and replay. No board fixtures are needed.
 
-```sh
-Sync/preview.sh verify "$directory"
-Sync/preview.sh mac "$directory"
-# In another terminal, with the signed Debug build installed and the iPhone unlocked
-Sync/preview.sh phone "$directory" "$deviceName"
-```
+In `Sync/openboard-preview`, run `npm ci`, `npm run check`, `npm test -- --run` and `npx cf deploy --dry-run`. Verify the intended account with `npx cf auth whoami`. Supply TOKEN to deployment through a private secrets file outside the repository. The original /v1/board route remains isolated from /v2/board. Each protocol serves one workspace per deployment.
 
-Wait for the preview indicator before editing. The Mac window and foreground phone check every three seconds, with longer retries offline. Phone polling pauses while a panel or drag is active. Each changed revision sends a compressed AES-GCM snapshot including attachments (24 MiB encrypted limit). Cloudflare holds the latest encrypted revision. Conflicting edits pause sync and keep both local copies. Preserve both before manual reconciliation. The temporary Mac directory may be cleared on restart.
+Use a mode 700 directory named /tmp/OpenBoard-Live-XXXXXXXX and a private mode 600 file called pair. It contains base64-encoded SyncProfile JSON with the HTTPS endpoint ending in /v2/board, a random URL-safe 32-byte bearer token, a separate random base64 AES-256 key and workspace UUID. Base64 does not protect secrets. Never put this file in Git or upload the key to the Worker. Keep recovery material in secure storage.
 
-Before daily use, add persistent Keychain pairing, independent device revocation, conflict resolution, separate encrypted attachments and recovery tests. The standalone IPA has no bundled credentials.
+On an empty deployment, place a consistent disposable backup named mac.sqlite in the directory. Run `Sync/preview.sh verify "$directory"` after the loopback check. This seeds the workspace and compares a fresh download. Copy the closed seed database, its .revision and .backups into the dedicated workspace under Application Support/OpenBoard Preview/<workspace UUID> on the Mac before launch. Do not copy a live SQLite file without its journal.
+
+Run `Sync/preview.sh mac "$directory"` once to create the separate app from the test build. With the signed Debug build installed and the phone unlocked, run `Sync/preview.sh phone "$directory" "$deviceName"`. These launches provision the device Keychains. Check pairing in Settings and reopen both apps without environment variables before retiring temporary credentials. Keep the same signing identity on updates. The release IPA contains no pairing credentials.

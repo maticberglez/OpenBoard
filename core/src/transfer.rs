@@ -1,3 +1,4 @@
+mod delta;
 use std::collections::HashSet;
 
 use rusqlite::Connection;
@@ -485,6 +486,29 @@ mod tests {
         let modules = ids.iter().flat_map(|id| store.modules(id.clone()).unwrap()).collect();
         let tasks = ids.iter().flat_map(|id| store.tasks(id.clone()).unwrap()).collect();
         (projects, lanes, labels, cycles, modules, tasks)
+    }
+
+    #[test]
+    fn delta_roundtrip_and_offline_merge() {
+        use super::delta::*;
+        let a = seeded_store();
+        let b = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let base = a.sync_snapshot().unwrap();
+        b.import_json(base.clone(), ImportMode::Replace).unwrap();
+        let lane = a.lanes(a.projects(false).unwrap()[0].id.clone()).unwrap()[0].id.clone();
+        let first = a.create_task(lane.clone(), "Local".into(), false).unwrap();
+        b.create_task(lane, "Remote".into(), false).unwrap();
+        let local = a.sync_snapshot().unwrap();
+        let remote = b.sync_snapshot().unwrap();
+        let delta = sync_delta(base.clone(), local.clone()).unwrap();
+        assert!(!delta.contains("data_base64"));
+        assert_eq!(sync_patched(base.clone(), delta).unwrap(), local);
+        let both = sync_merged(base, local.clone(), remote, None).unwrap().unwrap();
+        assert!(both.contains("Local") && both.contains("Remote"));
+        let changed = local.replace(&first.title, "Other");
+        let third = local.replace(&first.title, "Third");
+        assert!(sync_merged(local.clone(), changed.clone(), third.clone(), None).unwrap().is_none());
+        assert_eq!(sync_merged(local, changed.clone(), third, Some(true)).unwrap().unwrap(), changed);
     }
 
     #[test]

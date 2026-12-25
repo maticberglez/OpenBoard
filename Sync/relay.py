@@ -17,7 +17,7 @@ class Relay(BaseHTTPRequestHandler):
 
     def authorized(self):
         supplied = self.headers.get("Authorization", "").encode()
-        if self.path != "/v1/board" or not hmac.compare_digest(supplied, self.server.authorization):
+        if self.path != "/v2/board" or not hmac.compare_digest(supplied, self.server.authorization):
             self.send_error(403)
             return False
         return True
@@ -38,13 +38,17 @@ class Relay(BaseHTTPRequestHandler):
             return
         with sqlite3.connect(DB) as db:
             db.execute("BEGIN")
-            row = db.execute("SELECT tag FROM versions ORDER BY id DESC LIMIT 1").fetchone()
+            parent = self.headers.get("If-None-Match")
+            cursor = 0
+            if parent:
+                found = db.execute("SELECT id FROM versions WHERE tag=?", (parent,)).fetchone()
+                if not found:
+                    return self.reply(409)
+                cursor = found[0]
+            row = db.execute("SELECT tag,body FROM versions WHERE id>? ORDER BY id LIMIT 1", (cursor,)).fetchone()
             if not row:
-                return self.reply(204)
-            if self.headers.get("If-None-Match") == row[0]:
-                return self.reply(304, row[0])
-            data = db.execute("SELECT body FROM versions ORDER BY id DESC LIMIT 1").fetchone()[0]
-        self.reply(200, row[0], data)
+                return self.reply(304, parent) if parent else self.reply(204)
+        self.reply(200, row[0], row[1])
 
     def do_PUT(self):
         if not self.authorized():
@@ -68,7 +72,6 @@ class Relay(BaseHTTPRequestHandler):
                 return self.reply(412)
             tag = '"' + secrets.token_hex(16) + '"'
             db.execute("INSERT INTO versions(tag,body) VALUES (?,?)", (tag, body))
-            db.execute("DELETE FROM versions WHERE id <= (SELECT max(id) - 5 FROM versions)")
         self.reply(200, tag)
 
     def log_message(self, *_):

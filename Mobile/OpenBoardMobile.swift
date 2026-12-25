@@ -28,7 +28,10 @@ struct Phone: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let path = board.previewPath, let profile = SyncProfile.preview {
                     SyncBadge(profile: profile, path: path, publisher: false,
-                              active: phase == .active, ready: { board.panel == nil && board.moving == nil },
+                              active: phase == .active, ready: {
+                                  if case .general = board.panel { return true }
+                                  return board.panel == nil && board.moving == nil
+                              },
                               received: board.reloadPreview)
                 }
             }

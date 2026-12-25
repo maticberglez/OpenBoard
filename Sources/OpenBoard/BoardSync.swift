@@ -30,42 +30,95 @@ private final class NoSyncRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 actor BoardSync {
-    private struct Checkpoint: Codable {
+    nonisolated struct Checkpoint: Codable, Sendable {
+        let tag: String
+        let snapshot: String
+    }
+
+    nonisolated struct Conflict: Equatable, Sendable {
         let tag: String
         let digest: Data
+        let independentFields: Bool
     }
 
     private let profile: SyncProfile
     private let db: ProjectStore
     private let stateFile: URL
+    private let directory: URL
     private let publisher: Bool
     private let session: URLSession
     private var checkpoint: Checkpoint?
     private var version: Int64?
     private var local: String?
-    private var digest: Data?
     private var busy = false
+    private(set) var conflict: Conflict?
+    private(set) var lastUpload = 0
 
-    enum Outcome: Equatable { case current, received, sent, conflict }
+    enum Outcome: Equatable { case current, received, sent, conflict, retry }
 
     init(profile: SyncProfile, path: String, publisher: Bool) throws {
         self.profile = profile
         self.publisher = publisher
         db = try ProjectStore.open(path: path)
-        stateFile = URL(fileURLWithPath: path + ".checkpoint")
+        stateFile = URL(fileURLWithPath: path + ".revision")
+        directory = URL(fileURLWithPath: path + ".backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
         if FileManager.default.fileExists(atPath: stateFile.path) {
-            checkpoint = try JSONDecoder().decode(Checkpoint.self, from: Data(contentsOf: stateFile))
+            let bytes = try Self.open(Data(contentsOf: stateFile), profile, "checkpoint")
+            checkpoint = try JSONDecoder().decode(Checkpoint.self, from: bytes)
         }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
-        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForRequest = 30
         session = URLSession(configuration: config, delegate: NoSyncRedirects(), delegateQueue: nil)
     }
 
-    private func remember(_ tag: String, _ hash: Data) throws {
-        let next = Checkpoint(tag: tag, digest: hash)
-        try JSONEncoder().encode(next).write(to: stateFile, options: .atomic)
+    deinit { session.invalidateAndCancel() }
+
+    private static func context(_ profile: SyncProfile, _ purpose: String) -> Data {
+        Data(("OpenBoard/2/" + profile.workspace.uuidString + "/" + purpose).utf8)
+    }
+
+    private func seal(_ data: Data, _ purpose: String) throws -> Data {
+        let compressed = try (data as NSData).compressed(using: .lzfse) as Data
+        guard let result = try AES.GCM.seal(compressed, using: SymmetricKey(data: profile.key),
+            authenticating: Self.context(profile, purpose)).combined else { throw URLError(.cannotCreateFile) }
+        return result
+    }
+
+    private static func open(_ data: Data, _ profile: SyncProfile, _ purpose: String) throws -> Data {
+        let bytes = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: SymmetricKey(data: profile.key),
+                                     authenticating: context(profile, purpose))
+        return try (bytes as NSData).decompressed(using: .lzfse) as Data
+    }
+
+    private func remember(_ tag: String, _ snapshot: String) throws {
+        let next = Checkpoint(tag: tag, snapshot: snapshot)
+        try seal(JSONEncoder().encode(next), "checkpoint").write(to: stateFile, options: .atomic)
         checkpoint = next
+        conflict = nil
+    }
+
+    func backups() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "sealed" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    private func backup(_ snapshot: String) throws {
+        let name = String(Int64(Date().timeIntervalSince1970 * 1000)) + "-" + UUID().uuidString + ".sealed"
+        try seal(Data(snapshot.utf8), "backup").write(to: directory.appendingPathComponent(name), options: .atomic)
+        for file in try backups().dropFirst(10) { try FileManager.default.removeItem(at: file) }
+    }
+
+    func restore(_ file: URL) throws {
+        guard !busy, conflict == nil, try backups().contains(file) else { throw URLError(.resourceUnavailable) }
+        let bytes = try Self.open(Data(contentsOf: file), profile, "backup")
+        let current = try db.syncSnapshot()
+        try backup(current)
+        guard let snapshot = String(data: bytes, encoding: .utf8),
+              try db.syncApply(expected: current, incoming: snapshot) else { throw URLError(.cannotWriteToFile) }
+        version = nil
     }
 
     private func request(_ method: String) -> URLRequest {
@@ -81,112 +134,310 @@ actor BoardSync {
         return (data, response.statusCode, response.value(forHTTPHeaderField: "ETag"))
     }
 
-    func step() async throws -> Outcome {
-        guard !busy else { return .current }
+    func step(preferLocal: Bool? = nil) async throws -> Outcome {
+        guard !busy else { return .retry }
         busy = true
         defer { busy = false }
         let current = try db.dataVersion()
         if version != current {
             local = try db.syncSnapshot()
-            digest = Data(SHA256.hash(data: Data(local!.utf8)))
             version = current
         }
-        guard let local, let digest else { throw URLError(.cannotDecodeContentData) }
-        var poll = request("GET")
-        poll.setValue(checkpoint?.tag, forHTTPHeaderField: "If-None-Match")
-        let (body, status, tag) = try await exchange(poll)
-        let key = SymmetricKey(data: profile.key)
-        let context = Data(profile.workspace.uuidString.utf8)
-        switch status {
-        case 200:
-            guard let tag else { throw URLError(.badServerResponse) }
-            let bytes = try AES.GCM.open(AES.GCM.SealedBox(combined: body), using: key, authenticating: context)
-            let raw = try (bytes as NSData).decompressed(using: .lzfse) as Data
-            let remoteHash = Data(SHA256.hash(data: raw))
-            if digest == remoteHash {
-                try remember(tag, digest)
-                return .current
-            }
-            // Only a new, empty receiving store may bootstrap without a common base.
-            let initial = try checkpoint == nil && !publisher && db.projects(includeArchived: true).isEmpty
-            guard initial || checkpoint?.digest == digest,
-                  let incoming = String(data: raw, encoding: .utf8),
-                  try db.syncApply(expected: local, incoming: incoming) else { return .conflict }
-            version = nil
-            try remember(tag, remoteHash)
-            return .received
-        case 204:
-            guard publisher && checkpoint == nil else { throw URLError(.resourceUnavailable) }
-        case 304:
-            guard let checkpoint, tag == checkpoint.tag else { throw URLError(.badServerResponse) }
-            if digest == checkpoint.digest { return .current }
-        default:
-            throw URLError(.badServerResponse)
+        guard let local else { throw URLError(.cannotDecodeContentData) }
+        var remote = checkpoint
+        // Resume at the last durable parent. Never treat a missing head as a reset.
+        while true {
+            try Task.checkCancellation()
+            var poll = request("GET")
+            poll.setValue(remote?.tag, forHTTPHeaderField: "If-None-Match")
+            let (body, status, tag) = try await exchange(poll)
+            if status == 204 && remote == nil && publisher { break }
+            if status == 304, let tag, tag == remote?.tag { break }
+            guard status == 200, let tag, tag != remote?.tag else { throw URLError(.badServerResponse) }
+            let bytes = try Self.open(body, profile, remote?.tag ?? "initial")
+            guard let change = String(data: bytes, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
+            let snapshot = try remote.map { try syncPatched(base: $0.snapshot, delta: change) } ?? change
+            remote = Checkpoint(tag: tag, snapshot: snapshot)
         }
+        try Task.checkCancellation()
+        if let remote, remote.tag != checkpoint?.tag {
+            if local == remote.snapshot { try remember(remote.tag, local); return .current }
+            let empty = try checkpoint == nil && !publisher && db.projects(includeArchived: true).isEmpty
+            var incoming = remote.snapshot
+            if !empty && local != checkpoint?.snapshot {
+                let digest = Data(SHA256.hash(data: Data(local.utf8)))
+                let confirmed = conflict?.tag == remote.tag && conflict?.digest == digest ? preferLocal : nil
+                let merged = try checkpoint.flatMap {
+                    try syncMerged(base: $0.snapshot, local: local, remote: remote.snapshot, preferLocal: confirmed)
+                }
+                if let merged { incoming = merged }
+                else if let confirmed, conflict?.independentFields == false {
+                    incoming = confirmed ? local : remote.snapshot
+                } else {
+                    if conflict?.tag != remote.tag || conflict?.digest != digest {
+                        try backup(local)
+                        try backup(remote.snapshot)
+                    }
+                    conflict = Conflict(tag: remote.tag, digest: digest,
+                                        independentFields: checkpoint != nil && confirmed == nil)
+                    return .conflict
+                }
+            }
+            if !empty { try backup(local) }
+            guard try db.syncApply(expected: local, incoming: incoming) else { return .retry }
+            version = nil
+            try remember(remote.tag, remote.snapshot)
+            return .received
+        }
+        if local == checkpoint?.snapshot { return .current }
+        let change = try checkpoint.map { try syncDelta(base: $0.snapshot, next: local) } ?? local
+        let bytes = try seal(Data(change.utf8), checkpoint?.tag ?? "initial")
+        guard bytes.count <= 24 * 1024 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
         var put = request("PUT")
         if let checkpoint { put.setValue(checkpoint.tag, forHTTPHeaderField: "If-Match") }
         else { put.setValue("*", forHTTPHeaderField: "If-None-Match") }
-        let compressed = try (Data(local.utf8) as NSData).compressed(using: .lzfse) as Data
-        put.httpBody = try AES.GCM.seal(compressed, using: key, authenticating: context).combined
+        put.httpBody = bytes
         put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (_, code, updated) = try await exchange(put)
-        if code == 412 { return .conflict }
+        if code == 412 { return .retry }
         guard code == 200, let updated else { throw URLError(.badServerResponse) }
-        try remember(updated, digest)
+        lastUpload = bytes.count
+        try backup(checkpoint?.snapshot ?? local)
+        try remember(updated, local)
         return .sent
     }
 }
 
 #if !SYNC_TEST
 import SwiftUI
+import Security
 
 extension SyncProfile {
-    static let preview: SyncProfile? = {
-        guard let encoded = ProcessInfo.processInfo.environment["OPENBOARD_PREVIEW"] else { return nil }
-        return try? decode(encoded)
+    #if os(macOS)
+    static var dedicated: Bool { Bundle.main.bundleIdentifier == "org.openboard.syncpreview" }
+    #else
+    static var dedicated: Bool { Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true }
+    #endif
+
+    // Credentials enter through a one-time development launch, never app resources.
+    private static let pairing: (SyncProfile?, Bool) = {
+        guard dedicated else { return (nil, false) }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "OpenBoard Sync Preview",
+            kSecAttrAccount as String: "preview-v2"
+        ]
+        let read = query.merging([kSecReturnData as String: true]) { _, new in new }
+        if let encoded = ProcessInfo.processInfo.environment["OPENBOARD_PREVIEW"],
+           let profile = try? decode(encoded), profile.endpoint.path == "/v2/board" {
+            let bytes = Data(encoded.utf8)
+            var values: [String: Any] = [kSecValueData as String: bytes]
+            #if os(iOS)
+            values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            #endif
+            var result = SecItemAdd(query.merging(values) { _, value in value } as CFDictionary, nil)
+            if result == errSecDuplicateItem {
+                result = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+            }
+            var stored: CFTypeRef?
+            let saved = result == errSecSuccess && SecItemCopyMatching(read as CFDictionary, &stored) == errSecSuccess
+                && (stored as? Data) == bytes
+            return (profile, saved)
+        }
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(read as CFDictionary, &result) == errSecSuccess,
+              let bytes = result as? Data, let encoded = String(data: bytes, encoding: .utf8),
+              let profile = try? decode(encoded), profile.endpoint.path == "/v2/board" else { return (nil, false) }
+        return (profile, true)
     }()
+    static var preview: SyncProfile? { pairing.0 }
+    static var paired: Bool { pairing.1 }
+}
+
+@MainActor
+final class SyncStatus: ObservableObject {
+    static let shared = SyncStatus()
+    @Published var text = "Connecting"
+    @Published var last: Date?
+    @Published var backups: [URL] = []
+    @Published var conflict: BoardSync.Conflict?
+    @Published var running = false
+    @Published var paused = false
+    @Published var upload = 0
+    @Published var warning: String?
+    private var engine: BoardSync?
+    private var reload: () -> Void = {}
+    private var ready: () -> Bool = { false }
+
+    func attach(_ profile: SyncProfile, path: String, publisher: Bool,
+                ready: @escaping () -> Bool, received: @escaping () -> Void) async {
+        self.ready = ready
+        reload = received
+        if engine == nil {
+            do {
+                engine = try BoardSync(profile: profile, path: path, publisher: publisher)
+                backups = try await engine?.backups() ?? []
+            } catch {
+                text = "Cannot open preview"
+                return
+            }
+        }
+        while !Task.isCancelled {
+            if !paused && conflict == nil {
+                if ready() { await sync() }
+                else { text = "Waiting for edit" }
+            }
+            try? await Task.sleep(for: .seconds(warning == nil ? 3 : 15))
+        }
+    }
+
+    func sync(preferLocal: Bool? = nil) async {
+        guard let engine, !running, !paused, ready() else { return }
+        running = true
+        defer { running = false }
+        do {
+            var outcome = try await engine.step(preferLocal: preferLocal)
+            if outcome == .received {
+                reload()
+                // A merge may have kept local edits that still need publishing.
+                outcome = try await engine.step()
+                if outcome == .received { reload() }
+            }
+            conflict = await engine.conflict
+            let bytes = await engine.lastUpload
+            if outcome != .current || last == nil || upload != bytes {
+                backups = try await engine.backups()
+                upload = await engine.lastUpload
+            }
+            warning = nil
+            switch outcome {
+            case .conflict: text = "Resolve in Settings"
+            case .retry, .received: text = "Syncing…"
+            case .sent, .current:
+                last = Date()
+                text = SyncProfile.paired ? "Synced" : "Synced · pairing temporary"
+            }
+        } catch {
+            if Task.isCancelled { return }
+            if let urlError = error as? URLError, urlError.code == .dataLengthExceedsMaximum {
+                text = "Update too large"
+                warning = "This change exceeds the preview upload limit. Reduce the attachment size."
+            } else if let urlError = error as? URLError, [.notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost].contains(urlError.code) {
+                text = "Offline · retrying"
+                warning = "Changes stay on this device until it reconnects."
+            } else {
+                text = "Sync failed · retrying"
+                warning = "Saved locally. Check the connection and pairing before trying again."
+            }
+        }
+    }
+
+    func restore(_ file: URL) async {
+        guard !running, ready(), let engine else { return }
+        running = true
+        do {
+            try await engine.restore(file)
+            reload()
+            backups = try await engine.backups()
+            warning = nil
+            text = "Restored · pending sync"
+        } catch {
+            warning = "Could not restore this backup. The preview may have changed."
+        }
+        running = false
+    }
 }
 
 struct SyncBadge: View {
+    @ObservedObject private var status = SyncStatus.shared
     let profile: SyncProfile
     let path: String
     let publisher: Bool
     var active = true
     var ready: () -> Bool = { true }
     var received: () -> Void = {}
-    @ViewState private var status = "Connecting"
 
     var body: some View {
-        Text("Preview copy · " + status)
+        Label("Preview · " + (status.paused ? "Paused" : status.text),
+              systemImage: status.conflict != nil || status.warning != nil ? "exclamationmark.icloud" : "arrow.triangle.2.circlepath.icloud")
             .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity)
             .background(.bar)
             .task(id: active) {
-                guard active else { return }
-                guard let sync = try? BoardSync(profile: profile, path: path, publisher: publisher) else {
-                    status = "Cannot open preview"
-                    return
-                }
-                while !Task.isCancelled {
-                    var delay = 3
-                    if ready() {
-                        do {
-                            let outcome = try await sync.step()
-                            if outcome == .received { received() }
-                            if outcome == .conflict {
-                                status = "Conflict · sync paused"
-                                return
-                            }
-                            status = "Synced"
-                        } catch {
-                            status = "Offline · retrying"
-                            delay = 15
-                        }
-                    } else { status = "Waiting for edit" }
-                    try? await Task.sleep(for: .seconds(delay))
-                }
+                if active { await status.attach(profile, path: path, publisher: publisher, ready: ready, received: received) }
             }
+    }
+}
+
+struct SyncSettings: View {
+    @ObservedObject private var status = SyncStatus.shared
+    @ViewState private var selected: URL?
+    @ViewState private var resolving = false
+
+    private func timestamp(_ url: URL) -> String {
+        let stamp = Double(url.lastPathComponent.prefix(13)) ?? 0
+        return Date(timeIntervalSince1970: stamp / 1000).formatted(date: .abbreviated, time: .standard)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(status.paused ? "Paused" : status.text, systemImage: "lock.icloud")
+                    .font(.headline)
+                Spacer()
+                if status.running { ProgressView().controlSize(.small) }
+            }
+            Group {
+                Text(SyncProfile.paired ? "Paired in Keychain · Encrypted preview" : "Temporary session · Keychain unavailable")
+                if let last = status.last { Text("Last checked \(last.formatted(date: .omitted, time: .standard))") }
+                if status.upload > 0 { Text("Last upload \(ByteCountFormatter.string(fromByteCount: Int64(status.upload), countStyle: .file))") }
+            }.font(.caption).foregroundStyle(.secondary)
+            if let warning = status.warning { Text(warning).font(.callout) }
+            if let conflict = status.conflict {
+                Text(conflict.independentFields ? "Both devices edited the same data. Choose which conflicting fields to keep." :
+                        "The changes can’t be combined. Choose one entire board version. Both copies are backed up here.")
+                    .font(.callout)
+                Button("Resolve conflict") { resolving = true }
+                    .disabled(status.running || status.paused)
+                    .confirmationDialog("Which version should win?", isPresented: $resolving, titleVisibility: .visible) {
+                        Button("This device") { Task { await status.sync(preferLocal: true) } }
+                        Button("Cloud copy") { Task { await status.sync(preferLocal: false) } }
+                        Button("Cancel", role: .cancel) {}
+                    }
+            }
+            HStack {
+                Button(status.paused ? "Resume" : "Pause") {
+                    status.paused.toggle()
+                    if !status.paused && status.conflict == nil { Task { await status.sync() } }
+                }
+                if status.conflict == nil {
+                    Button("Sync now") { Task { await status.sync() } }.disabled(status.paused)
+                }
+            }.disabled(status.running)
+            Divider()
+            Menu {
+                ForEach(status.backups, id: \.self) { url in
+                    Button(timestamp(url)) { selected = url }
+                }
+            } label: { Label("Restore backup", systemImage: "clock.arrow.circlepath") }
+            .disabled(status.backups.isEmpty || status.conflict != nil || status.running)
+            .confirmationDialog("Restore the preview from this backup?", isPresented: Binding(
+                get: { selected != nil }, set: { if !$0 { selected = nil } }), titleVisibility: .visible, presenting: selected) { file in
+                Button("Restore preview", role: .destructive) { Task { await status.restore(file) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { file in
+                Text("Restore all preview boards from \(timestamp(file)). The current version will be backed up first. The restored data will sync to paired devices.")
+            }
+            Text("Up to 10 encrypted backups on this device. Your original boards are separate.")
+                .font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        .buttonStyle(.bordered)
+        #else
+        .glassButton()
+        #endif
     }
 }
 #endif

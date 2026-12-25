@@ -11,6 +11,19 @@ enum Entry {
         if name == "openboard" {
             exit(runCommandLine(arguments: Array(CommandLine.arguments.dropFirst())))
         }
+        #if TEST_TOOLS
+        if SyncProfile.dedicated {
+            // A missing pairing must never open the user's production store.
+            guard let profile = SyncProfile.preview else { exit(2) }
+            let directory = URL.applicationSupportDirectory.appendingPathComponent("OpenBoard Preview")
+                .appendingPathComponent(profile.workspace.uuidString)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                setenv("APP_STORE", directory.appendingPathComponent("mac.sqlite").path, 1)
+            } catch { exit(2) }
+        }
+        #endif
         // No Resume: macOS would restore the window from saved state (and photograph it after every
         // change to save that state). Saved state from a run without a restorable window reopens
         // nothing, so the app would start with no window. `MainWindowSetup` saves the frame instead.

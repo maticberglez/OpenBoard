@@ -12,6 +12,7 @@ struct Check {
         func expect(_ result: BoardSync.Outcome, _ expected: BoardSync.Outcome) {
             precondition(result == expected)
             print(result)
+            fflush(stdout)
         }
         try await expect(a.step(), .sent)
         try await expect(b.step(), .received)
@@ -26,7 +27,37 @@ struct Check {
         _ = try store.createProject(name: "Mac test " + UUID().uuidString)
         _ = try peer.createProject(name: "Phone test " + UUID().uuidString)
         try await expect(a.step(), .sent)
+        try await expect(b.step(), .received)
+        try await expect(b.step(), .sent)
+        try await expect(a.step(), .received)
+        let project = try store.projects(includeArchived: false)[0]
+        let lane = try store.lanes(projectId: project.id)[0]
+        var item = try store.createTask(laneId: lane.id, title: UUID().uuidString, atTop: false)
+        try await expect(a.step(), .sent)
+        try await expect(b.step(), .received)
+        item.title = UUID().uuidString
+        _ = try store.updateTask(task: item)
+        item.title = UUID().uuidString
+        _ = try peer.updateTask(task: item)
+        try await expect(a.step(), .sent)
         try await expect(b.step(), .conflict)
-        print("Both directions and conflict protection passed")
+        try await expect(b.step(preferLocal: true), .received)
+        try await expect(b.step(), .sent)
+        try await expect(a.step(), .received)
+        let restored = try BoardSync(profile: profile, path: root + "/b.sqlite", publisher: false)
+        try await expect(restored.step(), .current)
+        let current = try peer.syncSnapshot()
+        let backups = try await restored.backups()
+        try await restored.restore(backups.last!)
+        let prior = try peer.syncSnapshot()
+        precondition(prior != current)
+        try await restored.restore(restored.backups()[0])
+        let recovered = try peer.syncSnapshot()
+        precondition(recovered == current)
+        let fresh = try BoardSync(profile: profile, path: root + "/fresh.sqlite", publisher: false)
+        try await expect(fresh.step(), .received)
+        let replay = try ProjectStore.open(path: root + "/fresh.sqlite").syncSnapshot()
+        precondition(replay == current)
+        print("Delta replay, offline merge, explicit conflict choice, restart and backup recovery passed")
     }
 }
