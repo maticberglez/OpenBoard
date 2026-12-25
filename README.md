@@ -20,7 +20,7 @@ JSON whenever you like.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
-| 4.8 MB | 0.03% | 45 MB | 0 |
+| 5.1 MB | 0.03% | 45 MB | 0 |
 
 The installed release includes the agent command. Idle CPU and memory were measured on a MacBook Air
 (M1, 16 GB) with sample data a minute after launch with the window open.
@@ -51,6 +51,9 @@ The installed release includes the agent command. Idle CPU and memory were measu
   merged or replacing (⇧⌘I), and a daily JSON backup.
 - **Markdown editor**: live formatting, slash commands for headings, lists, checklists, quotes,
   code, dividers, links, and remote image previews. New task titles take focus immediately.
+- **Attachments.** Click Attach file (⇧⌘A), drag from Finder, or paste an image, PDF or UTF-8
+  text file into a note. Each file can be up to 10 MiB. Click a document to preview it in
+  Quick Look or use its download button to save a copy. Double-click an image to zoom.
 - **Settings**: a category sidebar for general preferences, appearance, sidebar, cards, layout,
   data, and app icons.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list,

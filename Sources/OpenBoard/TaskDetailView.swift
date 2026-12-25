@@ -232,7 +232,7 @@ struct TaskDetailView: View {
                                 MarkdownEditor(
                                     text: .constant(task.notes), placeholder: "",
                                     onEscape: { model.selectedTaskID = nil },
-                                    attachmentData: { model.attachmentData(id: $0) },
+                                    attachment: { model.noteAttachment(id: $0, taskID: task.id) },
                                     isEditable: false,
                                     onChecklistToggle: checklistAction
                                 )

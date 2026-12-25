@@ -451,8 +451,12 @@ enum SnapshotRunner {
         guard let data = image.tiffRepresentation,
               let attachment = model.addTaskAttachment(data: data, name: "Preview.tiff", mimeType: "image/tiff", taskID: task.id)
         else { preconditionFailure("Could not save sample attachment") }
+        let noteData = Data("Sample text".utf8)
+        guard let document = model.addTaskAttachment(data: noteData, name: "Notes.txt", mimeType: "text/plain", taskID: task.id)
+        else { preconditionFailure("Could not save sample text") }
         var imageTask = task
-        imageTask.notes = "Section text\n---\nSection text\n\n![Preview](openboard-attachment://\(attachment.id))\n\n" + task.notes
+        let reference = "![Notes.txt](openboard-attachment://\(document.id))"
+        imageTask.notes = "\(reference)\nRead \(reference) here.\n---\nSection text\n\n![Preview](openboard-attachment://\(attachment.id))\n\n" + task.notes
         precondition(model.save(imageTask))
         try? await Task.sleep(for: .milliseconds(500))
         func imagePreviewWindow() -> NSWindow? {
@@ -468,6 +472,10 @@ enum SnapshotRunner {
             else { preconditionFailure("Image editor missing from task sheet") }
             editor.displayIfNeeded()
             precondition(editor.imagePreviewCountForTesting == 1)
+            let inline = (editor.string as NSString).range(of: "Read ![Notes.txt")
+            let link = editor.textStorage?.attribute(.markdownLink, at: NSMaxRange(inline) - 1, effectiveRange: nil) as? String
+            precondition(link == "openboard-attachment://\(document.id)")
+            await editor.checkDocumentForTesting(noteData)
             precondition(editor.insertionPointColor == NSColor(SpaceTheme.accent(of: project)))
             capture(editorWindow, to: output.appending(path: editing ? "notes-divider-edit-dark.png" : "notes-divider-preview-light.png"))
             editor.doubleClickImageForTesting()
@@ -484,9 +492,18 @@ enum SnapshotRunner {
                 let clipboard = NSPasteboard.withUniqueName()
                 defer { clipboard.releaseGlobally() }
                 clipboard.clearContents()
+                let pdf = NSTextField(labelWithString: "Sample").dataWithPDF(inside: NSRect(x: 0, y: 0, width: 120, height: 40))
+                let url = output.appending(path: "Sample.pdf")
+                try? pdf.write(to: url)
+                defer { try? FileManager.default.removeItem(at: url) }
+                precondition(clipboard.writeObjects([url as NSURL]))
+                editor.setSelectedRange(NSRange(location: 0, length: 0))
+                precondition(editor.pasteAttachmentForTesting(from: clipboard))
+                precondition(editor.string.contains("![Sample.pdf](openboard-attachment://"))
+                clipboard.clearContents()
                 precondition(clipboard.setData(data, forType: .tiff))
                 editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
-                precondition(editor.pasteImageForTesting(from: clipboard), "Clipboard image was refused")
+                precondition(editor.pasteAttachmentForTesting(from: clipboard), "Clipboard image was refused")
                 precondition(editor.string.contains("![Pasted image](openboard-attachment://"), "Clipboard image missing from notes")
                 guard let title = views(of: PlainTextField.Field.self, in: content).first,
                       let submit = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -503,7 +520,11 @@ enum SnapshotRunner {
                     preconditionFailure("Clipboard image failed to persist")
                 }
                 precondition(model.attachmentData(id: pasted.id) == data)
-                log("MARKDOWN clipboard image inserted and persisted")
+                guard let file = saved.first(where: { $0.mimeType == "application/pdf" }) else {
+                    preconditionFailure("PDF failed to persist")
+                }
+                precondition(model.attachmentData(id: file.id) == pdf)
+                log("MARKDOWN text preview, PDF and clipboard image persistence passed")
             }
         }
         model.taskDraft = nil

@@ -80,6 +80,12 @@ extension AppModel {
         return true
     }
 
+    func noteAttachment(id: String, taskID: String) -> PendingTaskAttachment? {
+        guard let files = attempt({ try store.taskAttachments(taskId: taskID) }),
+              let file = files.first(where: { $0.id == id }), let data = attachmentData(id: id) else { return nil }
+        return PendingTaskAttachment(id: id, name: file.name, mimeType: file.mimeType, data: data)
+    }
+
     func attachmentData(id: String) -> Data? {
         attempt { Data(try store.attachmentData(id: id)) }
     }

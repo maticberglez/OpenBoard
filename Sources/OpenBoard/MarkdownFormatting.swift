@@ -1,6 +1,7 @@
 import SwiftUI
 #if !MOBILE
 import AppKit
+import QuickLook
 
 @MainActor @Observable
 final class NoteMenuPresentation {
@@ -16,6 +17,30 @@ final class NoteMenuPresentation {
 
     var item: Item?
     var zoomedImage: NSImage?
+    @ObservationIgnored weak var editor: MarkdownTextView?
+    private(set) var previewURL: URL? {
+        didSet {
+            if let oldValue, oldValue != previewURL {
+                try? FileManager.default.removeItem(at: oldValue.deletingLastPathComponent())
+            }
+        }
+    }
+
+    func closePreview() { previewURL = nil }
+
+    func preview(_ document: NoteDocument, data: Data) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            let url = directory.appendingPathComponent(document.name)
+            try data.write(to: url, options: .atomic)
+            previewURL = url
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            NSApp.presentError(error)
+        }
+    }
 }
 
 private struct NoteMenuKey: EnvironmentKey {
@@ -36,6 +61,8 @@ struct NoteMenus: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.noteMenu, menu)
+            .quickLookPreview(Binding(get: { menu.previewURL }, set: { if $0 == nil { menu.closePreview() } }))
+            .onDisappear { menu.closePreview() }
             .overlay {
                 if let item = menu.item {
                     item.content

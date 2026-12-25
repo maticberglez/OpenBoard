@@ -28,7 +28,7 @@ struct MarkdownBlockCommand: Identifiable {
         .init(id: "quote", title: "Quote", symbol: "text.quote", keywords: "blockquote", insertion: "> "),
         .init(id: "code", title: "Code block", symbol: "chevron.left.forwardslash.chevron.right", keywords: "code fence", insertion: "```\n\n```", selection: NSRange(location: 4, length: 0)),
         .init(id: "divider", title: "Divider", symbol: "minus", keywords: "rule separator", insertion: "---\n"),
-        .init(id: "image", title: "Image", symbol: "photo", keywords: "picture photo image", insertion: "![Image](https://)", selection: NSRange(location: 9, length: 8)),
+        .init(id: "image", title: "Image or file", symbol: "paperclip", keywords: "picture photo image attachment pdf document file", insertion: "![Image](https://)", selection: NSRange(location: 9, length: 8)),
     ]
 
     static func matching(_ query: String) -> [Self] {

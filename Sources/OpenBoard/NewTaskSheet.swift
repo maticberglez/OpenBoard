@@ -8,6 +8,7 @@ struct NewTaskSheet: View {
 
     let model: AppModel
     let compact: Bool
+    @Environment(\.noteMenu) private var noteMenu
     @ViewState private var draft: TaskDraft
     @ViewState private var savedDraft: TaskDraft
     @ViewState private var confirmsUnsavedChanges = false
@@ -110,14 +111,20 @@ struct NewTaskSheet: View {
                 HStack {
                     Text("Description").font(.subheadline.weight(.semibold))
                     Spacer()
+                    Button("Attach file", systemImage: "paperclip") { noteMenu?.editor?.chooseAttachment() }
+                        .keyboardShortcut("a", modifiers: [.command, .shift])
+                        .glassButton()
+                        .controlSize(.small)
+                        .help("Attach an image, PDF or text file up to 10 MiB")
                 }
                 MarkdownEditor(
                     text: $draft.notes, placeholder: "Write, or press / for commands", onEscape: requestClose,
-                    attachmentData: { id in
-                        if let pending = draft.pendingAttachments.first(where: { $0.id == id }) { return pending.data }
-                        return model.attachmentData(id: id)
+                    attachment: { id in
+                        if let pending = draft.pendingAttachments.first(where: { $0.id == id }) { return pending }
+                        guard let taskID = draft.editingTaskID else { return nil }
+                        return model.noteAttachment(id: id, taskID: taskID)
                     },
-                    onDropImage: { data, name, mimeType in
+                    onAttach: { data, name, mimeType in
                         let id = UUID().uuidString
                         draft.pendingAttachments.append(PendingTaskAttachment(id: id, name: name, mimeType: mimeType, data: data))
                         return isEditing ? "openboard-attachment://\(id)" : "openboard-pending://\(id)"

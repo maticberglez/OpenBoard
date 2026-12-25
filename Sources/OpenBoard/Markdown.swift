@@ -15,8 +15,8 @@ struct MarkdownEditor: NSViewRepresentable {
     var onFocusChange: (Bool) -> Void = { _ in }
     /// Escape closes the containing task editor; the slash menu consumes its own first Escape.
     var onEscape: () -> Void = {}
-    var attachmentData: (String) -> Data? = { _ in nil }
-    var onDropImage: ((Data, String, String) -> String?)?
+    var attachment: (String) -> PendingTaskAttachment? = { _ in nil }
+    var onAttach: ((Data, String, String) -> String?)?
     var isEditable = true
     var onChecklistToggle: ((String) -> Void)?
     @Environment(\.noteMenu) private var menuPresentation: NoteMenuPresentation?
@@ -55,10 +55,11 @@ struct MarkdownEditor: NSViewRepresentable {
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.placeholder = placeholder
         view.onEscape = onEscape
-        view.attachmentData = attachmentData
-        view.onDropImage = onDropImage
+        view.attachment = attachment
+        view.onAttach = onAttach
         view.onChecklistToggle = onChecklistToggle
         view.menuPresentation = menuPresentation
+        if isEditable { menuPresentation?.editor = view }
         view.checklistColor = NSColor(projectTint)
         view.string = text
         view.typingAttributes = MarkdownStyler.baseAttributes
@@ -100,10 +101,11 @@ struct MarkdownEditor: NSViewRepresentable {
         view.isEditable = isEditable
         view.isSelectable = true
         view.onEscape = onEscape
-        view.attachmentData = attachmentData
-        view.onDropImage = onDropImage
+        view.attachment = attachment
+        view.onAttach = onAttach
         view.onChecklistToggle = onChecklistToggle
         view.menuPresentation = menuPresentation
+        if isEditable { menuPresentation?.editor = view }
         let accent = NSColor(projectTint)
         if view.checklistColor != accent {
             view.checklistColor = accent
@@ -257,8 +259,8 @@ final class MarkdownTextView: NSTextView {
     weak var coordinator: MarkdownEditor.Coordinator?
     var placeholder = "" { didSet { needsDisplay = true } }
     var onEscape: () -> Void = {}
-    var attachmentData: (String) -> Data? = { _ in nil }
-    var onDropImage: ((Data, String, String) -> String?)?
+    var attachment: (String) -> PendingTaskAttachment? = { _ in nil }
+    var onAttach: ((Data, String, String) -> String?)?
     var onChecklistToggle: ((String) -> Void)?
     var checklistColor: NSColor = .systemGray
     private(set) var isFocused = false
@@ -349,7 +351,7 @@ final class MarkdownTextView: NSTextView {
     private func insertBlock(_ command: MarkdownBlockCommand) {
         guard let range = blockRange else { return }
         closeBlockMenu()
-        if command.id == "image", onDropImage != nil {
+        if command.id == "image", onAttach != nil {
             showImagePicker(replacing: range)
             return
         }
@@ -458,6 +460,8 @@ final class MarkdownTextView: NSTextView {
     }
 
     private var imageTasks: [String: Task<Void, Never>] = [:]
+    private var documents: [String: NoteDocument] = [:]
+    private var filePanels: [(rect: NSRect, document: NoteDocument)] = []
     private var imageCache: [String: NSImage] = [:]
     private var attemptedImages = Set<String>()
     private var imagePanels: [(rect: NSRect, image: NSImage, block: NSRange)] = []
@@ -467,7 +471,7 @@ final class MarkdownTextView: NSTextView {
     private var imageResize: (block: NSRange, startX: CGFloat, initialWidth: CGFloat, direction: CGFloat, width: CGFloat)?
     private static let imageWidthPattern = try! NSRegularExpression(pattern: #"\|width=([0-9]+)$"#)
     private static let incompleteAttachmentPattern = try! NSRegularExpression(
-        pattern: #"^[ \t]*!\[[^\]\n]*\]\(openboard-(?:pending|attachment)://[^\n]*$"#, options: .anchorsMatchLines
+        pattern: #"^[ \t]*!\[[^\]\n]*\]\(openboard-(?:pending|attachment)://[^)\n]*$"#, options: .anchorsMatchLines
     )
     private static let imagePattern = try! NSRegularExpression(pattern: #"^[ \t]*!\[([^\]\n]*)\]\(((?:https?://|file://|openboard-attachment://|openboard-pending://)[^)\s]+)\)[ \t]*$"#, options: .anchorsMatchLines)
 
@@ -480,6 +484,7 @@ final class MarkdownTextView: NSTextView {
         for url in Array(imageTasks.keys) where !wanted.contains(url) {
             imageTasks.removeValue(forKey: url)?.cancel()
         }
+        documents = documents.filter { wanted.contains($0.key) }
         imageCache = imageCache.filter { wanted.contains($0.key) }
         attemptedImages.formIntersection(wanted)
         for match in matches {
@@ -494,7 +499,22 @@ final class MarkdownTextView: NSTextView {
             storage.addAttribute(.foregroundColor, value: NSColor.clear, range: marker)
             storage.addAttribute(.markdownHidden, value: true,
                                  range: NSRange(location: match.range.location + 1, length: match.range.length - 1))
-            if let image = imageCache[address] {
+            let embedded = address.hasPrefix("openboard-attachment://") || address.hasPrefix("openboard-pending://")
+            if embedded, attemptedImages.insert(address).inserted,
+               let id = address.split(separator: "/").last, let file = attachment(String(id)) {
+                if file.mimeType == "application/pdf" || file.mimeType == "text/plain" {
+                    documents[address] = NoteDocument(file)
+                } else if let thumbnail = Self.thumbnail(from: file.data) {
+                    imageCache[address] = NSImage(cgImage: thumbnail, size: .zero)
+                }
+            }
+            if documents[address] != nil {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.minimumLineHeight = NoteDocument.height + 12
+                paragraph.maximumLineHeight = paragraph.minimumLineHeight
+                storage.addAttribute(.paragraphStyle, value: paragraph, range: block)
+                storage.addAttribute(.markdownDocument, value: address, range: marker)
+            } else if let image = imageCache[address] {
                 let paragraph = NSMutableParagraphStyle()
                 let reservedHeight = imageSize(image, width: width).height + 12
                 paragraph.minimumLineHeight = reservedHeight
@@ -502,15 +522,6 @@ final class MarkdownTextView: NSTextView {
                 storage.addAttribute(.paragraphStyle, value: paragraph, range: block)
                 storage.addAttribute(.markdownImage, value: image, range: marker)
                 if let width { storage.addAttribute(.markdownImageWidth, value: width, range: marker) }
-            } else if (address.hasPrefix("openboard-attachment://") || address.hasPrefix("openboard-pending://")),
-                      !attemptedImages.contains(address) {
-                let id = String(address.split(separator: "/").last ?? "")
-                attemptedImages.insert(address)
-                if let data = attachmentData(id), let thumbnail = Self.thumbnail(from: data) {
-                    let image = NSImage(cgImage: thumbnail, size: .zero)
-                    imageCache[address] = image
-                    coordinator?.restyle()
-                }
             } else if !address.hasPrefix("openboard-"), imageTasks.count < 2, imageCache.count < 6, !attemptedImages.contains(address), let url = URL(string: address) {
                 attemptedImages.insert(address)
                 imageTasks[address] = Task { [weak self] in
@@ -585,22 +596,22 @@ final class MarkdownTextView: NSTextView {
         imageInsertionRange = range
         let content = VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Text("Choose an image").font(.headline)
+                Text("Attach a file").font(.headline)
                 Spacer()
                 Button { [weak self] in self?.closeImagePicker() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.plain)
                     .background { NoteMenuCursor(cursor: .pointingHand) }
-                    .accessibilityLabel("Close image chooser")
+                    .accessibilityLabel("Close attachment chooser")
             }
             HStack {
-                Button { [weak self] in self?.chooseImage() } label: {
-                    Label("Upload file", systemImage: "photo.badge.plus")
+                Button { [weak self] in self?.chooseAttachment(replacing: self?.imageInsertionRange) } label: {
+                    Label("Choose file", systemImage: "paperclip")
                 }
                 .glassButton()
                 Button { [weak self] in
                     guard let self, let range = imageInsertionRange else { return }
                     closeImagePicker()
-                    if pasteImage(replacing: range) != true { NSSound.beep() }
+                    if pasteAttachment(replacing: range) != true { NSSound.beep() }
                 } label: {
                     Label("Paste", systemImage: "clipboard")
                 }
@@ -614,15 +625,25 @@ final class MarkdownTextView: NSTextView {
         showMenu(.image, content: content, at: anchor, size: NSSize(width: 240, height: 74))
     }
 
-    private func chooseImage() {
-        guard let window, let range = imageInsertionRange else { return }
+    func chooseAttachment(replacing selection: NSRange? = nil) {
+        guard isEditable, let window else { return }
+        let range = selection ?? selectedRange()
         closeImagePicker()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP, .heic, .heif, .tiff]
+        panel.allowedContentTypes = Self.clipboardImageFormats + [.pdf, .plainText]
+        panel.message = "Choose an image, PDF or UTF-8 text file up to 10 MiB."
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let self, let url = panel.url else { return }
-            if !self.insertImage(url, replacing: range) { NSSound.beep() }
+            if !self.insertAttachment(url, replacing: range) { self.attachmentError() }
         }
+    }
+
+    private func attachmentError() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t attach this file"
+        alert.informativeText = "Choose a nonempty image, PDF or UTF-8 text file up to 10 MiB. Use a short filename without colons or backslashes."
+        alert.beginSheetModal(for: window)
     }
 
     private var imageDropPosition: Int? {
@@ -634,7 +655,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard isEditable, onDropImage != nil, Self.droppedImageURL(from: sender.draggingPasteboard) != nil else {
+        guard isEditable, onAttach != nil, Self.droppedAttachmentURL(from: sender.draggingPasteboard) != nil else {
             imageDropPosition = nil
             return []
         }
@@ -660,21 +681,41 @@ final class MarkdownTextView: NSTextView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         defer { imageDropPosition = nil }
-        guard let url = Self.droppedImageURL(from: sender.draggingPasteboard),
+        guard let url = Self.droppedAttachmentURL(from: sender.draggingPasteboard),
               let index = imageDropPosition else { return false }
         closeImagePicker()
-        return insertImage(url, replacing: NSRange(location: index, length: 0))
+        let inserted = insertAttachment(url, replacing: NSRange(location: index, length: 0))
+        if !inserted { attachmentError() }
+        return inserted
     }
 
-    private func insertImage(_ url: URL, replacing selection: NSRange) -> Bool {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
-        return insertImage(data, name: url.lastPathComponent, replacing: selection)
+    private func insertAttachment(_ url: URL, replacing selection: NSRange) -> Bool {
+        let name = url.lastPathComponent
+        guard isEditable, let onAttach, NSMaxRange(selection) <= string.utf16.count,
+              name.unicodeScalars.count <= 180, !name.contains(":"), !name.contains("\\"),
+              name.rangeOfCharacter(from: .controlCharacters) == nil,
+              let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentTypeKey]),
+              info.isRegularFile == true, let size = info.fileSize, (1...10 * 1024 * 1024).contains(size),
+              let type = info.contentType, let data = try? Data(contentsOf: url), data.count == size
+        else { return false }
+        if Self.clipboardImageFormats.contains(type) {
+            return insertImage(data, name: url.lastPathComponent, replacing: selection)
+        }
+        let mime: String
+        if type == .pdf, data.starts(with: "%PDF-".utf8), data.range(of: Data("%%EOF".utf8)) != nil {
+            mime = "application/pdf"
+        } else if type.conforms(to: .plainText), !data.contains(0), String(data: data, encoding: .utf8) != nil {
+            mime = "text/plain"
+        } else { return false }
+        guard let address = onAttach(data, name, mime) else { return false }
+        insertAttachmentReference(name: name, address: address, replacing: selection)
+        return true
     }
 
     override func paste(_ sender: Any?) {
-        switch pasteImage(from: .general, replacing: selectedRange()) {
+        switch pasteAttachment(from: .general, replacing: selectedRange()) {
         case true?: break
-        case false?: NSSound.beep()
+        case false?: attachmentError()
         case nil: super.paste(sender)
         }
     }
@@ -683,14 +724,14 @@ final class MarkdownTextView: NSTextView {
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
         let standard = super.readablePasteboardTypes
-        guard isEditable, onDropImage != nil else { return standard }
-        return Self.clipboardImageFormats.map { .init($0.identifier) } + standard
+        guard isEditable, onAttach != nil else { return standard }
+        return [.fileURL] + Self.clipboardImageFormats.map { .init($0.identifier) } + standard
     }
 
-    private func pasteImage(from board: NSPasteboard = .general, replacing selection: NSRange) -> Bool? {
-        guard isEditable, onDropImage != nil else { return nil }
-        if let url = Self.droppedImageURL(from: board) {
-            return insertImage(url, replacing: selection)
+    private func pasteAttachment(from board: NSPasteboard = .general, replacing selection: NSRange) -> Bool? {
+        guard isEditable, onAttach != nil else { return nil }
+        if let url = Self.droppedAttachmentURL(from: board) {
+            return insertAttachment(url, replacing: selection)
         }
         for format in Self.clipboardImageFormats {
             if let data = board.data(forType: .init(format.identifier)) {
@@ -702,7 +743,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     private func insertImage(_ data: Data, name: String, replacing selection: NSRange) -> Bool {
-        guard isEditable, let onDropImage, NSMaxRange(selection) <= (string as NSString).length,
+        guard isEditable, let onAttach, NSMaxRange(selection) <= (string as NSString).length,
               data.count <= 10 * 1024 * 1024,
               let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
@@ -713,14 +754,14 @@ final class MarkdownTextView: NSTextView {
               width * height <= 100_000_000,
               Self.thumbnail(from: data) != nil,
               let mime = CGImageSourceGetType(imageSource).flatMap({ UTType($0 as String)?.preferredMIMEType }),
-              let address = onDropImage(data, name, mime)
+              let address = onAttach(data, name, mime)
         else { return false }
-        insertImageReference(name: name, address: address, replacing: selection)
+        insertAttachmentReference(name: (name as NSString).deletingPathExtension, address: address, replacing: selection)
         return true
     }
 
-    private func insertImageReference(name: String, address: String, replacing selection: NSRange) {
-        let label = (name as NSString).deletingPathExtension
+    private func insertAttachmentReference(name: String, address: String, replacing selection: NSRange) {
+        let label = name.components(separatedBy: .newlines).joined()
             .replacingOccurrences(of: "[", with: "")
             .replacingOccurrences(of: "]", with: "")
         let source = string as NSString
@@ -733,17 +774,35 @@ final class MarkdownTextView: NSTextView {
         setSelectedRange(NSRange(location: start + (insertion as NSString).length, length: 0))
     }
 
-    private static func droppedImageURL(from pasteboard: NSPasteboard) -> URL? {
+    private static func droppedAttachmentURL(from pasteboard: NSPasteboard) -> URL? {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
               let url = urls.first, let type = UTType(filenameExtension: url.pathExtension),
-              type.conforms(to: .image) else { return nil }
+              Self.clipboardImageFormats.contains(type) || type == .pdf || type.conforms(to: .plainText) else { return nil }
         return url
     }
 
     #if TEST_TOOLS
-    func pasteImageForTesting(from board: NSPasteboard) -> Bool {
-        pasteImage(from: board, replacing: selectedRange()) == true
+    func pasteAttachmentForTesting(from board: NSPasteboard) -> Bool {
+        pasteAttachment(from: board, replacing: selectedRange()) == true
+    }
+
+    func checkDocumentForTesting(_ expected: Data) async {
+        guard let panel = filePanels.first, let window, let menuPresentation,
+              let event = NSEvent.mouseEvent(with: .leftMouseDown,
+                  location: convert(NSPoint(x: panel.rect.midX, y: panel.rect.midY), to: nil),
+                  modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                  context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        else { preconditionFailure("Missing inline document") }
+        mouseDown(with: event)
+        guard let url = menuPresentation.previewURL else { preconditionFailure("Missing preview URL") }
+        precondition((try? Data(contentsOf: url)) == expected)
+        try? await Task.sleep(for: .milliseconds(500))
+        precondition(NSApp.windows.contains { $0.isVisible && $0.className.contains("QLPreview") }, "Quick Look did not open")
+        menuPresentation.closePreview()
+        try? await Task.sleep(for: .milliseconds(450))
+        window.makeKeyAndOrderFront(nil)
+        precondition(!FileManager.default.fileExists(atPath: url.path))
     }
 
     var imagePreviewCountForTesting: Int { imagePanels.count }
@@ -785,8 +844,22 @@ final class MarkdownTextView: NSTextView {
         super.drawBackground(in: rect)
         codeBlocks = []
         imagePanels = []
+        filePanels = []
         guard let layout = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else { return }
         let text = storage.string as NSString
+        storage.enumerateAttribute(.markdownDocument, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let address = value as? String, let file = documents[address] else { return }
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let panel = NSRect(x: textContainerOrigin.x + 1, y: line.minY + textContainerOrigin.y + 6,
+                               width: min(390, max(0, line.width - 2)), height: NoteDocument.height)
+            filePanels.append((panel, file))
+            file.draw(in: panel, tint: checklistColor)
+            if selectedImage?.location == range.location {
+                checklistColor.withAlphaComponent(0.22).setFill()
+                NSBezierPath(roundedRect: panel, xRadius: 9, yRadius: 9).fill()
+            }
+        }
         storage.enumerateAttribute(.markdownImage, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let image = value as? NSImage else { return }
             let glyph = layout.glyphIndexForCharacter(at: range.location)
@@ -1466,6 +1539,15 @@ final class MarkdownTextView: NSTextView {
         closeFormattingToolbar()
         let point = convert(event.locationInWindow, from: nil)
         updatePointer(at: point)
+        if let panel = filePanels.first(where: { $0.rect.contains(point) }), let window {
+            guard let file = attachment(panel.document.id) else { NSSound.beep(); return }
+            if point.x >= panel.rect.maxX - 42 {
+                panel.document.save(file.data, in: window)
+            } else {
+                menuPresentation?.preview(panel.document, data: file.data)
+            }
+            return
+        }
         if let image = imagePanels.first(where: { $0.rect.contains(point) }) {
             if event.clickCount == 2 {
                 _ = openImage(at: point)
@@ -1504,6 +1586,15 @@ final class MarkdownTextView: NSTextView {
                     .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
                 if rect.insetBy(dx: -5, dy: -3).contains(point) {
                     let link = (raw as NSString).substring(with: match.range(at: 2))
+                    if link.hasPrefix("openboard-attachment://") || link.hasPrefix("openboard-pending://") {
+                        guard let id = link.split(separator: "/").last, let file = attachment(String(id)) else { return }
+                        if file.mimeType.hasPrefix("image/") {
+                            menuPresentation?.zoomedImage = NSImage(data: file.data)
+                        } else {
+                            menuPresentation?.preview(NoteDocument(file), data: file.data)
+                        }
+                        return
+                    }
                     if event.modifierFlags.contains(.command),
                        let url = URL(string: Self.normalizedLinkURL(link)) {
                         NSWorkspace.shared.open(url)
@@ -1627,6 +1718,7 @@ final class MarkdownTextView: NSTextView {
 
     private func actionRects() -> [NSRect] {
         var rects = codeBlocks.map { copyButtonRect(for: $0.panel).insetBy(dx: -4, dy: -4) }
+        rects += filePanels.map(\.rect)
         guard let storage = textStorage, let layout = layoutManager, let container = textContainer,
               storage.length > 0 else { return rects }
         storage.enumerateAttribute(.markdownLink, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
@@ -2578,6 +2670,7 @@ extension NSAttributedString.Key {
     /// The number of the code block a line belongs to, its fence lines included.
     static let markdownFence = NSAttributedString.Key("OAMarkdownFence")
     static let markdownCodeBlock = NSAttributedString.Key("OAMarkdownCodeBlock")
+    static let markdownDocument = NSAttributedString.Key("OAMarkdownDocument")
     static let markdownImageBlock = NSAttributedString.Key("OAMarkdownImageBlock")
     static let markdownImageWidth = NSAttributedString.Key("OAMarkdownImageWidth")
     static let markdownImage = NSAttributedString.Key("OAMarkdownImage")
@@ -2897,9 +2990,19 @@ enum MarkdownStyler {
             markers(match, inner: body)
         }
         for match in MarkdownTextView.linkPattern.matches(in: raw, range: content) where delimitersOutsideCode(match.range) {
-            if match.range.location > 0, (raw as NSString).substring(with: NSRange(location: match.range.location - 1, length: 1)) == "!" { continue }
             let label = match.range(at: 1)
             let target = (raw as NSString).substring(with: match.range(at: 2))
+            // iPhone attachments can sit in the middle of a sentence.
+            if match.range.location > 0, (raw as NSString).substring(with: NSRange(location: match.range.location - 1, length: 1)) == "!" {
+                guard target.hasPrefix("openboard-attachment://") || target.hasPrefix("openboard-pending://") else { continue }
+                let embedded = NSRange(location: match.range.location - 1, length: match.range.length + 1)
+                let surroundingText = (raw as NSString).replacingCharacters(in: embedded, with: "")
+                guard !surroundingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                markPair(NSRange(location: embedded.location, length: 2),
+                         NSRange(location: NSMaxRange(label), length: NSMaxRange(match.range) - NSMaxRange(label)))
+                storage.addAttributes([.foregroundColor: projectColor, .markdownLink: target], range: absolute(label))
+                continue
+            }
             storage.addAttributes([.foregroundColor: projectColor, .underlineStyle: NSUnderlineStyle.single.rawValue, .markdownLink: target], range: absolute(label))
             let open = NSRange(location: match.range.location, length: 1)
             let close = NSRange(location: NSMaxRange(label), length: NSMaxRange(match.range) - NSMaxRange(label))
